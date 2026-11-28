@@ -150,6 +150,11 @@ OEFFENTLICHE_PFADE: dict[str, str] = {
         "Hier holt sich die iPhone-App ihren Schlüssel, also hat sie noch keinen. Das "
         "Geheimnis aus dem QR-Code steht in der Kopfzeile, davor die Anmeldebremse."
     ),
+    "/api/app/1/hello": (
+        "Die erste Frage der iPhone-App (Modul geraete 0.1.6), bevor sie einen Schlüssel hat: welche App, welche "
+        "Schnittstelle, welche Fassung, welche Anmeldewege und Fähigkeiten. Nichts Persönliches, keine Namen von "
+        "Anbietern."
+    ),
     "/api/app/1/pairing/code": (
         "Derselbe Weg mit dem kurzen Code zum Abtippen: Wer ihn benutzt, hat noch "
         "keinen Schlüssel. Die Bremse zählt je Adresse, der Code gilt zehn Minuten."

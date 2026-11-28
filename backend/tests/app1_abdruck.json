@@ -155,6 +155,15 @@
   "GET /api/app/1/events": [
     "stand"
   ],
+  "GET /api/app/1/hello": [
+    "api",
+    "app",
+    "features",
+    "min_api",
+    "pairing",
+    "sign_in",
+    "version"
+  ],
   "GET /api/app/1/labels": [
     "anzahl",
     "atom",

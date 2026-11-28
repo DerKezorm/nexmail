@@ -227,3 +227,26 @@ public_router.add_api_route(
     summary="Fetch the key from a QR code",
     description="Unknown, wrong, expired and used answer alike (`app_kopplung_unbekannt`).",
 )
+class AppHallo(BaseModel):
+    """Die Antwort von ``GET /api/app/1/hello`` (Modul geraete 0.1.6, ``hello_answer``), hier nur beschrieben, damit die
+    Zusage sie festhält; antworten tut das Modul."""
+
+    app: str
+    api: int
+    min_api: int
+    version: str
+    sign_in: list[str]
+    features: list[str]
+    pairing: list[str]
+
+
+public_router.add_api_route(
+    "/hello",
+    geraetewege.modulweg("/hello", "GET").endpoint,
+    methods=["GET"],
+    response_model=AppHallo,
+    operation_id="hallo_api_app_1_hello_get",
+    summary="Which app and interface this server is (no key)",
+    description="The first question of the app (module geraete 0.1.6): app, interface, version, how one signs in, "
+    "what the server offers and the ways a device comes in. Nothing personal; `Cache-Control: no-store`.",
+)

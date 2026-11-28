@@ -1,5 +1,9 @@
 """Die Wege des Gerätemoduls ``geraete`` 0.1.0 (``vendor/nexgeraete``): iPhone, iPad und Mac koppeln und verwalten.
 
+* ``GET /api/app/1/hello`` (seit 0.1.6): die erste Frage einer App, ohne Schlüssel. Das Modul antwortet, nexmail gibt
+  nur Fassung, Anmeldewege und die Fähigkeiten des Servers (``hallo``); eingehängt am ``public_router`` von
+  ``routers/app_kopplung``, weil die Fläche sonst überall einen Schlüssel verlangt.
+
 * ``app_router`` (``/api/app/1``): Abholen mit QR-Code oder Code, weiteres Gerät über iCloud, Liste, Umbenennen,
   Trennen, Mitteilungen samt Arten je Gerät. nexmail hängt die Wege einzeln in seine Fläche (``routers/app1.py``,
   ``routers/app_kopplung.public_router``), die Wege der veröffentlichten App mit ihrer alten Antwortform in der
@@ -40,6 +44,51 @@ def _adresse(_request: Request) -> str:
     return adressdienst.fuer_modul(gespeichert, get_settings().url_base)
 
 
+#: Was jeder nexmail-Server jeder Person bietet. ``me`` nennt dazu, was an der Person hängt (``umformulieren``,
+#: ``kurzfassung``); ``hello`` kennt noch keine Person und nennt nur diese plus ``push``.
+#: ``todoapps``: Die Adressen für Todo-Apps gibt es. Ob die Person eine verbunden hat, sagt ``/task-apps``; verbunden
+#: wird nur im Browser. ``aufgabenliste``: ``GET /tasks`` samt Abhaken, Entfernen und Abgleich. ``geraete``:
+#: ``POST /devices`` holt einem weiteren Gerät des Kontos einen eigenen Schlüssel.
+GRUNDFAEHIGKEITEN = (
+    "abbestellen",
+    "aenderungen",
+    "aufgabenliste",
+    "endgueltig_loeschen",
+    "geraete",
+    "todoapps",
+    "wiedervorlage",
+)
+
+
+def faehigkeiten_des_servers() -> list[str]:
+    """Die Fähigkeiten ohne Person: die Grundliste, dazu ``push``, wenn ein Relay eingestellt ist."""
+    from ..services import push as pushdienst
+
+    raus = list(GRUNDFAEHIGKEITEN)
+    if pushdienst.relay_adresse():
+        raus.append("push")
+    return raus
+
+
+def hallo() -> api.NexgeraeteHello:
+    """Was nexmail bei ``GET /api/app/1/hello`` neben ``app`` und ``pairing`` des Moduls sagt.
+
+    ⚠️ **Anmeldewege wie auf der Anmeldeseite:** ``password``, solange Konten sich mit Passwort anmelden dürfen (ohne
+    aktiven Anbieter immer), ``oidc``, sobald ein Anbieter an ist. Nur Wörter, nie Namen oder Adressen der Anbieter.
+    """
+    from .. import __version__
+    from ..db import SessionLocal
+    from .oidc import aktiver_anbieter, passwort_anmeldung_an
+
+    with SessionLocal() as db:
+        wege = []
+        if passwort_anmeldung_an(db):
+            wege.append("password")
+        if aktiver_anbieter(db):
+            wege.append("oidc")
+    return api.NexgeraeteHello(version=__version__, sign_in=wege, features=faehigkeiten_des_servers())
+
+
 app_router = api.app_router(
     config=gs.KONFIGURATION,
     store=gs.store_der_anfrage,
@@ -48,6 +97,7 @@ app_router = api.app_router(
     send=lambda url, rumpf: gs.senden(url, rumpf),
     sender=_absender,
     clock=lambda: gs.jetzt(),
+    hello=hallo,
 )
 
 browser_router = api.browser_router(
@@ -70,4 +120,4 @@ def modulweg(pfad: str, methode: str) -> APIRoute:
     raise LookupError(f"{methode} {pfad} is no route of nexgeraete")
 
 
-__all__ = ["app_router", "browser_router", "modulweg"]
+__all__ = ["GRUNDFAEHIGKEITEN", "app_router", "browser_router", "faehigkeiten_des_servers", "hallo", "modulweg"]

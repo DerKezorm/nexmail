@@ -37,7 +37,6 @@ from ..models import Nachricht
 from ..services import abgleich, aenderungen, aliase as aliasdienst
 from ..services import geraete_store, kidienst
 from ..services import konten as kontendienst
-from ..services import push as pushdienst
 from ..vendor.nexgeraete import Caller, DeviceRefused, api, forms
 from ..vendor.nexgeraete import push as geraetepush
 from . import geraete as geraetewege
@@ -133,26 +132,13 @@ class AppSelbstauskunft(BaseModel):
 
 
 def _faehigkeiten(db: DbSession, person) -> list[str]:
-    # ``todoapps``: Die Adressen für Todo-Apps gibt es. Ob die Person eine
-    # verbunden hat, sagt ``/task-apps``; verbunden wird nur im Browser.
-    # ``aufgabenliste``: ``GET /tasks`` samt Abhaken, Entfernen und Abgleich.
-    # ``geraete``: ``POST /devices`` holt einem weiteren Gerät des Kontos einen
-    # eigenen Schlüssel.
-    raus = [
-        "abbestellen",
-        "aenderungen",
-        "aufgabenliste",
-        "endgueltig_loeschen",
-        "geraete",
-        "todoapps",
-        "wiedervorlage",
-    ]
+    """Die Fähigkeiten des Servers (``geraete.faehigkeiten_des_servers``, auch in ``hello``), dazu was an der Person
+    hängt."""
+    raus = geraetewege.faehigkeiten_des_servers()
     if kidienst.erlaubt_fuer(db, person) and person.ki_aktiv:
         raus.append("umformulieren")
     if kidienst.fremde_post_fuer(db, person):
         raus.append("kurzfassung")
-    if pushdienst.relay_adresse():
-        raus.append("push")
     return raus
 
 
@@ -663,6 +649,7 @@ ZUGESAGT = (
     "/api/app/1/events",
     "/api/app/1/folders/{ordner_id}/empty",
     "/api/app/1/folders/{ordner_id}/read",
+    "/api/app/1/hello",
     "/api/app/1/labels",
     "/api/app/1/me",
     "/api/app/1/messages",

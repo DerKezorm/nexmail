@@ -405,6 +405,7 @@ def _adressen() -> list[tuple[str, str]]:
 
 
 OEFFENTLICH = {
+    "/api/app/1/hello",
     "/api/app/1/pairing/code",
     "/api/app/1/pairing/1/key",
 }

@@ -103,8 +103,13 @@ def test_die_flaeche_der_app_ist_zu_und_nur_sie_traegt_den_schutz():
 
 
 def test_oeffentlich_ist_auf_der_flaeche_nur_das_abholen():
+    """Ohne Schlüssel nur das Abholen und die erste Frage ``hello`` (geraete 0.1.6), die nichts Persönliches nennt."""
     auf_der_flaeche = {p for p in OEFFENTLICHE_PFADE if p.startswith("/api/app/")}
-    assert auf_der_flaeche == {"/api/app/1/pairing/{pairing_id}/key", "/api/app/1/pairing/code"}
+    assert auf_der_flaeche == {
+        "/api/app/1/hello",
+        "/api/app/1/pairing/{pairing_id}/key",
+        "/api/app/1/pairing/code",
+    }
 
 
 def test_jeder_eintrag_auf_der_liste_hat_einen_grund():
