@@ -110,6 +110,8 @@ def _laden(*zusatz: tuple[str, tuple]) -> tuple[dict[str, set[str]], dict[str, i
         verbindung.executescript(gzip.decompress(dump_datei().read_bytes()).decode("utf-8"))
         verbindung.execute("UPDATE sitzung SET gueltig_bis = datetime('now', '+30 days')")
         verbindung.execute("UPDATE einladung SET laeuft_ab = datetime('now', '+7 days') WHERE eingeloest IS NULL")
+        # A paired device rests after 365 days unused.
+        verbindung.execute("UPDATE sitzung SET zuletzt_gesehen = datetime('now') WHERE art = 'geraet'")
         for befehl, werte in zusatz:
             verbindung.execute(befehl, werte)
         verbindung.commit()
