@@ -151,18 +151,7 @@ def vorlage(
             in_reply_to=zerlegt.in_reply_to,
             references=zerlegt.references,
             entwurf_uid=nachricht.uid,
-            anlagen=[
-                VorlagenAnlage(
-                    dateiname=a.dateiname,
-                    mime_typ=a.mime or "application/octet-stream",
-                    inhalt_b64=base64.b64encode(a.inhalt).decode("ascii"),
-                    # Nur ein Bild im Text behält seine cid; ein PDF mit
-                    # Content-ID ginge sonst beim Senden als Teil des
-                    # Textes hinaus statt als Anhang (Issue #14).
-                    cid=a.cid if a.eingebettet(zerlegt.html) else "",
-                )
-                for a in zerlegt.anhaenge
-            ],
+            anlagen=_anlagen(zerlegt),
         )
 
     if art == "weiter":
@@ -179,6 +168,11 @@ def vorlage(
             html=verfassen.weiterleitung_html(zerlegt),
             in_reply_to="",
             references=[],
+            # ⚠️ **Die Anhänge fahren mit** (Issue #23). Bis 0.35.0 stand hier
+            # nichts: Der Editor zeigte keinen Anhang, und der Empfänger bekam
+            # nur den Text. Bilder im Text behalten ihre cid, sonst stünde im
+            # weitergeleiteten Text ein Bild, das nirgends liegt.
+            anlagen=_anlagen(zerlegt),
         )
 
     from ..services import signaturen as signaturdienst
@@ -196,6 +190,24 @@ def vorlage(
         in_reply_to=zerlegt.message_id,
         references=verfassen.references_fuer_antwort(zerlegt),
     )
+
+
+def _anlagen(zerlegt: mime.Zerlegt) -> list[VorlagenAnlage]:
+    """Die Anhänge einer Mail als Anlagen der Vorlage, für Entwurf und
+    Weiterleitung.
+
+    Nur ein Bild im Text behält seine cid; ein PDF mit Content-ID ginge sonst
+    beim Senden als Teil des Textes hinaus statt als Anhang (Issue #14).
+    """
+    return [
+        VorlagenAnlage(
+            dateiname=a.dateiname,
+            mime_typ=a.mime or "application/octet-stream",
+            inhalt_b64=base64.b64encode(a.inhalt).decode("ascii"),
+            cid=a.cid if a.eingebettet(zerlegt.html) else "",
+        )
+        for a in zerlegt.anhaenge
+    ]
 
 
 def _antwortabsender(konto: Konto, nachricht: Nachricht) -> str:

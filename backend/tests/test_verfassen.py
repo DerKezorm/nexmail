@@ -656,6 +656,79 @@ def test_entwurfs_vorlage_behaelt_blindkopie_und_anhaenge(klient, db, postausgan
     )
 
 
+@pytest.fixture
+def mail_mit_anhaengen(db, postausgang):
+    """Eine eingegangene Mail mit PDF und Bild im Text, abgeglichen im
+    Posteingang - so, wie jemand sie weiterleiten will."""
+    konto, smtp, server = postausgang
+    server.einwerfen("INBOX", 3, "Halb fertig", roh=_entwurfs_mail())
+    posteingang = next(o for o in konto.ordner if o.pfad == "INBOX")
+    abgleich.ordner_abgleichen(server, db, konto, posteingang)
+    nachricht = (
+        db.execute(select(Nachricht).where(Nachricht.ordner_id == posteingang.id))
+        .scalars()
+        .one()
+    )
+    return konto, smtp, nachricht
+
+
+def test_weiterleitung_traegt_die_anhaenge(klient, mail_mit_anhaengen):
+    """⚠️ Issue #23: Beim Weiterleiten fehlten alle Anhänge, im Editor und
+    beim Empfänger."""
+    _, _, nachricht = mail_mit_anhaengen
+
+    vorlage = klient.get(f"/api/verfassen/vorlage/{nachricht.id}?art=weiter").json()
+
+    namen = {a["dateiname"]: a for a in vorlage["anlagen"]}
+    assert set(namen) == {"bild.png", "Rechnung.pdf"}, (
+        "Die Weiterleitung bringt die Anhänge der Mail nicht mit."
+    )
+    assert base64.b64decode(namen["Rechnung.pdf"]["inhalt_b64"]) == b"%PDF-1.4 test"
+    assert base64.b64decode(namen["bild.png"]["inhalt_b64"]) == b"\x89PNG"
+    # Das Bild steht im weitergeleiteten Text, das PDF nicht (Issue #14).
+    assert namen["bild.png"]["cid"] == "bild1"
+    assert namen["Rechnung.pdf"]["cid"] == ""
+    assert "cid:bild1" in vorlage["html"]
+
+
+def test_gesendete_weiterleitung_hat_die_anhaenge(klient, mail_mit_anhaengen):
+    """Am versendeten MIME gemessen: das PDF als Anhang, das Bild beim Text.
+    Die Oberfläche schickt die Anlagen der Vorlage unverändert mit."""
+    konto, smtp, nachricht = mail_mit_anhaengen
+
+    vorlage = klient.get(f"/api/verfassen/vorlage/{nachricht.id}?art=weiter").json()
+    antwort = klient.post(
+        "/api/verfassen/senden",
+        json={
+            "konto_id": konto.id,
+            "an": ["empfaenger@example.org"],
+            "betreff": vorlage["betreff"],
+            "html": "<p>Zur Info.</p>" + vorlage["html"],
+            "anlagen": vorlage["anlagen"],
+        },
+    )
+    assert antwort.status_code == 200
+    assert antwort.json()["stand"] == "gesendet"
+
+    _, _, roh = smtp.gesendet[0]
+    m = _gelesen(roh)
+    pdf = [t for t in m.walk() if t.get_content_type() == "application/pdf"]
+    assert len(pdf) == 1
+    assert pdf[0].get_filename() == "Rechnung.pdf"
+    assert pdf[0].get_content_disposition() == "attachment"
+    assert pdf[0].get_payload(decode=True) == b"%PDF-1.4 test"
+    bild = [t for t in m.walk() if t.get_content_type() == "image/png"]
+    assert len(bild) == 1
+    assert bild[0]["Content-ID"] == "<bild1>"
+
+
+def test_antwort_traegt_keine_anhaenge(klient, mail_mit_anhaengen):
+    """Gegenstück: Wer antwortet, schickt die Anhänge nicht zurück."""
+    _, _, nachricht = mail_mit_anhaengen
+    vorlage = klient.get(f"/api/verfassen/vorlage/{nachricht.id}?art=antwort").json()
+    assert vorlage["anlagen"] == []
+
+
 def test_eml_dateiname_ist_dateinamensicher():
     """Der Betreff kommt von außen — Pfadzeichen formen den Namen nicht mit."""
     assert mime.eml_dateiname("Re: was/geht?") == "Re_ was_geht_.eml"
