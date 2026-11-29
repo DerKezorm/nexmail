@@ -121,3 +121,91 @@ export function eigenesHtml(html: string, signaturHtml = ''): string {
   const blockAnfang = eigen.lastIndexOf('<', imHtml)
   return eigen.slice(0, blockAnfang === -1 ? imHtml : blockAnfang).trim()
 }
+
+/** Tags, die nichts umschließen — sie zählen beim Gleichgewicht nicht mit. */
+const LEERE_TAGS = /^(br|img|hr|wbr)$/i
+
+/** Ob jedes Tag im Stück auch innerhalb des Stücks wieder zugeht.
+ *
+ *  ⚠️ **Die Sicherung gegen einen Schnitt mitten durch einen Absatz.** Steht
+ *  die Signatur im selben Absatz wie eigener Text („Danke! Viele Grüße …"),
+ *  ginge der Schnitt über das schließende ``</p>`` hinaus, das ``<p>`` davor
+ *  bliebe offen. Dann lieber gar nicht tauschen. */
+function ausgewogen(stueck: string): boolean {
+  const offen: string[] = []
+  for (const [, zu, name] of stueck.matchAll(/<(\/?)([a-z][a-z0-9]*)\b[^>]*>/gi)) {
+    if (LEERE_TAGS.test(name)) continue
+    if (!zu) offen.push(name.toLowerCase())
+    else if (offen.pop() !== name.toLowerCase()) return false
+  }
+  return offen.length === 0
+}
+
+/** Wo die eingesetzte Signatur im Editor-HTML steht — ganz, mit ihren Tags.
+ *
+ *  ⚠️ **Die ganze Wortfolge, nicht die ersten sechs Wörter wie oben.** Wer
+ *  hier zu kurz greift, ersetzt eine Signatur, unter die jemand von Hand
+ *  „Mobil: …" geschrieben hat, und die Zeile ist weg. Gesucht wird nur im
+ *  eigenen Teil: Ein Zitat kann dieselbe Signatur enthalten, und die gehört
+ *  dem, der die Mail geschrieben hat. */
+function signaturStelle(html: string, signaturHtml: string): { anfang: number; ende: number } | null {
+  const worte = textMitKarte(signaturHtml)
+    .text.split(/(?:\s|&nbsp;)+/i)
+    .filter(Boolean)
+  if (worte.length === 0) return null
+
+  const eigen = html.slice(0, zitatBeginn(html))
+  const muster = new RegExp(
+    worte.map((w) => w.replace(SONDERZEICHEN, '\\$&')).join('(?:\\s|&nbsp;)+'),
+    'i',
+  )
+  const { text, karte } = textMitKarte(eigen)
+  const treffer = muster.exec(text)
+  if (!treffer) return null
+
+  /* Nach vorn: die öffnenden Tags, die direkt davor stehen (``<p><strong>``).
+     Nach hinten: die schließenden direkt dahinter (``</strong></p>``). */
+  let anfang = karte[treffer.index]
+  for (;;) {
+    const davor = /<[^/!][^>]*>\s*$/.exec(eigen.slice(0, anfang))
+    if (!davor) break
+    anfang = davor.index
+  }
+  let ende = karte[treffer.index + treffer[0].length - 1] + 1
+  for (;;) {
+    const danach = /^\s*<\/[^>]+>/.exec(eigen.slice(ende))
+    if (!danach) break
+    ende += danach[0].length
+  }
+  return ausgewogen(eigen.slice(anfang, ende)) ? { anfang, ende } : null
+}
+
+/** Die Signatur eines anderen Postfachs an die Stelle der bisherigen.
+ *
+ *  Gebraucht, wenn beim Schreiben der Absender wechselt (Issue #24): Die
+ *  Signatur kam mit dem ersten Postfach und blieb bis dahin stehen.
+ *
+ *  - Die bisherige steht unverändert da: Sie wird ersetzt (oder entfernt,
+ *    wenn das neue Postfach keine hat).
+ *  - Es gab keine: Die neue kommt ans Ende des eigenen Texts, bei einer
+ *    Antwort mit der üblichen Leerzeile vor das Zitat.
+ *  - ⚠️ Die bisherige ist **nicht mehr zu finden**, weil jemand sie
+ *    umgeschrieben hat: `null`, und nichts wird angefasst. Eine zweite
+ *    Signatur unter der umgeschriebenen wäre schlimmer als die alte.
+ */
+export function signaturTauschen(html: string, alt: string, neu: string): string | null {
+  const altLeer = textMitKarte(alt).text.trim() === ''
+  if (!altLeer) {
+    const stelle = signaturStelle(html, alt)
+    if (!stelle) return null
+    return html.slice(0, stelle.anfang) + neu + html.slice(stelle.ende)
+  }
+  if (!neu) return html
+  const zitat = zitatBeginn(html)
+  if (zitat === html.length) return html + neu
+  /* Die Vorlage einer Antwort ist „Leerzeile · Signatur · Leerzeile · Zitat";
+     ohne Signatur stehen dort zwei Leerzeilen. Die neue kommt dazwischen. */
+  const leerzeile = '<p></p>'
+  const stelle = html.slice(0, zitat).endsWith(leerzeile) ? zitat - leerzeile.length : zitat
+  return html.slice(0, stelle) + neu + html.slice(stelle)
+}

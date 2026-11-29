@@ -24,7 +24,7 @@ import { Adressfeld } from './Adressfeld'
 import { Editor } from './Editor'
 import { KiFenster } from './KiFenster'
 import type { KiAuswahl } from './KiFenster'
-import { eigenesHtml } from '../lib/eigenerteil'
+import { eigenesHtml, signaturTauschen } from '../lib/eigenerteil'
 import type { TextvorlagenZeile } from '../pages/Textvorlagen'
 import { textAlsHtml } from '../lib/leselinks'
 import type { Vorbelegung } from '../lib/leselinks'
@@ -182,6 +182,20 @@ export function VerfassenFenster({
      eines Entwurfs bleibt sie leer; die Signatur steckt dort schon im Text
      und lässt sich nicht mehr sicher vom eigenen unterscheiden. */
   const [signaturHtml, setSignaturHtml] = useState('')
+  /* Ob dieses Fenster die Signatur selbst eingesetzt hat — nur dann darf es
+     sie beim Wechsel des Absenders tauschen (Issue #24). ⚠️ **Beim
+     Weiterschreiben eines Entwurfs nicht:** Dort steckt sie schon im Text,
+     unerkannt, und eine zweite käme dazu. Dazu die Nummer des letzten
+     Abrufs: Wer zweimal schnell wechselt, bekommt die Antworten vielleicht
+     in falscher Reihenfolge, und nur die letzte zählt. */
+  const signaturVerwaltet = useRef(false)
+  const signaturAbruf = useRef(0)
+  /* Stand von JETZT für den Tausch, der erst nach dem Abruf läuft. */
+  const signaturJetzt = useRef('')
+  const htmlJetzt = useRef('')
+  useEffect(() => {
+    signaturJetzt.current = signaturHtml
+  }, [signaturHtml])
   /* Was beim Öffnen des KI-Fensters gerade dastand. ⚠️ **Beim Öffnen
      eingefroren**, nicht laufend gelesen: Der Editor verliert seine Markierung,
      sobald der Fokus ins Fenster wandert. */
@@ -327,6 +341,8 @@ export function VerfassenFenster({
     setEntwurfUid(0)
     setWichtigkeit('normal')
     setSignaturHtml('')
+    signaturVerwaltet.current = false
+    signaturAbruf.current += 1
 
     if (wiederauf) {
       /* Wieder-Öffnen nach „Rückgängig": alles kommt aus dem Speicher.
@@ -394,10 +410,14 @@ export function VerfassenFenster({
       setHtml(anfang)
       // Die Signatur kommt aus dem Server — eine neue Nachricht hat keine
       // Bezugsnachricht und geht deshalb nicht über /vorlage.
+      signaturVerwaltet.current = true
       if (konto) {
+        const nr = signaturAbruf.current
         void api
           .holen<{ html: string }>(`/api/verfassen/signatur/${konto}`)
           .then((s) => {
+            // Inzwischen ein anderer Absender gewählt: Dessen Abruf gilt.
+            if (nr !== signaturAbruf.current) return
             setSignaturHtml(s.html ?? '')
             setHtml(s.html ? `${anfang}${s.html}` : anfang)
           })
@@ -459,6 +479,7 @@ export function VerfassenFenster({
         setHtml(inhalt)
         setEntwurfUid(v.entwurf_uid ?? 0)
         setSignaturHtml(art === 'entwurf' ? '' : (v.signatur ?? ''))
+        signaturVerwaltet.current = art !== 'entwurf'
         setKette({ in_reply_to: v.in_reply_to, references: v.references })
         setAnlagen(mitgebracht)
       })
@@ -466,6 +487,36 @@ export function VerfassenFenster({
       .finally(() => setLaedt(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offen, art, bezug?.id])
+
+  useEffect(() => {
+    htmlJetzt.current = html
+  }, [html])
+
+  /** Die Signatur des neuen Absender-Postfachs holen und gegen die bisherige
+   *  tauschen (Issue #24). Steht die bisherige nicht mehr unverändert da,
+   *  bleibt der Text, wie er ist — siehe `signaturTauschen`. */
+  function signaturWechseln(konto: string) {
+    if (!signaturVerwaltet.current) return
+    signaturAbruf.current += 1
+    const nr = signaturAbruf.current
+    void api
+      .holen<{ html: string }>(`/api/verfassen/signatur/${konto}`)
+      .then((s) => {
+        if (nr !== signaturAbruf.current || !signaturVerwaltet.current) return
+        const neu = s.html ?? ''
+        const alt = signaturJetzt.current
+        if (neu === alt) return
+        /* ⚠️ **Der Editor ist der Stand, nicht `html`.** Wer schnell tippt,
+           ist dem gemeldeten Stand ein paar Zeichen voraus (siehe Editor). */
+        const editor = editorRef.current
+        const vorher = editor && !editor.isDestroyed ? editor.getHTML() : htmlJetzt.current
+        const nachher = signaturTauschen(vorher, alt, neu)
+        if (nachher === null) return
+        setHtml(nachher)
+        setSignaturHtml(neu)
+      })
+      .catch(() => undefined)
+  }
 
   const [kette, setKette] = useState<{ in_reply_to: string; references: string[] }>({
     in_reply_to: '',
@@ -868,7 +919,9 @@ export function VerfassenFenster({
               value={`${kontoId}|${vonAdresse}`}
               onChange={(e) => {
                 const trenner = e.target.value.indexOf('|')
-                setKontoId(e.target.value.slice(0, trenner))
+                const neuesKonto = e.target.value.slice(0, trenner)
+                if (neuesKonto !== kontoId) signaturWechseln(neuesKonto)
+                setKontoId(neuesKonto)
                 setVonAdresse(e.target.value.slice(trenner + 1))
               }}
               className="min-w-0 flex-1 cursor-pointer bg-transparent text-sm text-fg-1 outline-none"

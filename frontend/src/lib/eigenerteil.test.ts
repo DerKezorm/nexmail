@@ -6,7 +6,7 @@
  * deshalb ihren Test.
  */
 import { describe, expect, it } from 'vitest'
-import { eigenesHtml, zitatBeginn } from './eigenerteil'
+import { eigenesHtml, signaturTauschen, zitatBeginn } from './eigenerteil'
 
 const SIGNATUR = '<p>Viele Grüße<br>Alex Bergmann<br>Musterfirma GmbH</p>'
 
@@ -138,5 +138,75 @@ describe('eigenesHtml', () => {
     /* „Viele Grüße" allein darf nicht reichen — erst die Wortfolge samt Namen
        ist die Signatur. */
     expect(eigenesHtml(html, SIGNATUR)).toContain('Das war es von mir')
+  })
+})
+
+describe('signaturTauschen (Issue #24)', () => {
+  const PRIVAT = '<p>Grüße<br>Alex</p>'
+  const ZITAT = '<p>Am 1. Mai schrieb Kim:</p><blockquote><p>Kurz: Viele Grüße Alex Bergmann Musterfirma GmbH</p></blockquote>'
+
+  it('ersetzt die Signatur einer neuen Mail', () => {
+    const html = `<p>Hallo</p>${SIGNATUR}`
+    expect(signaturTauschen(html, SIGNATUR, PRIVAT)).toBe(`<p>Hallo</p>${PRIVAT}`)
+  })
+
+  it('findet sie auch so, wie der Editor sie umgeschrieben hat', () => {
+    const imEditor = '<p>Hallo</p><p>Viele Grüße<br>Alex Bergmann<br>Musterfirma GmbH</p>'
+    expect(signaturTauschen(imEditor, SIGNATUR, PRIVAT)).toBe(`<p>Hallo</p>${PRIVAT}`)
+  })
+
+  it('nimmt mehrere Absätze und Auszeichnung ganz mit', () => {
+    const alt = '<p><strong>Alex Bergmann</strong></p><p>Musterfirma <em>GmbH</em></p>'
+    const html = `<p>Text</p>${alt}`
+    expect(signaturTauschen(html, alt, PRIVAT)).toBe(`<p>Text</p>${PRIVAT}`)
+  })
+
+  it('lässt das Zitat in Ruhe, auch wenn dort dieselbe Signatur steht', () => {
+    const html = `<p></p>${SIGNATUR}<p></p>${ZITAT}`
+    expect(signaturTauschen(html, SIGNATUR, PRIVAT)).toBe(`<p></p>${PRIVAT}<p></p>${ZITAT}`)
+  })
+
+  it('entfernt die Signatur, wenn das neue Postfach keine hat', () => {
+    expect(signaturTauschen(`<p>Hallo</p>${SIGNATUR}`, SIGNATUR, '')).toBe('<p>Hallo</p>')
+  })
+
+  it('setzt eine ein, wo vorher keine war — ans Ende einer neuen Mail', () => {
+    expect(signaturTauschen('<p>Hallo</p>', '', PRIVAT)).toBe(`<p>Hallo</p>${PRIVAT}`)
+  })
+
+  it('setzt eine ein, wo vorher keine war — zwischen die Leerzeilen vor dem Zitat', () => {
+    /* Die Vorlage einer Antwort ohne Signatur: zwei Leerzeilen, dann das Zitat. */
+    const html = `<p></p><p></p>${ZITAT}`
+    expect(signaturTauschen(html, '', PRIVAT)).toBe(`<p></p>${PRIVAT}<p></p>${ZITAT}`)
+  })
+
+  it('lässt eine umgeschriebene Signatur stehen und setzt keine zweite dazu', () => {
+    const html = '<p>Hallo</p><p>Viele Grüße<br>Alex Bergmann<br>Mobil 0170 123</p>'
+    expect(signaturTauschen(html, SIGNATUR, PRIVAT)).toBeNull()
+  })
+
+  it('verliert keine Zeile, die jemand an die Signatur angehängt hat', () => {
+    /* Im selben Absatz: Der Schnitt ginge mitten durch ihn, also gar keiner. */
+    const html = '<p>Hallo</p><p>Viele Grüße<br>Alex Bergmann<br>Musterfirma GmbH<br>Mobil 0170 123</p>'
+    expect(signaturTauschen(html, SIGNATUR, PRIVAT)).toBeNull()
+  })
+
+  it('vergleicht die ganze Signatur, nicht nur ihren Anfang', () => {
+    /* ⚠️ Mit den ersten sechs Wörtern allein (wie in `eigenesHtml`) wäre der
+       erste Absatz ersetzt worden und die von Hand geänderte Anschrift stünde
+       verwaist unter der neuen Signatur. */
+    const alt = '<p>Viele Grüße Alex Bergmann Musterfirma GmbH</p><p>Hauptstraße 5</p>'
+    const html = '<p>Hallo</p><p>Viele Grüße Alex Bergmann Musterfirma GmbH</p><p>Hauptstraße 7</p>'
+    expect(signaturTauschen(html, alt, PRIVAT)).toBeNull()
+  })
+
+  it('schneidet nicht mitten durch einen Absatz mit eigenem Text', () => {
+    const alt = '<p>Alex Bergmann</p>'
+    const html = '<p>Danke! <em>Alex Bergmann</em></p>'
+    expect(signaturTauschen(html, alt, PRIVAT)).toBeNull()
+  })
+
+  it('ändert nichts, wenn beide leer sind', () => {
+    expect(signaturTauschen('<p>Hallo</p>', '', '')).toBe('<p>Hallo</p>')
   })
 })
