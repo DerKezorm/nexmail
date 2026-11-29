@@ -49,12 +49,27 @@ def _adresse(_request: Request) -> str:
 #: ``todoapps``: Die Adressen für Todo-Apps gibt es. Ob die Person eine verbunden hat, sagt ``/task-apps``; verbunden
 #: wird nur im Browser. ``aufgabenliste``: ``GET /tasks`` samt Abhaken, Entfernen und Abgleich. ``geraete``:
 #: ``POST /devices`` holt einem weiteren Gerät des Kontos einen eigenen Schlüssel.
+#: Seit der Funktionsrunde für nexmail-ios 1.3.0 (29.11.2026): ``favoriten`` (``GET``/``PUT /favorites``),
+#: ``signaturen`` (``GET /signatures``), ``textvorlagen`` (``GET /text-templates``), ``abwesenheit`` (``/away``),
+#: ``ordner_anlegen`` (``POST /accounts/{id}/folders``), ``drucken`` (``GET /messages/{id}/print``), ``kalender``
+#: (``/calendars``, ``/calendar/events``, ``/nextime/…``), ``kontakte`` (``/contacts``, ``/address-books``,
+#: ``/contacts/{id}/photo``), ``termin_aus_mail`` (``/messages/{id}/event-from-mail``). ``nexpaper`` hängt an der
+#: Person und steht nur in ``me``.
 GRUNDFAEHIGKEITEN = (
     "abbestellen",
+    "abwesenheit",
     "aenderungen",
     "aufgabenliste",
+    "drucken",
     "endgueltig_loeschen",
+    "favoriten",
     "geraete",
+    "kalender",
+    "kontakte",
+    "ordner_anlegen",
+    "signaturen",
+    "termin_aus_mail",
+    "textvorlagen",
     "todoapps",
     "wiedervorlage",
 )

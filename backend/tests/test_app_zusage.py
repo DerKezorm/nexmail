@@ -83,7 +83,9 @@ def test_jede_zugesagte_adresse_hat_eine_antwortform():
         "DELETE /api/app/1/drafts/{uid}",
         "DELETE /api/app/1/snoozes/{eintrag_id}",
         "DELETE /api/app/1/tasks/{aufgabe_id}",
+        "GET /api/app/1/contacts/{kontakt_id}/photo",
         "GET /api/app/1/messages/{nachricht_id}/attachments/{anhang_id}",
+        "GET /api/app/1/messages/{nachricht_id}/print",
         "GET /api/app/1/sender-image",
         "POST /api/app/1/tasks/sync",
     }

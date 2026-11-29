@@ -311,6 +311,11 @@ class Benutzer(Base):
     #: Postfächer stehen. ⚠️ **Am Konto, nicht im Browser**, damit sie auf jedem
     #: Gerät gleich ist (22.11.2026).
     gruppen_reihenfolge: Mapped[str] = mapped_column(Text, default="")
+    #: Die Favoriten der Ordnerspalte, als JSON-Liste von Ordnerkennungen
+    #: (Zeichenketten), in der Reihenfolge der Anzeige (``routers/favoriten``).
+    #: ⚠️ **Am Konto, nicht im Browser** (bis 0.35.3 in ``localStorage``),
+    #: damit Browser und iPhone-App dieselben zeigen (29.11.2026).
+    favoriten: Mapped[str] = mapped_column(Text, default="", server_default="")
 
     #: Welcher Kalender zuletzt für Termine aus einem Postfach gewählt wurde,
     #: als JSON ``{"<konto_id>": "<kalender>"}`` (``nt:<id>`` für nextime).

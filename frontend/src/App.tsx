@@ -137,6 +137,13 @@ import type { Ausgangseintrag, Konto, Nachricht, Ordner, Schlagwort } from './da
 import { Schlagwortmarke } from './components/Schlagwortmarke'
 import { Umzugsfenster } from './components/Umzugsfenster'
 import { useGemerkt, useSchmal } from './lib/haken'
+import {
+  FAVORITEN_SCHLUESSEL,
+  browserListe,
+  browserSpeicher,
+  favoritenLaden,
+  favoritUmschalten,
+} from './lib/favoriten'
 import { lesemodusAus } from './lib/lesemodus'
 import type { Lesemodus } from './lib/lesemodus'
 import { danachAus, danachWaehlen } from './lib/danach'
@@ -461,7 +468,53 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
   const [listeBreite, setListeBreite] = useGemerkt('nexmail.listeBreite', 380)
   const [schubladeOffen, setSchubladeOffen] = useState(false)
 
-  const [favoriten, setFavoriten] = useGemerkt<string[]>('nexmail.favoriten', [])
+  /* Die Favoriten am Konto (`/api/favoriten`), nicht mehr im Browser; die
+     alte Browser-Liste wandert beim ersten Start einmal hinauf
+     (`lib/favoriten.ts`). ⚠️ Umschalten ist sofort zu sehen und geht danach
+     zum Server; lehnt er ab, gilt wieder sein letzter Stand. Nur die Antwort
+     der jüngsten Anfrage zählt, sonst setzte ein langsames erstes PUT einen
+     schnellen zweiten Klick zurück. */
+  const [favoriten, setFavoriten] = useState<string[]>([])
+  const favoritenBestaetigt = useRef<string[]>([])
+  const favoritenAnfrage = useRef(0)
+  useEffect(() => {
+    let vorbei = false
+    favoritenLaden(
+      () => api.holen<{ ordner: string[] }>('/api/favoriten').then((a) => a.ordner),
+      (liste) => api.aendern<{ ordner: string[] }>('/api/favoriten', { ordner: liste }).then((a) => a.ordner),
+      browserSpeicher,
+    )
+      .then((liste) => {
+        if (vorbei) return
+        favoritenBestaetigt.current = liste
+        setFavoriten(liste)
+      })
+      .catch(() => {
+        // Server nicht erreichbar: wenigstens zeigen, was der Browser noch kennt.
+        if (!vorbei) setFavoriten(browserListe(browserSpeicher.lesen(FAVORITEN_SCHLUESSEL)))
+      })
+    return () => {
+      vorbei = true
+    }
+  }, [])
+  const favoritUmschaltenUndSpeichern = useCallback(
+    (id: string) => {
+      const neu = favoritUmschalten(favoriten, id)
+      const nummer = ++favoritenAnfrage.current
+      setFavoriten(neu)
+      api
+        .aendern<{ ordner: string[] }>('/api/favoriten', { ordner: neu })
+        .then((a) => {
+          favoritenBestaetigt.current = a.ordner
+          if (nummer === favoritenAnfrage.current) setFavoriten(a.ordner)
+        })
+        .catch((f) => {
+          if (nummer === favoritenAnfrage.current) setFavoriten(favoritenBestaetigt.current)
+          setStoerung(servermeldung(f, t('anmeldung.fehler_allgemein')))
+        })
+    },
+    [favoriten, t],
+  )
   const [eingeklappt, setEingeklappt] = useGemerkt<string[]>('nexmail.eingeklappt', [])
 
   const [verfassen, setVerfassen] = useState<{
@@ -2011,8 +2064,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
       id: 'favorit',
       text: istFavorit ? t('ordner.favorit_weg') : t('ordner.favorit_hinzu'),
       symbol: istFavorit ? <StarOff /> : <Star />,
-      tun: () =>
-        setFavoriten(istFavorit ? favoriten.filter((id) => id !== o.id) : [...favoriten, o.id]),
+      tun: () => favoritUmschaltenUndSpeichern(o.id),
     },
     {
       id: 'neu',

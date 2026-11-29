@@ -23,6 +23,7 @@ Schloss eines Postfachs und den ersten Abruf einer Mail; danach kommt 503 samt
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -35,25 +36,34 @@ from ..deps import AktiveSitzung, AngemeldeterBenutzer, DbSession
 from ..meldung import MeldungHttp
 from ..models import Nachricht
 from ..services import abgleich, aenderungen, aliase as aliasdienst
-from ..services import geraete_store, kidienst
+from ..services import geraete_store, kidienst, verbinden_store
 from ..services import konten as kontendienst
+from ..vendor import nexverbinden
 from ..vendor.nexgeraete import Caller, DeviceRefused, api, forms
 from ..vendor.nexgeraete import push as geraetepush
 from . import geraete as geraetewege
 from . import (
     absenderbild,
+    abwesenheit,
+    adressbuecher,
     app_kopplung,
     aufgaben,
     aufgabenziele,
+    favoriten,
+    kalender,
     ki,
     kontakte,
     konten,
     nachrichten,
+    regeln,
     schlagworte,
     suche,
     termine,
     verfassen,
 )
+from . import nexpaper as nexpaperwege
+from . import nextime as nextimewege
+from .auth import _reihenfolge_lesen
 
 router = APIRouter(prefix="/api/app/1", tags=["app"])
 
@@ -129,16 +139,30 @@ class AppSelbstauskunft(BaseModel):
     account: dict[str, Any] | None = None
     device: dict[str, Any] | None = None
     offers: dict[str, Any] | None = None
+    #: Seit der Funktionsrunde (nexmail-ios 1.3.0): die eigene Reihenfolge der Gruppen-Reiter, wie
+    #: ``GET /api/auth/ich`` sie nennt (Schlagworte); leer heißt: wie die Postfächer stehen.
+    gruppen_reihenfolge: list[str] = []
+
+
+def _nexpaper_verbunden(db: DbSession, person) -> bool:
+    """Dieselbe Frage wie die Karte in ``GET /api/connect/partners``: steht ``nexpaper`` dort auf ``connected``?"""
+    karten = nexverbinden.views(
+        verbinden_store.CONFIG, verbinden_store.store_fuer(db), person.id, datetime.now(UTC)
+    )
+    return any(k.get("partner") == "nexpaper" and k.get("state") == "connected" for k in karten)
 
 
 def _faehigkeiten(db: DbSession, person) -> list[str]:
     """Die Fähigkeiten des Servers (``geraete.faehigkeiten_des_servers``, auch in ``hello``), dazu was an der Person
-    hängt."""
+    hängt: ``umformulieren``, ``kurzfassung`` und ``nexpaper`` (Anhang als Dokument, ``/nexpaper/vaults``), wenn die
+    Person nexpaper per Klick verbunden hat."""
     raus = geraetewege.faehigkeiten_des_servers()
     if kidienst.erlaubt_fuer(db, person) and person.ki_aktiv:
         raus.append("umformulieren")
     if kidienst.fremde_post_fuer(db, person):
         raus.append("kurzfassung")
+    if _nexpaper_verbunden(db, person):
+        raus.append("nexpaper")
     return raus
 
 
@@ -172,6 +196,7 @@ def selbstauskunft(
         ],
         geraet=AppGeraet(id=sitzung.id, name=sitzung.geraet),
         faehigkeiten=_faehigkeiten(db, person),
+        gruppen_reihenfolge=_reihenfolge_lesen(person.gruppen_reihenfolge),
         **neu,
     )
 
@@ -466,6 +491,63 @@ _zweitschrift(
 _zweitschrift("/ai/text", ki.router, ki.text, "POST", "Rephrase, correct or translate a draft")
 
 
+# --- Funktionsrunde (nexmail-ios 1.3.0, 29.11.2026) ------------------------- #
+#
+# ⚠️ **Jede Adresse hier hat ihre Fähigkeit** (``geraete.GRUNDFAEHIGKEITEN``, ``nexpaper`` je Person in ``me``): Ein
+# Server von vorher kennt die Wege nicht, und ein unbekanntes ``GET`` unter ``/api/`` antwortet dort mit 200 und der
+# Startseite (Auffangweg). Die App fragt also nur, was ``faehigkeiten`` nennt.
+
+_zweitschrift("/favorites", favoriten.router, favoriten.lesen, "GET", "The favourite folders, in their order")
+_zweitschrift(
+    "/favorites", favoriten.router, favoriten.schreiben, "PUT", "Replace the favourite folders (own folders only)"
+)
+_zweitschrift("/signatures", regeln.router, regeln.signaturen, "GET", "The signatures of all mailboxes")
+_zweitschrift("/text-templates", regeln.router, regeln.textvorlagen, "GET", "The text templates")
+_zweitschrift("/away", abwesenheit.router, abwesenheit.alle, "GET", "Out of office, per mailbox")
+_zweitschrift(
+    "/away/{konto_id}", abwesenheit.router, abwesenheit.stellen, "PUT", "Set the out of office of a mailbox"
+)
+_zweitschrift(
+    "/accounts/{konto_id}/folders", konten.router, konten.ordner_anlegen, "POST", "Create a folder on the server"
+)
+_zweitschrift(
+    "/messages/{nachricht_id}/print",
+    nachrichten.router,
+    nachrichten.druck,
+    "GET",
+    "The message as a page to print (HTML)",
+)
+_zweitschrift(
+    "/messages/{nachricht_id}/event-from-mail",
+    termine.router,
+    termine.aus_mail,
+    "GET",
+    "Events made from this message, and the calendar chosen before",
+)
+_zweitschrift(
+    "/messages/{nachricht_id}/event-from-mail",
+    termine.router,
+    termine.termin_aus_mail,
+    "POST",
+    "Make an event from this message, in nextime or an own calendar",
+)
+_zweitschrift(
+    "/messages/{nachricht_id}/attachments/{anhang_id}/nexpaper",
+    nachrichten.router,
+    nachrichten.anhang_an_nexpaper,
+    "POST",
+    "Send an attachment to nexpaper as a document",
+)
+_zweitschrift("/nexpaper/vaults", nexpaperwege.router, nexpaperwege.tresore, "GET", "The nexpaper vaults to file into")
+_zweitschrift("/calendars", kalender.router, kalender.liste, "GET", "The own and connected calendars")
+_zweitschrift("/calendar/events", kalender.router, kalender.fenster, "GET", "The events of a time span")
+_zweitschrift("/nextime/calendars", nextimewege.router, nextimewege.kalender, "GET", "The chosen nextime calendars")
+_zweitschrift("/nextime/events", nextimewege.router, nextimewege.fenster, "GET", "The nextime events of a time span")
+_zweitschrift("/contacts", kontakte.router, kontakte.liste, "GET", "The contacts")
+_zweitschrift("/contacts/{kontakt_id}/photo", kontakte.router, kontakte.foto, "GET", "The photo of a contact")
+_zweitschrift("/address-books", adressbuecher.router, adressbuecher.liste, "GET", "The address books")
+
+
 # --- Nur für die App ------------------------------------------------------- #
 
 
@@ -635,18 +717,26 @@ def push_vergessen(request: Request, gefunden: Aufrufer, daten: GeraeteDaten) ->
 ZUGESAGT = (
     "/api/app/1/accounts",
     "/api/app/1/accounts/{konto_id}/folders",
+    "/api/app/1/address-books",
     "/api/app/1/ai/text",
+    "/api/app/1/away",
+    "/api/app/1/away/{konto_id}",
+    "/api/app/1/calendar/events",
+    "/api/app/1/calendars",
     "/api/app/1/changes",
     "/api/app/1/compose/send",
     "/api/app/1/compose/signature/{konto_id}",
     "/api/app/1/compose/template/{nachricht_id}",
+    "/api/app/1/contacts",
     "/api/app/1/contacts/suggest",
+    "/api/app/1/contacts/{kontakt_id}/photo",
     "/api/app/1/device",
     "/api/app/1/devices",
     "/api/app/1/devices/{device_id}",
     "/api/app/1/drafts",
     "/api/app/1/drafts/{uid}",
     "/api/app/1/events",
+    "/api/app/1/favorites",
     "/api/app/1/folders/{ordner_id}/empty",
     "/api/app/1/folders/{ordner_id}/read",
     "/api/app/1/hello",
@@ -663,12 +753,18 @@ ZUGESAGT = (
     "/api/app/1/messages/undo",
     "/api/app/1/messages/{nachricht_id}",
     "/api/app/1/messages/{nachricht_id}/attachments/{anhang_id}",
+    "/api/app/1/messages/{nachricht_id}/attachments/{anhang_id}/nexpaper",
+    "/api/app/1/messages/{nachricht_id}/event-from-mail",
     "/api/app/1/messages/{nachricht_id}/flags",
     "/api/app/1/messages/{nachricht_id}/images",
     "/api/app/1/messages/{nachricht_id}/invitation",
     "/api/app/1/messages/{nachricht_id}/invitation/answer",
+    "/api/app/1/messages/{nachricht_id}/print",
     "/api/app/1/messages/{nachricht_id}/summary",
     "/api/app/1/messages/{nachricht_id}/unsubscribe",
+    "/api/app/1/nexpaper/vaults",
+    "/api/app/1/nextime/calendars",
+    "/api/app/1/nextime/events",
     "/api/app/1/outbox",
     "/api/app/1/outbox/{ausgang_id}/cancel",
     "/api/app/1/pairing/code",
@@ -677,6 +773,7 @@ ZUGESAGT = (
     "/api/app/1/push/kinds",
     "/api/app/1/search",
     "/api/app/1/sender-image",
+    "/api/app/1/signatures",
     "/api/app/1/snoozes",
     "/api/app/1/snoozes/{eintrag_id}",
     "/api/app/1/sync",
@@ -686,4 +783,5 @@ ZUGESAGT = (
     "/api/app/1/tasks/sync",
     "/api/app/1/tasks/with-target",
     "/api/app/1/tasks/{aufgabe_id}",
+    "/api/app/1/text-templates",
 )
