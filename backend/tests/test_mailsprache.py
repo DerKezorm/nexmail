@@ -178,6 +178,28 @@ def test_eine_angenommene_einladung_waehlt_keine_sprache_und_folgt_dem_browser(k
     assert kontenpost.mail_sprache(db, neu.id) == "de"
 
 
+def test_die_bestaetigungsmail_einer_angenommenen_einladung_spricht_schon_den_browser(klient, db, post):
+    """Die Mail „Bestätige deine Adresse“ geht hinaus, bevor die Sitzung beginnt: die Sprache des Browsers muss
+    schon mit der Annahme am Konto stehen (``accept_invite(browser=…)``), nicht erst mit der Anmeldung danach."""
+    from app.services import einladung as einladungsdienst
+
+    einrichten(klient)
+    _setzen(db, sprache="en")
+    _, schluessel = einladungsdienst.aussprechen(db, adresse="", anzeigename="Neu")
+    antwort = _browser(DEUTSCH).post(
+        f"/api/einladung/{schluessel}",
+        json={
+            "passwort": "neu-und-geheim-789",
+            "anzeigename": "Neu",
+            "benutzername": "neu",
+            "kontaktadresse": "neu@example.com",
+        },
+    )
+    assert antwort.status_code == 201, antwort.text
+    assert [an for an, *_ in post] == ["neu@example.com"]
+    assert post[0][1].startswith("Bestätige deine Adresse"), post[0][1]
+
+
 def test_die_kette_ohne_eigene_sprache_und_browser_ist_die_des_betreibers(klient, db):
     einrichten(klient)
     _setzen(db, sprache="", browser_sprache="fr")
