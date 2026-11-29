@@ -346,8 +346,12 @@ def app_router(
         )
 
     @routes.get("/devices", response_model=None, summary="The account's devices, this one marked")
-    def own_devices(found: Found, data: Data) -> Any:
-        return devices.listing(data, config, found.holder.id, this=found.device.id)
+    def own_devices(request: Request, found: Found, data: Data) -> Any:
+        listed = devices.listing(data, config, found.holder.id, this=found.device.id)
+        if config.oldest_first_without_header and not request.headers.get(CLIENT_HEADER):
+            # Since 0.1.7: the published app before the module knows the oldest first (nexnotes, nextime).
+            return list(reversed(listed))
+        return listed
 
     @routes.delete(
         "/devices/{device_id}", response_model=None, status_code=204, summary="Disconnect one of the account's devices"

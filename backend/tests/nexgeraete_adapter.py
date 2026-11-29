@@ -236,19 +236,18 @@ class Adapter(StandardAdapter):
         self.offset += delta
 
     def tell(self, account: str, kind: str) -> None:
+        """nexmails eigener Weg (``push._an_die_app``, geraete 0.1.7): eine Meldung der Art an die Geraete des Kontos,
+        in der Modulform fuer Apps mit ``understands``, sonst in der alten."""
         from app.db import SessionLocal
-        from app.services import geraete_store
-        from app.vendor.nexgeraete import push
+        from app.models import Benutzer
+        from app.services import push as nexmail_push
 
         with SessionLocal() as db:
-            push.tell(
-                geraete_store.store_fuer(db),
-                geraete_store.KONFIGURATION,
-                self.ids[account],
-                kind,
-                {"type": kind, "title": "Kim Example", "text": "changed something"},
-                send=self.relay,
-            )
+            person = db.get(Benutzer, self.ids[account])
+            assert person is not None
+            nexmail_push._an_die_app(db, person, nexmail_push.Meldung(
+                titel="Kim Example", text="changed something", ziel="/", marke=f"{kind}-1", kennung=1,
+                vorschau="the start", art=kind))
 
     def announce(self, version: str) -> None:
         """Der Weg von ``updates.on_devices`` (``aktualisierung._neue_version``) mit der laufenden Fassung."""

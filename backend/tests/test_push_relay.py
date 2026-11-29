@@ -305,6 +305,68 @@ def test_was_nicht_passt_verliert_nur_die_vorschau(db, person, relay):
     assert len(relay.sendungen[0][1]["enc"]) <= 3000
 
 
+# --- Modulform (geraete 0.1.7, V5) ------------------------------------------ #
+
+
+def neues_geraet(db, person, ticket="ticket-neu", versteht=("mail", "event", "update", "security")) -> Sitzung:
+    """Eine App auf dem Geraetemodul: sie nennt ``understands`` beim ``PUT push``."""
+    zeile = geraet(db, person, ticket=ticket)
+    zeile.versteht = json.dumps(list(versteht))
+    db.commit()
+    return zeile
+
+
+def inhalte_je_ticket(relay) -> dict[str, dict]:
+    return {rumpf["ticket"]: json.loads(oeffnen(rumpf["enc"])) for _url, rumpf in relay.sendungen}
+
+
+def test_eine_app_auf_dem_modul_bekommt_die_modulform_die_alte_app_die_alte(db, person, relay):
+    """V5: nexmail-ios 1.1 liest ``{titel, text, vorschau}`` mit dem Betreff in ``text``; eine App auf NexPush liest die
+    Modulform mit dem Anfang der Mail in ``text``. Beide in einer Nachricht ginge nicht, also je Geraet seine."""
+    geraet(db, person)
+    neues_geraet(db, person)
+    konto, eingang = postfach(db, person)
+    n = mail(db, person, konto, eingang, anreisser="Passt dir Samstag?")
+
+    push.neue_mail_melden(db, konto, [n.id], set())
+
+    je_ticket = inhalte_je_ticket(relay)
+    assert je_ticket[TICKET] == {
+        "titel": "Mia Beispiel", "text": "Treffen am Samstag", "id": n.id, "vorschau": "Passt dir Samstag?"}
+    assert je_ticket["ticket-neu"] == {
+        "type": "mail", "title": "Mia Beispiel", "text": "Passt dir Samstag?", "subtitle": "Treffen am Samstag",
+        "id": n.id, "account": person.id}
+
+
+def test_ohne_anfang_steht_der_betreff_im_text(db, person, relay):
+    neues_geraet(db, person)
+    assert melden(db, person, push.Meldung(titel="Mia", text="Hallo", ziel="/", marke="mail-7", kennung=7))
+    assert inhalte_je_ticket(relay)["ticket-neu"] == {
+        "type": "mail", "title": "Mia", "text": "Hallo", "id": 7, "account": person.id}
+
+
+def test_auch_der_schlimmste_absender_passt_in_der_modulform(db, person, relay):
+    """⚠️ Steuerzeichen werden im JSON sechs Byte lang: auch dann bleibt ``enc`` unter dem, was der Relay nimmt."""
+    neues_geraet(db, person)
+    konto, eingang = postfach(db, person)
+    n = mail(db, person, konto, eingang, betreff="\x01" * 200, anreisser="\x01" * 120)
+    n.von_name = "\x01" * 100
+    db.commit()
+
+    push.neue_mail_melden(db, konto, [n.id], set())
+
+    assert inhalte_je_ticket(relay)["ticket-neu"]["text"] == "\x01" * 120
+    assert len(relay.sendungen[0][1]["enc"]) <= 3000
+
+
+def test_was_nicht_passt_verliert_auch_in_der_modulform_nur_den_anfang(monkeypatch):
+    """Wie ``_klartext``: zu viel fuer den Relay, dann geht der Betreff als ``text`` ohne den Anfang."""
+    meldung = push.Meldung(titel="Mia", text="Treffen", ziel="/", marke="m", kennung=3, vorschau="Passt dir Samstag?")
+    assert push._modulform(meldung, "p1")["subtitle"] == "Treffen"
+    monkeypatch.setattr(push, "APP_KLARTEXT_GRENZE", 80)
+    assert push._modulform(meldung, "p1") == {"type": "mail", "title": "Mia", "text": "Treffen", "id": 3}
+
+
 # --- Der Schlüssel --------------------------------------------------------- #
 
 

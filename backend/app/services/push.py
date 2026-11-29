@@ -391,6 +391,28 @@ def _klartext(meldung: Meldung) -> bytes:
     return _kompakt(daten)
 
 
+def _modulform(meldung: Meldung, person_id: str) -> dict[str, object]:
+    """Was eine App auf dem Geraetemodul entschluesselt (geraete 0.1.7, ``push.message``): Absender als ``title``, mit
+    dem Anfang der Mail der Betreff als ``subtitle`` und der Anfang als ``text`` (wie Apple Mail), ohne ihn der Betreff
+    als ``text``; ``id`` oeffnet die Mail. ``type``, ``account`` ergaenzt ``push.tell``.
+
+    ⚠️ **Der Anfang weicht, nicht die Meldung** (wie ``_klartext``): passt die Form mit ``type`` und ``account`` nicht
+    unter ``APP_KLARTEXT_GRENZE``, geht sie ohne ihn hinaus."""
+    from ..vendor.nexgeraete import push as geraetepush
+    from . import geraete_store
+
+    titel = meldung.titel[:APP_TITEL_GRENZE]
+    betreff = meldung.text[:APP_TEXT_GRENZE]
+    ohne = geraetepush.message(meldung.art, titel, betreff, id=meldung.kennung)
+    vorschau = meldung.vorschau[:APP_VORSCHAU_GRENZE].strip()
+    if vorschau:
+        mit = geraetepush.message(meldung.art, titel, vorschau, subtitle=betreff, id=meldung.kennung)
+        voll = geraetepush.common(geraete_store.KONFIGURATION, person_id, meldung.art, mit)
+        if len(geraetepush.plaintext(voll)) <= APP_KLARTEXT_GRENZE:
+            return mit
+    return ohne
+
+
 def _versiegeln(klartext: bytes, geraeteschluessel: str) -> str:
     """Fuer genau ein Geraet verschluesseln.
 
@@ -465,15 +487,18 @@ def _an_die_app(db: Session, person: Benutzer, meldung: Meldung) -> bool:
     if not _geraete(db, person, meldung.art):
         return False
     badge = _ungelesen_im_posteingang(db, person)
+    # geraete 0.1.7 (V5): die Modulform an Apps, die sagen, was sie verstehen; nexmail-ios 1.1.x (ohne
+    # ``understands``) bekommt genau die alte Form ``{titel, text, id, vorschau}``, solange sie im Umlauf ist.
     erzaehlt = geraetepush.tell(
         geraete_store.store_fuer(db),
         geraete_store.KONFIGURATION,
         person.id,
         meldung.art,
-        _klartext(meldung),
+        _modulform(meldung, person.id),
         collapse=meldung.marke[:MARKE_GRENZE],
         badge=badge,
         send=_relay_senden,
+        legacy=_klartext(meldung),
     )
     return erzaehlt.sent > 0
 
