@@ -23,13 +23,15 @@ import { api, type Ich } from '../../api/client'
 import { AccountButton } from '../../components/AccountButton'
 import { useAccountQuestion } from '../../components/AccountQuestion'
 import { Profilbild } from '../../components/Profilbild'
-import { EINGEBAUT, eigeneSprachen, spracheSetzen } from '../../i18n'
+import { EINGEBAUT, eigeneSprachen, spracheSetzen, spracheWieDerBrowser } from '../../i18n'
 import { useLanguageOptions } from '../../vendor/nexsprachen/languages'
 import { confirmOf } from '../../lib/accountButton'
 import { servermeldung } from '../../lib/servermeldung'
 import {
   DISPLAY_NAME_MAX,
   EMAIL_MAX,
+  FIELDS,
+  languageField,
   PAGES,
   pageOrder,
   screenFields,
@@ -56,7 +58,7 @@ export function Profil({
   ichNeuLaden?: () => void
   aufAbmelden: () => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const sprachen = useLanguageOptions(eigeneSprachen, EINGEBAUT)
   const { ask, dialog } = useAccountQuestion()
   const [name, setName] = useState(ich?.anzeigename ?? '')
@@ -263,20 +265,27 @@ export function Profil({
         />
       )
     },
-    language: () => (
-      <SelectField
-        label={t(teil('language').title)}
-        value={i18n.language}
-        onChange={(e) => {
-          const code = e.target.value
-          void spracheSetzen(code)
-          // Am Konto gemerkt, damit sie auf jedem Gerät gilt; scheitert das, bleibt sie in diesem Browser.
-          void api.aendern('/api/auth/ich/sprache', { sprache: code }).then(() => ichNeuLaden?.(), () => undefined)
-        }}
-        // Eingebaute und die Sprachen des Betreibers (Modul sprachen), nach Namen.
-        options={sprachen.map((s) => ({ value: s.code, label: s.name }))}
-      />
-    ),
+    language: () => {
+      /* konten 1.2.0 (`languageField`): die Sprache, die das Konto **speichert**, nie die, in der die Seite gerade
+         steht; "" ist „Wie der Browser“, die erste Wahl. Eingebaute und die Sprachen des Betreibers (Modul
+         sprachen) dahinter, die des Betreibers mit „(vom Betreiber)“. */
+      const feld = languageField(person.sprache, sprachen, t)
+      return (
+        <SelectField
+          label={t(teil('language').title)}
+          value={feld.value}
+          hints={[t(FIELDS.language.hint)]}
+          onChange={(e) => {
+            const code = e.target.value
+            // "" stellt die Seite auf die Sprache des Browsers.
+            void (code ? spracheSetzen(code) : spracheWieDerBrowser())
+            // Am Konto gemerkt, damit sie auf jedem Gerät gilt; scheitert das, bleibt sie in diesem Browser.
+            void api.aendern('/api/auth/ich/sprache', { sprache: code }).then(() => ichNeuLaden?.(), () => undefined)
+          }}
+          options={feld.choices}
+        />
+      )
+    },
     role: () => (
       <p className="m-0 text-xs leading-4 text-[var(--nexui-text-muted)]">
         {t(teil('role').title)}: {person.ist_betreiber ? t('profil.rolle_betreiber') : t('profil.rolle_benutzer')}

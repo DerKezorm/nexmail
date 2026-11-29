@@ -198,6 +198,20 @@ export async function kontoSprache(code: string | undefined): Promise<void> {
   await spracheSetzen(ziel)
 }
 
+/** „Wie der Browser“ (konten 1.2.0, Feld Sprache mit ""): keine gemerkte Wahl mehr, die Seite spricht die Sprache
+ *  des Browsers (bei jedem Start neu). */
+export async function spracheWieDerBrowser(): Promise<void> {
+  try {
+    localStorage.removeItem(GEMERKT)
+  } catch {
+    // Ohne Speicher bleibt nur die Seite selbst.
+  }
+  const code = browsersprache()
+  if (!(await nachladen(code))) return
+  await i18n.changeLanguage(code)
+  document.documentElement.lang = code
+}
+
 export async function spracheSetzen(code: string): Promise<void> {
   if (!(await nachladen(code))) return
   localStorage.setItem(GEMERKT, code)

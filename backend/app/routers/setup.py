@@ -104,6 +104,7 @@ def konto_anlegen(
             email=eingabe.kontaktadresse,
             password=eingabe.passwort,
             language=eingabe.sprache,
+            browser=request.headers.get("accept-language", ""),
         )
     except nexkonten.AccountError as fehler:
         if fehler.code == "already_set_up":

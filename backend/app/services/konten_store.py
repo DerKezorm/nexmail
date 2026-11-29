@@ -209,6 +209,7 @@ class KontenStore:
             operator=bool(zeile.ist_betreiber),
             picture=bild,
             language=zeile.sprache or "",
+            browser_language=zeile.browser_sprache or "",
             offered_email=zeile.angebotene_adresse or "",
             offered_email_provider=zeile.angebotene_adresse_von or "",
             declined_email=zeile.abgelehnte_adresse or "",
@@ -285,6 +286,7 @@ class KontenStore:
             kontaktadresse_bewiesen=new.email_proven,
             kontaktadresse_herkunft="",
             sprache=new.language,
+            browser_sprache=new.browser_language,
             # E45: ein neues Konto hat seine Wahl von Anfang an („system“), nie die eines Browsers.
             theme=new.theme,
             # Neue Konten starten auf der laufenden Version (Modul wasneu, ``seen_for_new_account``).
@@ -323,6 +325,27 @@ class KontenStore:
     def set_language(self, account_id: AccountId, language: str) -> None:
         self.db.execute(update(Benutzer).where(Benutzer.id == str(account_id)).values(sprache=language))
         self._auffrischen(account_id)
+
+    def set_browser_language(self, account_id: AccountId, language: str) -> None:
+        """konten 1.2.0: die Sprache des Browsers am Konto (``browser_sprache``); nur schreiben, committet wird vom
+        Modul (``profiles.note_browser_language``) bzw. mit dem Konto."""
+        self.db.execute(update(Benutzer).where(Benutzer.id == str(account_id)).values(browser_sprache=language))
+        self._auffrischen(account_id)
+
+    def first_operator(self) -> Account | None:
+        """konten 1.2.0: der Betreiber, der fuer den Server spricht (Sprache der Mails ohne eigene): der aelteste
+        (``angelegt``, bei gleicher Zeit die kleinere ``nummer``), weder gesperrt noch geloescht; sonst None."""
+        zeile = self.db.scalars(
+            select(Benutzer)
+            .where(
+                Benutzer.ist_betreiber.is_(True),
+                Benutzer.gesperrt_seit.is_(None),
+                Benutzer.geloescht_am.is_(None),
+            )
+            .order_by(Benutzer.angelegt, Benutzer.nummer.is_(None), Benutzer.nummer, Benutzer.id)
+            .limit(1)
+        ).first()
+        return self._konto(zeile) if zeile is not None else None
 
     def set_offered_email(self, account_id: AccountId, address: str, provider: str = "") -> None:
         """konten 0.3.3: die Adresse, die ein Anbieter einem Konto mit Passwort nur anbietet (``""`` keine); seit

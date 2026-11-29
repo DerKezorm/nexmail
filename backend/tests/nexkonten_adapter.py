@@ -347,6 +347,51 @@ class Adapter(StandardAdapter):
             konto = package.login.resolve_login(store, typed)
         return konto.id if konto is not None else None
 
+    def sign_in_speaking(self, typed: str, password: str, accept_language: str) -> Any:
+        """konten 1.2.0: ``POST /api/auth/anmelden`` from a browser that sends this ``Accept-Language``; the account
+        reached, None when refused. The route keeps the language in ``services/sitzung.angemeldet``."""
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+        from app.services import anmeldebremse
+
+        anmeldebremse.zuruecksetzen()
+        klient = TestClient(app, base_url="https://mail.example.com", headers={"Accept-Language": accept_language})
+        antwort = klient.post("/api/auth/anmelden", json={"benutzername": typed, "passwort": password})
+        if antwort.status_code != 200:
+            return None
+        package = __import__(self.package, fromlist=["login"])
+        with self.store() as store:
+            konto = package.login.resolve_login(store, typed)
+        return konto.id if konto is not None else None
+
+    def accept_invite_speaking(self, token: str, username: str, password: str, accept_language: str) -> Any:
+        """konten 1.2.0: ``POST /api/einladung/{token}`` (``routers/einladung``) with display name and username
+        ``username``, no address, from a browser that sends this ``Accept-Language``; the new account's id."""
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+        from app.services import anmeldebremse
+
+        anmeldebremse.zuruecksetzen()
+        klient = TestClient(app, base_url="https://mail.example.com", headers={"Accept-Language": accept_language})
+        antwort = klient.post(
+            f"/api/einladung/{token}",
+            json={"passwort": password, "anzeigename": username, "benutzername": username, "kontaktadresse": ""},
+        )
+        assert antwort.is_success, antwort.text
+        with self.store() as store:
+            return store.find_by_username(antwort.json()["benutzername"])[0].id
+
+    def mail_language(self, account_id: Any) -> str:
+        """konten 1.2.0: the language nexmail writes a mail of the module in (``services/kontenpost.mail_sprache``,
+        the same as ``_brief`` takes for ``from_account_mail``)."""
+        from app.db import SessionLocal
+        from app.services import kontenpost
+
+        with SessionLocal() as db:
+            return kontenpost.mail_sprache(db, account_id)
+
     def sign_in_from(self, typed: str, password: str, sender: str) -> tuple[int, Any]:
         """konten 0.3.10: through ``POST /api/auth/anmelden`` from the address ``sender``, without emptying the brake.
         nexmail reads a sender only with ``NEXMAIL_CLIENT_IP``; here ``direct`` (the peer's address) for this one

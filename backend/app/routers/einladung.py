@@ -118,7 +118,10 @@ def annehmen(
             username=eingabe.benutzername if eingabe.benutzername is not None else form.username,
             email=adresse,
             password=eingabe.passwort,
-            language=request.headers.get("accept-language", "").split(",")[0].split(";")[0],
+            # konten 1.2.0: die Einladung waehlt keine Sprache; das neue Konto folgt seinem Browser, und die Mail zur
+            # Adresse geht gleich in dessen Sprache.
+            language="",
+            browser=request.headers.get("accept-language", ""),
             mail=kontenpost.mail_moeglich(db),
             older_request=alt,
             # Der Link ging per Mail an genau diese Adresse: Wer ihn oeffnet, hat sie bewiesen.
