@@ -27,7 +27,6 @@ if (typeof window !== 'undefined') {
 
 export type Installweg = 'ios' | 'safari' | 'firefox' | 'other'
 
-// eslint-disable-next-line react-refresh/only-export-components
 export function installweg(agent = typeof navigator === 'undefined' ? '' : navigator.userAgent): Installweg {
   if (/iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1)) return 'ios'
   if (/Firefox\//.test(agent)) return 'firefox'
