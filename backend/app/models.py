@@ -143,6 +143,10 @@ class Benutzer(Base):
     kontaktadresse_herkunft: Mapped[str] = mapped_column(String(16), default="", server_default="")
     #: Die Sprache des Kontos (``de``, ``en``), ``""`` heisst: die des Browsers. Reist mit auf jedes Geraet.
     sprache: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    #: konten 1.2.0: die Sprache des Browsers, mit dem das Konto zuletzt hereinkam (Einrichtung, Einladung, jede
+    #: Anmeldung; ``profiles.note_browser_language``), ``""`` noch keine. Nur fuer die Mails, solange ``sprache`` leer
+    #: ist („Wie der Browser“); die Wahl des Kontos aendert sie nie.
+    browser_sprache: Mapped[str] = mapped_column(String(16), default="", server_default="")
     #: Nach einem neuen Passwort ueber einen Link: wer den Link machte (``self``, ``operator``, ``server``). Solange
     #: gesetzt, zeigt die Oberflaeche nach der Anmeldung „Diese Geraete haben noch Zugriff“; ``""`` nichts.
     neues_passwort: Mapped[str] = mapped_column(String(16), default="", server_default="")

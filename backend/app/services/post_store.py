@@ -166,8 +166,8 @@ class PostStore:
         info.setdefault("post_wartet", []).append(callback)
 
     def recipient(self, account: object) -> Recipient | None:
-        """Die bestaetigte Adresse des Kontos, seine Sprache (sonst die des Betreibers), Name und die Zeitzone des
-        Servers (nexmail kennt keine je Konto).
+        """Die bestaetigte Adresse des Kontos, die Sprache seiner Mails (konten 1.2.0: eigene, Browser, Betreiber,
+        ``kontenpost.mail_sprache``), Name und die Zeitzone des Servers (nexmail kennt keine je Konto).
 
         ⚠️ **Ein geloeschtes Konto bekommt keine Post** (E33): in den 30 Tagen bis zum endgueltigen Loeschen bleibt es
         stehen, damit es zurueckkommen kann, aber nichts schreibt ihm mehr."""
@@ -177,17 +177,11 @@ class PostStore:
         zeile = self.db.get(Benutzer, str(kennung))
         if zeile is None or zeile.geloescht_am is not None or not zeile.kontaktadresse or not zeile.kontaktadresse_zaehlt:
             return None
-        sprache = zeile.sprache or ""
-        if not sprache:
-            betreiber = self.db.scalar(
-                select(Benutzer.sprache)
-                .where(Benutzer.ist_betreiber.is_(True), Benutzer.geloescht_am.is_(None))
-                .limit(1)
-            )
-            sprache = betreiber or ""
+        from . import kontenpost
+
         return Recipient(
             address=zeile.kontaktadresse,
-            language=sprache,
+            language=kontenpost.mail_sprache(self.db, zeile.id),
             name=zeile.anzeigename or zeile.benutzername,
             time_zone=einstellung_lesen(self.db, "zeitzone") or "",
         )

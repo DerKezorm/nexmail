@@ -315,12 +315,11 @@ class GeraeteStore:
         person = self.db.get(Benutzer, str(account_id))
         if person is None:
             return None
-        from ..vendor import nexkonten, nexpost
-        from . import benutzer as benutzerdienst
-        from . import konten_store
+        from ..vendor import nexkonten
+        from . import konten_store, kontenpost
 
-        chef = benutzerdienst.betreiber(self.db)
-        sprache = nexpost.letters.language_for(person.sprache or "", chef.sprache if chef else "")
+        # konten 1.2.0: die Kette der Mails (eigene, Browser, Betreiber), auch fuer die Mitteilungen an Geraete.
+        sprache = kontenpost.mail_sprache(self.db, person.id)
         return Holder(
             id=person.id,
             name=person.anzeigename or person.benutzername,

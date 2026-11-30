@@ -38,7 +38,7 @@ def liste(
     from ..services import konten_store, kontenpost
 
     if sprache[:2] not in ("de", "en", "fr"):
-        sprache = kontenpost._sprache(db, person.id)
+        sprache = kontenpost.mail_sprache(db, person.id)
     return [
         Geraet(
             id=str(e["uid"]),

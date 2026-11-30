@@ -293,9 +293,15 @@ def angemeldet(db: Session, benutzer: Benutzer, request: Request, response: Resp
     """Nach jeder **vollen** Anmeldung im Browser (Passwort, Code, Anbieter): kennt nexmail den Browser fuer dieses
     Konto noch nicht, geht die Mail „Neue Anmeldung“ an die bestaetigte Adresse (abschaltbar im Profil); danach traegt
     der Browser die Marke. ``mail=False`` beim Anlegen eines Kontos: Dort ist jeder Browser neu."""
+    from ..vendor.nexkonten import profiles
     from . import konten_store, kontenpost
 
     store = konten_store.store_fuer(db)
+    # konten 1.2.0: jede volle Anmeldung haelt die Sprache des Browsers am Konto fest (die Mails eines Kontos ohne
+    # eigene Sprache sprechen sie). Hier kommen alle Wege vorbei: Passwort, Code, Wiederherstellungscode, Passkey,
+    # Anbieter, Einrichtung, Einladung; ``/app-connect`` braucht eine Sitzung von hier. Das Modul committet; davor
+    # hat ``anlegen``/``bestaetigen`` schon committet, nichts liegt halb.
+    profiles.note_browser_language(store, benutzer.id, request.headers.get("accept-language", ""))
     war_bekannt = bekannt(request, store, benutzer.id)
     bescheid = None
     if mail and not war_bekannt:

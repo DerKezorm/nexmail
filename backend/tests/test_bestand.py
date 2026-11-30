@@ -576,3 +576,54 @@ def test_the_operator_resets_a_lost_phone_and_the_paired_iphone_goes(bestand):
     assert iphone.status_code == 401
     wieder = browser().post("/api/auth/anmelden", json={"benutzername": _name(mona), "passwort": mona["passwort"]})
     assert wieder.status_code == 200 and wieder.json()["schritt"] == "fertig", wieder.text
+
+
+# --- konten 1.2.0: the language of an account's mails ---------------------------------------------------------------
+
+
+@pytest.fixture
+def bestand_mit_sprache():
+    """The 0.33.0 database as the version before konten 1.2.0 leaves it: its start added ``benutzer.sprache`` (the
+    way ``init_db`` adds every column), the operator chose German and jonas French; nobody has a browser language,
+    the column comes with this version."""
+    return _laden(
+        ("ALTER TABLE benutzer ADD COLUMN sprache VARCHAR(16) DEFAULT ''", ()),
+        ("UPDATE benutzer SET sprache = ? WHERE benutzername = ?", ("de", "betreiber")),
+        ("UPDATE benutzer SET sprache = ? WHERE benutzername = ?", ("fr", "jonas")),
+    )
+
+
+def _sprachen(name: str) -> tuple[str, str, str]:
+    from app.models import Benutzer
+    from app.services import kontenpost
+
+    with SessionLocal() as db:
+        person = db.query(Benutzer).filter(Benutzer.benutzername == name).one()
+        return person.sprache, person.browser_sprache, kontenpost.mail_sprache(db, person.id)
+
+
+def test_after_the_update_nobody_has_a_browser_language_and_the_mails_speak_as_before(bestand):
+    for konto in KONTEN:
+        # 0.33.0 knew no language at all: English, as before.
+        assert _sprachen(_name(konto)) == ("", "", "en"), _name(konto)
+
+
+def test_a_kept_language_stays_and_the_browser_counts_only_without_one(bestand_mit_sprache):
+    jonas = next(k for k in KONTEN if _name(k) == "jonas")
+    erika = next(k for k in KONTEN if _name(k) == "Erika.Muster")
+    assert _sprachen("betreiber") == ("de", "", "de")
+    assert _sprachen("jonas") == ("fr", "", "fr")
+    # Without a language of its own and without a browser yet: the operator's, as before.
+    assert _sprachen("Erika.Muster") == ("", "", "de")
+    assert _sprachen("mona") == ("", "", "de")
+
+    klient = browser()
+    klient.headers["Accept-Language"] = "en-GB,en;q=0.9"
+    mit_passwort(klient, erika)
+    assert _sprachen("Erika.Muster") == ("", "en", "en")
+
+    klient = browser()
+    klient.headers["Accept-Language"] = "de-DE,de;q=0.9"
+    mit_passwort(klient, jonas)
+    assert _sprachen("jonas") == ("fr", "de", "fr")
+    assert ich(klient)["sprache"] == "fr"

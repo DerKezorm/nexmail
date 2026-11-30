@@ -192,7 +192,7 @@ def liste(_: Betreiber, db: DbSession) -> Bestand:
 
 
 @router.post("/einladungen", response_model=EinladungsZeile, status_code=status.HTTP_201_CREATED)
-def einladen(eingabe: Einladen, _: Betreiber, request: Request, db: DbSession) -> EinladungsZeile:
+def einladen(eingabe: Einladen, chef: Betreiber, request: Request, db: DbSession) -> EinladungsZeile:
     """Einladen: Adresse und Anzeigename freiwillig, **kein Benutzername** (Kontenmodul), Gueltigkeit 1, 7 oder 30
     Tage.
 
@@ -229,7 +229,15 @@ def einladen(eingabe: Einladen, _: Betreiber, request: Request, db: DbSession) -
     db.commit()
     if adresse and eingabe.senden and systempost.lesen(db).eingerichtet:
         try:
-            kontenpost.einladung_senden(db, einladung, link, eingabe.tage)
+            # konten 1.2.0: in der Sprache dessen, der einlaedt (eigene → Seite → Browser → Betreiber).
+            kontenpost.einladung_senden(
+                db,
+                einladung,
+                link,
+                eingabe.tage,
+                einladender=chef,
+                seite=request.headers.get("accept-language", ""),
+            )
         except systempost.PostFehler as fehler:
             db.delete(einladung)
             db.commit()
