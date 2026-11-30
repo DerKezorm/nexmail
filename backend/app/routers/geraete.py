@@ -57,6 +57,8 @@ def _adresse(_request: Request) -> str:
 #: Person und steht nur in ``me``.
 #: Seit Befund N1 (30.11.2026): ``aufgaben_zahl`` (``GET /tasks/due-count``, offen und heute fällig oder überfällig
 #: aus nextasks und den Aufgaben aus Mails, dieselbe Zahl wie am Knopf im Browser).
+#: Seit Befund N2 (30.11.2026): ``nextasks_ansicht`` (``/nextasks/state``, ``/nextasks/lists``, ``/nextasks/tasks``,
+#: ``PATCH /nextasks/tasks/{id}``), die nextasks-Aufgaben wie auf der Aufgabenseite im Browser.
 GRUNDFAEHIGKEITEN = (
     "abbestellen",
     "abwesenheit",
@@ -69,6 +71,7 @@ GRUNDFAEHIGKEITEN = (
     "geraete",
     "kalender",
     "kontakte",
+    "nextasks_ansicht",
     "ordner_anlegen",
     "signaturen",
     "termin_aus_mail",

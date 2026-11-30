@@ -62,6 +62,7 @@ from . import (
     verfassen,
 )
 from . import nexpaper as nexpaperwege
+from . import nextasksansicht as nextaskswege
 from . import nextime as nextimewege
 from .auth import _reihenfolge_lesen
 
@@ -551,6 +552,23 @@ _zweitschrift("/calendars", kalender.router, kalender.liste, "GET", "The own and
 _zweitschrift("/calendar/events", kalender.router, kalender.fenster, "GET", "The events of a time span")
 _zweitschrift("/nextime/calendars", nextimewege.router, nextimewege.kalender, "GET", "The chosen nextime calendars")
 _zweitschrift("/nextime/events", nextimewege.router, nextimewege.fenster, "GET", "The nextime events of a time span")
+# Befund N2 (30.11.2026): die Aufgaben aus nextasks wie auf der Aufgabenseite im Browser (Fähigkeit
+# ``nextasks_ansicht``). ⚠️ ``state`` antwortet immer mit 200, auch ohne Verbindung; jede Absage von nextasks
+# ist 409, nie 401. Die Ansicht ``heute`` ist dieselbe Menge, die ``/tasks/due-count`` aus nextasks zählt.
+_zweitschrift("/nextasks/state", nextaskswege.router, nextaskswege.lage, "GET", "Whether nextasks is connected")
+_zweitschrift(
+    "/nextasks/lists", nextaskswege.router, nextaskswege.listen, "GET", "The chosen nextasks lists in their spaces"
+)
+_zweitschrift(
+    "/nextasks/tasks", nextaskswege.router, nextaskswege.aufgaben, "GET", "The nextasks tasks of a view or a list"
+)
+_zweitschrift(
+    "/nextasks/tasks/{aufgabe_id}",
+    nextaskswege.router,
+    nextaskswege.aendern,
+    "PATCH",
+    "Tick a nextasks task or set its date",
+)
 _zweitschrift("/contacts", kontakte.router, kontakte.liste, "GET", "The contacts")
 _zweitschrift("/contacts/{kontakt_id}/photo", kontakte.router, kontakte.foto, "GET", "The photo of a contact")
 _zweitschrift("/address-books", adressbuecher.router, adressbuecher.liste, "GET", "The address books")
@@ -771,6 +789,10 @@ ZUGESAGT = (
     "/api/app/1/messages/{nachricht_id}/summary",
     "/api/app/1/messages/{nachricht_id}/unsubscribe",
     "/api/app/1/nexpaper/vaults",
+    "/api/app/1/nextasks/lists",
+    "/api/app/1/nextasks/state",
+    "/api/app/1/nextasks/tasks",
+    "/api/app/1/nextasks/tasks/{aufgabe_id}",
     "/api/app/1/nextime/calendars",
     "/api/app/1/nextime/events",
     "/api/app/1/outbox",
