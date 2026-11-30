@@ -649,6 +649,9 @@
     "von_adresse",
     "von_name"
   ],
+  "GET /api/app/1/tasks/due-count": [
+    "faellig"
+  ],
   "GET /api/app/1/text-templates": [
     "id",
     "inhalt_html",

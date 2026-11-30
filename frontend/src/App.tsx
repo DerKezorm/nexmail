@@ -283,14 +283,18 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
      zugeklappten Strang, und man merkt es erst, wenn man sie sucht — deshalb
      erst einschalten, wenn man der Gruppierung an echter Post traut. */
   const [gruppiert, setGruppiert] = useGemerkt<boolean>('nexmail.gruppiert', false)
-  /* Wie viele Aufgaben offen sind — für die Zahl an der Leiste.
+  /* Wie viele Aufgaben heute fällig oder überfällig sind — für die Zahl an der Leiste.
      ⚠️ **Eine Aufgabenliste, die man erst sieht, wenn man hinklickt, wird
-     vergessen.** Dann hätte man sie sich sparen können. */
+     vergessen.** Dann hätte man sie sich sparen können.
+     ⚠️ **Der Server zählt** (`/api/aufgaben/zahl`, gemeldet am 30.11.2026): dieselbe
+     Menge wie die Ansicht „Heute und überfällig“, aus nextasks und den Aufgaben aus
+     Mails, und dieselbe Zahl wie in der iPhone-App. Vorher standen hier nur die
+     Aufgaben aus Mails (1), während in nextasks 17 offen waren. */
   const [offeneAufgaben, setOffeneAufgaben] = useState(0)
   const aufgabenZaehlen = useCallback(async () => {
     try {
-      const alle = await api.holen<Array<{ erledigt: string | null }>>('/api/aufgaben')
-      setOffeneAufgaben(alle.filter((a) => !a.erledigt).length)
+      const { faellig } = await api.holen<{ faellig: number }>('/api/aufgaben/zahl')
+      setOffeneAufgaben(faellig)
     } catch {
       // Die Zahl ist Beiwerk. Ein Fehler hier darf nicht die Mail-Ansicht
       // stören — die Aufgabenseite selbst meldet ihn deutlich genug.

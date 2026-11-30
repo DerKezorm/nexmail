@@ -11,6 +11,7 @@ from sqlalchemy import select
 from ..deps import AngemeldeterBenutzer, DbSession
 from ..models import Nachricht
 from ..services import aufgaben as dienst
+from ..services import aufgabenzahl
 from ..services import aufgabenziele, nextasks, todoist, webhook
 from ..meldung import MeldungHttp
 from .nachrichten import _koerper_sicherstellen
@@ -191,6 +192,20 @@ def _frisch(db, person, aufgabe_id: int) -> ZeileVoll:
 @router.get("", response_model=list[ZeileVoll])
 def liste(person: AngemeldeterBenutzer, db: DbSession) -> list[ZeileVoll]:
     return [_voll(s) for s in dienst.alle(db, person)]
+
+
+class Zahl(BaseModel):
+    #: Offen und heute fällig oder überfällig, aus nextasks und den Aufgaben aus Mails
+    #: (``services/aufgabenzahl.py``). 0 heißt: keine Zahl am Knopf.
+    faellig: int
+
+
+@router.get("/zahl", response_model=Zahl)
+def zahl(person: AngemeldeterBenutzer, db: DbSession) -> Zahl:
+    """Die Zahl am Aufgaben-Knopf, dieselbe im Browser und in der App (Befund N1, 30.11.2026).
+
+    ⚠️ **Immer 200**: Klemmt nextasks, zählen die Aufgaben aus Mails mit ihrem letzten Stand."""
+    return Zahl(faellig=aufgabenzahl.faellig(db, person))
 
 
 @router.post("/mit-ziel", response_model=Angelegt)

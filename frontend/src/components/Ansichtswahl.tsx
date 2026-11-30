@@ -24,7 +24,7 @@ export type Ansicht = 'mail' | 'kalender' | 'aufgaben' | 'kontakte' | 'einstellu
 interface Props {
   ansicht: Ansicht
   aufAnsicht: (a: Ansicht) => void
-  /** Wie viele Aufgaben offen sind. 0 blendet die Zahl aus. */
+  /** Wie viele Aufgaben heute fällig oder überfällig sind (zählt der Server). 0 blendet die Zahl aus. */
   offeneAufgaben?: number
   schmal?: boolean
 }

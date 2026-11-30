@@ -55,10 +55,13 @@ def _adresse(_request: Request) -> str:
 #: (``/calendars``, ``/calendar/events``, ``/nextime/…``), ``kontakte`` (``/contacts``, ``/address-books``,
 #: ``/contacts/{id}/photo``), ``termin_aus_mail`` (``/messages/{id}/event-from-mail``). ``nexpaper`` hängt an der
 #: Person und steht nur in ``me``.
+#: Seit Befund N1 (30.11.2026): ``aufgaben_zahl`` (``GET /tasks/due-count``, offen und heute fällig oder überfällig
+#: aus nextasks und den Aufgaben aus Mails, dieselbe Zahl wie am Knopf im Browser).
 GRUNDFAEHIGKEITEN = (
     "abbestellen",
     "abwesenheit",
     "aenderungen",
+    "aufgaben_zahl",
     "aufgabenliste",
     "drucken",
     "endgueltig_loeschen",

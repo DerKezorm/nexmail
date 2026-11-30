@@ -367,6 +367,14 @@ _zweitschrift("/tasks", aufgaben.router, aufgaben.anlegen, "POST", "Make a task 
 # einer App-Aufgabe geht erst dorthin; ein abgelehnter Token ist 409, nie 401.
 _zweitschrift("/tasks", aufgaben.router, aufgaben.liste, "GET", "The task list")
 # ⚠️ **Vor ``/tasks/{aufgabe_id}``**, wie ``/reihenfolge`` im Browser.
+# Die Zahl am Reiter „Aufgaben", dieselbe wie am Knopf im Browser (Fähigkeit ``aufgaben_zahl``).
+_zweitschrift(
+    "/tasks/due-count",
+    aufgaben.router,
+    aufgaben.zahl,
+    "GET",
+    "How many open tasks are due today or overdue",
+)
 _zweitschrift(
     "/tasks/sync",
     aufgaben.router,
@@ -780,6 +788,7 @@ ZUGESAGT = (
     "/api/app/1/task-apps",
     "/api/app/1/task-lists",
     "/api/app/1/tasks",
+    "/api/app/1/tasks/due-count",
     "/api/app/1/tasks/sync",
     "/api/app/1/tasks/with-target",
     "/api/app/1/tasks/{aufgabe_id}",
