@@ -121,7 +121,8 @@ export function Editor({ inhalt, aufAendern, aufBild, aufEditor, aufKi }: Props)
         const bilder = dateien.filter((d) => d.type.startsWith('image/'))
         if (bilder.length === 0) return false
         void Promise.all(bilder.map(aufBild)).then((quellen) => {
-          for (const quelle of quellen) {
+          // ⚠️ Eine leere Quelle heißt: abgelehnt (zu groß, falsche Art). Kein Bild ohne Quelle einsetzen.
+          for (const quelle of quellen.filter(Boolean)) {
             sicht.dispatch(
               sicht.state.tr.replaceSelectionWith(
                 sicht.state.schema.nodes.image.create({ src: quelle }),
@@ -140,7 +141,7 @@ export function Editor({ inhalt, aufAendern, aufBild, aufEditor, aufKi }: Props)
         if (dateien.length === 0 || !dateien.every((d) => d.type.startsWith('image/'))) return false
         const stelle = sicht.posAtCoords({ left: ereignis.clientX, top: ereignis.clientY })?.pos
         void Promise.all(dateien.map(aufBild)).then((quellen) => {
-          for (const quelle of quellen.reverse()) {
+          for (const quelle of quellen.filter(Boolean).reverse()) {
             const knoten = sicht.state.schema.nodes.image.create({ src: quelle })
             sicht.dispatch(
               stelle === undefined
@@ -216,7 +217,7 @@ function Leiste({
     feld.accept = 'image/*'
     feld.onchange = () => {
       const datei = feld.files?.[0]
-      if (datei) void aufBild(datei).then((quelle) => editor.chain().focus().setImage({ src: quelle }).run())
+      if (datei) void aufBild(datei).then((quelle) => quelle && editor.chain().focus().setImage({ src: quelle }).run())
     }
     feld.click()
   }

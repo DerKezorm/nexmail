@@ -1813,7 +1813,8 @@
     "standard_kurz": "auto-inserted",
     "speichern": "Save signature",
     "entfernen": "Remove signature",
-    "entfernen_sicher": "Remove the signature {{name}}?"
+    "entfernen_sicher": "Remove the signature {{name}}?",
+    "bild_zu_gross": "The picture is too large or not a PNG, JPEG, GIF or WebP file. Up to {{kb}} KB are allowed."
   },
   "stoerung": {
     "stamm": "Your mailboxes could not be loaded. They are not gone. The server is just not answering right now.",

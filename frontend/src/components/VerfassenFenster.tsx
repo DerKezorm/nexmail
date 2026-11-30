@@ -24,7 +24,7 @@ import { Adressfeld } from './Adressfeld'
 import { Editor } from './Editor'
 import { KiFenster } from './KiFenster'
 import type { KiAuswahl } from './KiFenster'
-import { eigenesHtml, signaturTauschen } from '../lib/eigenerteil'
+import { eigenesHtml, signaturTauschen, signaturZeigtEtwas } from '../lib/eigenerteil'
 import type { TextvorlagenZeile } from '../pages/Textvorlagen'
 import { textAlsHtml } from '../lib/leselinks'
 import type { Vorbelegung } from '../lib/leselinks'
@@ -418,8 +418,10 @@ export function VerfassenFenster({
           .then((s) => {
             // Inzwischen ein anderer Absender gewählt: Dessen Abruf gilt.
             if (nr !== signaturAbruf.current) return
-            setSignaturHtml(s.html ?? '')
-            setHtml(s.html ? `${anfang}${s.html}` : anfang)
+            // ⚠️ Eine Signatur, die nichts zeigt, setzt nichts ein (Issue #24).
+            const signatur = signaturZeigtEtwas(s.html ?? '') ? s.html : ''
+            setSignaturHtml(signatur)
+            setHtml(signatur ? `${anfang}${signatur}` : anfang)
           })
           .catch(() => undefined)
       }
@@ -455,7 +457,7 @@ export function VerfassenFenster({
         let inhalt =
           art === 'entwurf'
             ? v.html || '<p></p>'
-            : `<p></p>${v.signatur ?? ''}<p></p>${v.html}`
+            : `<p></p>${signaturZeigtEtwas(v.signatur ?? '') ? v.signatur : ''}<p></p>${v.html}`
         // Anhänge aus der Vorlage: die Roh-.eml beim Weiterleiten als Anhang,
         // die Anhänge des Entwurfs beim Weiterschreiben - beim Senden gehen
         // sie denselben Weg wie jeder von Hand angehängte Anhang. Bilder im
@@ -478,7 +480,7 @@ export function VerfassenFenster({
         setBildquellen(quellen)
         setHtml(inhalt)
         setEntwurfUid(v.entwurf_uid ?? 0)
-        setSignaturHtml(art === 'entwurf' ? '' : (v.signatur ?? ''))
+        setSignaturHtml(art === 'entwurf' || !signaturZeigtEtwas(v.signatur ?? '') ? '' : (v.signatur ?? ''))
         signaturVerwaltet.current = art !== 'entwurf'
         setKette({ in_reply_to: v.in_reply_to, references: v.references })
         setAnlagen(mitgebracht)
@@ -503,7 +505,7 @@ export function VerfassenFenster({
       .holen<{ html: string }>(`/api/verfassen/signatur/${konto}`)
       .then((s) => {
         if (nr !== signaturAbruf.current || !signaturVerwaltet.current) return
-        const neu = s.html ?? ''
+        const neu = signaturZeigtEtwas(s.html ?? '') ? (s.html ?? '') : ''
         const alt = signaturJetzt.current
         if (neu === alt) return
         /* ⚠️ **Der Editor ist der Stand, nicht `html`.** Wer schnell tippt,

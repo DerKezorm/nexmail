@@ -73,7 +73,22 @@ def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
 
     Rückgabe: die rohen Bytes und die vergebene ``Message-ID``.
     """
-    sauber = bereinigen.fuer_versand(entwurf.html) if entwurf.html else ""
+    # ⚠️ **Eingebettete Bilder werden Teile der Mail** (Issue #24): Ein Logo in
+    # der Signatur steht als ``data:``-Adresse im Text, das Säubern ließe es
+    # fallen, und viele Empfänger zeigen ``data:`` ohnehin nicht. Daraus wird
+    # ``cid:`` mit einem eingebetteten Teil, wie bei einem eingefügten Bild.
+    kennungen: list[str] = []
+
+    def neue_kennung(_n: int) -> str:
+        kennungen.append(make_msgid(domain=entwurf.von_adresse.split("@")[-1] or None)[1:-1])
+        return kennungen[-1]
+
+    roh, eingebettet = bereinigen.daten_bilder(entwurf.html, neue_kennung) if entwurf.html else ("", [])
+    anlagen = list(entwurf.anlagen) + [
+        Anlage(dateiname=f"bild-{n + 1}.{art.partition('/')[2]}", mime_typ=art, inhalt=inhalt, cid=kennungen[n])
+        for n, (art, inhalt) in enumerate(eingebettet)
+    ]
+    sauber = bereinigen.fuer_versand(roh) if roh else ""
     text = entwurf.text or (bereinigen.text_aus_html(sauber, laenge=100_000) if sauber else "")
 
     nachricht = EmailMessage()
@@ -129,7 +144,7 @@ def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
         )
 
     if sauber:
-        inline = [a for a in entwurf.anlagen if a.cid]
+        inline = [a for a in anlagen if a.cid]
         nachricht.add_alternative(_html_seite(sauber), subtype="html")
         for anlage in inline:
             teil = nachricht.get_payload()[-1]
@@ -142,7 +157,7 @@ def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
                 filename=anlage.dateiname,
             )
 
-    for anlage in entwurf.anlagen:
+    for anlage in anlagen:
         if anlage.cid:
             continue
         haupt, _, unter = anlage.mime_typ.partition("/")

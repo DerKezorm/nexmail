@@ -6,7 +6,7 @@
  * deshalb ihren Test.
  */
 import { describe, expect, it } from 'vitest'
-import { eigenesHtml, signaturTauschen, zitatBeginn } from './eigenerteil'
+import { eigenesHtml, signaturTauschen, signaturZeigtEtwas, zitatBeginn } from './eigenerteil'
 
 const SIGNATUR = '<p>Viele Grüße<br>Alex Bergmann<br>Musterfirma GmbH</p>'
 
@@ -208,5 +208,81 @@ describe('signaturTauschen (Issue #24)', () => {
 
   it('ändert nichts, wenn beide leer sind', () => {
     expect(signaturTauschen('<p>Hallo</p>', '', '')).toBe('<p>Hallo</p>')
+  })
+})
+
+describe('Signaturwechsel hin und her (Issue #24, 30.11.2026)', () => {
+  const PRIVAT = '<p>Grüße<br>Alex</p>'
+  const ZITAT = '<p>Am 1. Mai schrieb Kim:</p><blockquote><p>Hallo</p></blockquote>'
+  const LOGO = '<p><img src="data:image/png;base64,iVBORw0KGgo="></p>'
+  const MIT_LOGO = `${LOGO}<p>Viele Grüße<br>Alex Bergmann</p>`
+  const NUR_LOGO = '<p><img src="data:image/png;base64,R0lGODlh"></p>'
+
+  /** Wechselt wie das Fenster: die bisherige Signatur ist die, die zuletzt eingesetzt wurde. */
+  function wechsel(html: string, eingesetzt: string, folge: string[]): string {
+    let jetzt = html
+    let alt = eingesetzt
+    for (const neu of folge) {
+      const gezeigt = signaturZeigtEtwas(neu) ? neu : ''
+      if (gezeigt === alt) continue
+      const nachher = signaturTauschen(jetzt, alt, gezeigt)
+      expect(nachher).not.toBeNull()
+      jetzt = nachher!
+      alt = gezeigt
+    }
+    return jetzt
+  }
+
+  it('ein leerer Absatz ist keine Signatur', () => {
+    expect(signaturZeigtEtwas('<p></p>')).toBe(false)
+    expect(signaturZeigtEtwas('<p> <br></p>')).toBe(false)
+    expect(signaturZeigtEtwas('')).toBe(false)
+    expect(signaturZeigtEtwas(NUR_LOGO)).toBe(true)
+    expect(signaturZeigtEtwas('<p><img alt="weg"></p>')).toBe(false)
+    expect(signaturZeigtEtwas(PRIVAT)).toBe(true)
+  })
+
+  it('setzt beim Wechsel zu einem Postfach mit leerer Signatur keine Leerzeile ein', () => {
+    expect(signaturTauschen(`<p>Hallo</p>${PRIVAT}`, PRIVAT, '<p></p>')).toBe('<p>Hallo</p>')
+    expect(signaturTauschen('<p>Hallo</p>', '<p></p>', '<p></p>')).toBe('<p>Hallo</p>')
+    expect(signaturTauschen('<p>Hallo</p>', '<p></p>', PRIVAT)).toBe(`<p>Hallo</p>${PRIVAT}`)
+  })
+
+  it('zehnmal hin und her mit leerer Signatur ändert eine neue Mail nicht', () => {
+    const start = `<p></p>${PRIVAT}`
+    const folge = Array.from({ length: 10 }, () => ['<p></p>', PRIVAT]).flat()
+    expect(wechsel(start, PRIVAT, [...folge])).toBe(start)
+  })
+
+  it('zehnmal hin und her ohne Signatur ändert eine Antwort nicht', () => {
+    const start = `<p></p>${PRIVAT}<p></p>${ZITAT}`
+    const folge = Array.from({ length: 10 }, () => ['', PRIVAT]).flat()
+    expect(wechsel(start, PRIVAT, [...folge])).toBe(start)
+  })
+
+  it('zwischen drei Postfächern (Text, Logo und Text, ohne) bleibt nach jeder Runde derselbe Text', () => {
+    const start = `<p>Hallo Kim</p>${PRIVAT}`
+    const runde = [MIT_LOGO, '', PRIVAT]
+    expect(wechsel(start, PRIVAT, [...runde, ...runde, ...runde])).toBe(start)
+  })
+
+  it('nimmt das Logo im eigenen Absatz mit, statt es stehen zu lassen', () => {
+    expect(signaturTauschen(`<p>Hallo</p>${MIT_LOGO}`, MIT_LOGO, PRIVAT)).toBe(`<p>Hallo</p>${PRIVAT}`)
+  })
+
+  it('findet eine Signatur nur aus einem Bild über seine Quelle', () => {
+    expect(signaturTauschen(`<p>Hallo</p>${NUR_LOGO}`, NUR_LOGO, PRIVAT)).toBe(`<p>Hallo</p>${PRIVAT}`)
+    expect(signaturTauschen(`<p>Hallo</p>${NUR_LOGO}`, NUR_LOGO, '')).toBe('<p>Hallo</p>')
+  })
+
+  it('nimmt kein eigenes Bild mit, wenn das Logo der Signatur fehlt und Text dazwischen steht', () => {
+    const eigenesBild = '<p><img src="blob:http://x/2"></p>'
+    const ohneLogo = '<p>Viele Grüße<br>Alex Bergmann</p>'
+    expect(signaturTauschen(`${eigenesBild}<p>Hallo</p>${ohneLogo}`, MIT_LOGO, PRIVAT)).toBe(`${eigenesBild}<p>Hallo</p>${PRIVAT}`)
+  })
+
+  it('lässt ein selbst eingefügtes Bild vor der Signatur stehen', () => {
+    const eigenesBild = '<p><img src="blob:http://x/1"></p>'
+    expect(signaturTauschen(`<p>Hallo</p>${eigenesBild}${PRIVAT}`, PRIVAT, '')).toBe(`<p>Hallo</p>${eigenesBild}`)
   })
 })

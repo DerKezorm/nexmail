@@ -20,6 +20,8 @@ weitergeleitete Mail trägt fremdes HTML in den eigenen Entwurf.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import re
 from collections.abc import Callable
@@ -262,6 +264,68 @@ def fuer_druck(roh_html: str) -> str:
     # nh3 setzt Attribute stets in doppelte Anführungszeichen — der Rohfall
     # ohne Anführungszeichen kann nach dem Säubern nicht mehr vorkommen.
     return re.sub(rf'\s{BILD_MERKMAL}="[^"]*"', "", sauber)
+
+
+#: Bilder, die eine Signatur in sich trägt (Issue #24, 30.11.2026): ein Logo als
+#: ``data:``-Adresse. Nur diese Arten, je Bild höchstens ``EINGEBETTET_KB``.
+EINGEBETTETE_ARTEN = {"png", "jpeg", "gif", "webp"}
+EINGEBETTET_KB = 512
+#: Höchstens so viele eingebettete Bilder je Text; mehr fällt weg.
+EINGEBETTET_HOECHSTENS = 20
+_DATEN_BILD = re.compile(
+    r"""(<img\b[^>]*?\ssrc\s*=\s*)(["'])data:image/([a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]*)\2([^>]*>)""",
+    re.IGNORECASE,
+)
+
+
+def daten_bilder(html: str, kennung: Callable[[int], str]) -> tuple[str, list[tuple[str, bytes]]]:
+    """Eingebettete Bilder (``data:image/…;base64,…``) aus dem HTML lösen.
+
+    Jedes gültige Bild bekommt ``cid:<kennung(n)>`` als Quelle und steht mit
+    Medientyp und Inhalt in der Liste (Reihenfolge = ``n``). ⚠️ **Was nicht
+    passt, verliert seine Quelle** (falsche Art, kaputtes Base64, zu groß, zu
+    viele): Das Säubern nimmt dann das leere Bild heraus, nichts Fremdes geht
+    durch.
+    """
+    bilder: list[tuple[str, bytes]] = []
+
+    def loesen(treffer: re.Match[str]) -> str:
+        art = treffer.group(3).lower()
+        try:
+            inhalt = base64.b64decode(re.sub(r"\s+", "", treffer.group(4)), validate=True)
+        except (ValueError, binascii.Error):
+            inhalt = b""
+        if (
+            art not in EINGEBETTETE_ARTEN
+            or not inhalt
+            or len(inhalt) > EINGEBETTET_KB * 1024
+            or len(bilder) >= EINGEBETTET_HOECHSTENS
+        ):
+            return ""
+        bilder.append((f"image/{art}", inhalt))
+        return f"{treffer.group(1)}{treffer.group(2)}cid:{kennung(len(bilder) - 1)}{treffer.group(2)}{treffer.group(5)}"
+
+    return _DATEN_BILD.sub(loesen, html), bilder
+
+
+_PLATZHALTER = "nexmail-eingebettet-{}.platzhalter"
+
+
+def fuer_signatur(roh_html: str) -> str:
+    """Wie ``fuer_versand``, aber eingebettete Bilder bleiben (Issue #24).
+
+    ⚠️ **Vorher fiel jedes Bild einer Signatur weg**: ``data:`` ist mit Absicht
+    kein erlaubtes Schema, und übrig blieb ein leerer Absatz. Jetzt gehen die
+    Bilder als Platzhalter durchs Säubern und kommen danach unverändert zurück;
+    beim Senden macht ``verfassen.bauen`` Teile der Mail daraus.
+    """
+    mit_platzhaltern, bilder = daten_bilder(roh_html, _PLATZHALTER.format)
+    sauber = saeubern(mit_platzhaltern)
+    for n, (art, inhalt) in enumerate(bilder):
+        sauber = sauber.replace(
+            f"cid:{_PLATZHALTER.format(n)}", f"data:{art};base64,{base64.b64encode(inhalt).decode()}"
+        )
+    return sauber
 
 
 def fuer_versand(roh_html: str) -> str:

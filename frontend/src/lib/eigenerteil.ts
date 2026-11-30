@@ -141,6 +141,43 @@ function ausgewogen(stueck: string): boolean {
   return offen.length === 0
 }
 
+/** Ob eine Signatur etwas zeigt: Text oder ein Bild.
+ *
+ *  ⚠️ **Ein leerer Absatz ist keine Signatur** (Issue #24, 30.11.2026): Eine
+ *  Signatur, deren Bild beim Speichern wegfiel, stand als ``<p></p>`` da. Beim
+ *  Wechsel zu ihrem Postfach setzte der Tausch diese Leerzeile ein, beim
+ *  Zurückwechseln galt sie als „keine Signatur" und blieb stehen — mit jedem
+ *  Hin und Her eine Leerzeile mehr. */
+export function signaturZeigtEtwas(signaturHtml: string): boolean {
+  return textMitKarte(signaturHtml).text.trim() !== '' || /<img\b[^>]*\ssrc\s*=\s*["']?[^"'\s>]/i.test(signaturHtml)
+}
+
+const BILD = /<img\b[^>]*>/gi
+
+/** Die Quelle eines ``<img>``-Tags, wie sie im Attribut steht. */
+function quelleVon(tag: string): string {
+  return /\ssrc\s*=\s*(["'])(.*?)\1/i.exec(tag)?.[2] ?? ''
+}
+
+/** Wie viele Bilder der Signatur vor ihrem ersten und nach ihrem letzten Wort
+ *  stehen (ein Logo im eigenen Absatz). Ohne Wörter ist das erste Bild der
+ *  Anker, die übrigen stehen danach. */
+function bilderAmRand(signaturHtml: string): { vor: number; nach: number } {
+  const alle = [...signaturHtml.matchAll(BILD)].map((m) => m.index ?? 0)
+  const { text, karte } = textMitKarte(signaturHtml)
+  const erstes = text.search(/\S/)
+  if (erstes === -1) return { vor: 0, nach: Math.max(0, alle.length - 1) }
+  const letztes = text.trimEnd().length - 1
+  const anfang = karte[erstes]
+  const ende = karte[letztes]
+  return { vor: alle.filter((i) => i < anfang).length, nach: alle.filter((i) => i > ende).length }
+}
+
+/** Kein sichtbarer Text zwischen zwei Stellen — nur Tags und Leerraum. */
+function ohneText(stueck: string): boolean {
+  return textMitKarte(stueck).text.trim() === ''
+}
+
 /** Wo die eingesetzte Signatur im Editor-HTML steht — ganz, mit ihren Tags.
  *
  *  ⚠️ **Die ganze Wortfolge, nicht die ersten sechs Wörter wie oben.** Wer
@@ -152,26 +189,54 @@ function signaturStelle(html: string, signaturHtml: string): { anfang: number; e
   const worte = textMitKarte(signaturHtml)
     .text.split(/(?:\s|&nbsp;)+/i)
     .filter(Boolean)
-  if (worte.length === 0) return null
-
   const eigen = html.slice(0, zitatBeginn(html))
-  const muster = new RegExp(
-    worte.map((w) => w.replace(SONDERZEICHEN, '\\$&')).join('(?:\\s|&nbsp;)+'),
-    'i',
-  )
-  const { text, karte } = textMitKarte(eigen)
-  const treffer = muster.exec(text)
-  if (!treffer) return null
+  let anfang: number
+  let ende: number
+  if (worte.length > 0) {
+    const muster = new RegExp(
+      worte.map((w) => w.replace(SONDERZEICHEN, '\\$&')).join('(?:\\s|&nbsp;)+'),
+      'i',
+    )
+    const { text, karte } = textMitKarte(eigen)
+    const treffer = muster.exec(text)
+    if (!treffer) return null
+    anfang = karte[treffer.index]
+    ende = karte[treffer.index + treffer[0].length - 1] + 1
+  } else {
+    /* Eine Signatur nur aus Bildern: wiedergefunden über die Quelle des ersten. */
+    const quelle = quelleVon(/<img\b[^>]*>/i.exec(signaturHtml)?.[0] ?? '')
+    if (!quelle) return null
+    const treffer = [...eigen.matchAll(BILD)].find((m) => quelleVon(m[0]) === quelle)
+    if (!treffer || treffer.index === undefined) return null
+    anfang = treffer.index
+    ende = treffer.index + treffer[0].length
+  }
+
+  /* ⚠️ **Die Bilder der Signatur gehen mit** (Issue #24, die „Grenze" aus
+     0.35.3): ein Logo im eigenen Absatz vor oder nach dem Text. Genommen wird
+     nur, was die Signatur selbst an Bildern hat, und nur, wenn dazwischen kein
+     Text steht — ein Bild, das jemand selbst eingefügt hat, bleibt. */
+  const rand = bilderAmRand(signaturHtml)
+  for (let i = 0; i < rand.vor; i++) {
+    const davor = [...eigen.slice(0, anfang).matchAll(BILD)].pop()
+    if (!davor || davor.index === undefined || !ohneText(eigen.slice(davor.index, anfang))) break
+    anfang = davor.index
+  }
+  for (let i = 0; i < rand.nach; i++) {
+    BILD.lastIndex = ende
+    const danach = BILD.exec(eigen)
+    BILD.lastIndex = 0
+    if (!danach || !ohneText(eigen.slice(ende, danach.index))) break
+    ende = danach.index + danach[0].length
+  }
 
   /* Nach vorn: die öffnenden Tags, die direkt davor stehen (``<p><strong>``).
      Nach hinten: die schließenden direkt dahinter (``</strong></p>``). */
-  let anfang = karte[treffer.index]
   for (;;) {
     const davor = /<[^/!][^>]*>\s*$/.exec(eigen.slice(0, anfang))
-    if (!davor) break
+    if (!davor || /^<img\b/i.test(davor[0])) break
     anfang = davor.index
   }
-  let ende = karte[treffer.index + treffer[0].length - 1] + 1
   for (;;) {
     const danach = /^\s*<\/[^>]+>/.exec(eigen.slice(ende))
     if (!danach) break
@@ -194,13 +259,17 @@ function signaturStelle(html: string, signaturHtml: string): { anfang: number; e
  *    Signatur unter der umgeschriebenen wäre schlimmer als die alte.
  */
 export function signaturTauschen(html: string, alt: string, neu: string): string | null {
-  const altLeer = textMitKarte(alt).text.trim() === ''
-  if (!altLeer) {
+  /* ⚠️ Eine Signatur, die nichts zeigt, zählt auf beiden Seiten als keine:
+     Sonst käme beim Wechsel eine Leerzeile, die beim Zurückwechseln stehen
+     bliebe. */
+  const ersatz = signaturZeigtEtwas(neu) ? neu : ''
+  if (signaturZeigtEtwas(alt)) {
     const stelle = signaturStelle(html, alt)
     if (!stelle) return null
-    return html.slice(0, stelle.anfang) + neu + html.slice(stelle.ende)
+    return html.slice(0, stelle.anfang) + ersatz + html.slice(stelle.ende)
   }
-  if (!neu) return html
+  if (!ersatz) return html
+  neu = ersatz
   const zitat = zitatBeginn(html)
   if (zitat === html.length) return html + neu
   /* Die Vorlage einer Antwort ist „Leerzeile · Signatur · Leerzeile · Zitat";

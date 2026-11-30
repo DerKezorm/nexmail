@@ -71,7 +71,7 @@ def anlegen(
         benutzer_id=person.id,
         konto_id=konto_id,
         name=name.strip(),
-        html=bereinigen.fuer_versand(html),
+        html=bereinigen.fuer_signatur(html),
         standard=standard,
     )
     db.add(eintrag)
@@ -89,7 +89,7 @@ def aendern(db: Session, person: Benutzer, signatur_id: int, **felder) -> Signat
             raise SignaturFehler("signatur_name_fehlt")
         eintrag.name = str(felder["name"]).strip()
     if "html" in felder and felder["html"] is not None:
-        eintrag.html = bereinigen.fuer_versand(str(felder["html"]))
+        eintrag.html = bereinigen.fuer_signatur(str(felder["html"]))
     if "konto_id" in felder and felder["konto_id"] is not None:
         eintrag.konto_id = str(felder["konto_id"])
     if felder.get("standard") is not None:

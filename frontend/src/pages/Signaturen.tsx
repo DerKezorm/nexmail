@@ -27,6 +27,21 @@ interface KontoZeile {
   adresse: string
 }
 
+/** Wie groß ein Bild in einer Signatur sein darf; der Server hält dieselbe Grenze. */
+export const SIGNATURBILD_KB = 512
+const SIGNATURBILD_ARTEN = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+
+/** Ein Bild für die Signatur als ``data:``-Adresse, leer bei falscher Art oder zu groß. */
+export async function signaturBild(datei: File): Promise<string> {
+  if (!SIGNATURBILD_ARTEN.includes(datei.type) || datei.size > SIGNATURBILD_KB * 1024) return ''
+  return await new Promise<string>((fertig) => {
+    const leser = new FileReader()
+    leser.onload = () => fertig(typeof leser.result === 'string' ? leser.result : '')
+    leser.onerror = () => fertig('')
+    leser.readAsDataURL(datei)
+  })
+}
+
 function leer(): SignaturZeile {
   return { id: 0, name: '', konto_id: '', html: '<p></p>', standard: false }
 }
@@ -88,9 +103,14 @@ export function Signaturen() {
           <Editor
             inhalt={offen.html}
             aufAendern={(html) => setOffen((alt) => (alt ? { ...alt, html } : alt))}
-            // ⚠️ Kein Bild in der Signatur: Es fährt bei **jeder** Mail mit
-            // und macht aus einem Zweizeiler ein Anhängsel von 200 kB.
-            aufBild={async () => ''}
+            // Ein Bild (Logo) steht eingebettet in der Signatur (Issue #24); beim
+            // Senden macht der Server daraus einen Teil der Mail. ⚠️ Klein halten:
+            // Es fährt bei **jeder** Mail mit, darum die Grenze.
+            aufBild={async (datei) => {
+              const quelle = await signaturBild(datei)
+              setFehler(quelle ? '' : t('signaturen.bild_zu_gross', { kb: SIGNATURBILD_KB }))
+              return quelle
+            }}
           />
         </div>
 

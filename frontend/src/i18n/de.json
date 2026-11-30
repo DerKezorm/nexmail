@@ -1813,7 +1813,8 @@
     "standard_kurz": "wird eingefügt",
     "speichern": "Signatur speichern",
     "entfernen": "Signatur entfernen",
-    "entfernen_sicher": "Die Signatur „{{name}}“ entfernen?"
+    "entfernen_sicher": "Die Signatur „{{name}}“ entfernen?",
+    "bild_zu_gross": "Das Bild ist zu groß oder keine PNG-, JPEG-, GIF- oder WebP-Datei. Erlaubt sind bis zu {{kb}} KB."
   },
   "stoerung": {
     "stamm": "Deine Postfächer ließen sich nicht laden. Sie sind nicht weg, der Server antwortet nur gerade nicht.",
