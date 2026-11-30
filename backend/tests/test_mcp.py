@@ -133,7 +133,8 @@ def test_die_stufen_trennen_lesen_entwerfen_aendern(app):
     assert {"mailbox_summary", "search_messages", "list_tags", "list_tasks"} <= lesen
     assert not lesen & {"draft_reply", "create_draft", "set_tags", "move_message", "complete_task"}
     assert {"draft_reply", "create_draft"} <= entwerfen and not entwerfen & {"set_tags", "move_message", "complete_task"}
-    assert {"set_tags", "move_message", "complete_task"} <= aendern
+    assert {"set_tags", "move_message", "mark_read", "trash_messages", "complete_task"} <= aendern
+    assert not lesen & {"mark_read", "trash_messages"} and not entwerfen & {"mark_read", "trash_messages"}
     # Senden gibt es nicht, auf keiner Stufe.
     assert not any("send" in name for name in aendern)
 
@@ -358,3 +359,130 @@ def test_fremde_falsche_schluessel_halten_einen_richtigen_nicht_auf(app, monkeyp
     immer = "nxk_immerderselbe" + "y" * 30
     antworten = [rpc(app, immer, "tools/list").status_code for _ in range(25)]
     assert antworten[0] == 401 and antworten[-1] == 429
+
+
+# --- Caspers Mail-Box (30.11.2026): gelesen markieren und in den Papierkorb -------------------------------------------
+
+
+class _Klient:
+    """Ersatz fuer den IMAP-Klienten: zeichnet auf, was am Mailserver geschaehe."""
+
+    def __init__(self, protokoll: list, scheitern: bool = False) -> None:
+        self.protokoll, self.scheitern = protokoll, scheitern
+
+    def select_folder(self, pfad: str, readonly: bool = True) -> None:
+        self.protokoll.append(("waehlen", pfad, readonly))
+
+    def add_flags(self, uids: list[int], flags: list[bytes]) -> None:
+        if self.scheitern:
+            raise RuntimeError("Server sagt nein")
+        self.protokoll.append(("setzen", sorted(uids), flags))
+
+    def remove_flags(self, uids: list[int], flags: list[bytes]) -> None:
+        self.protokoll.append(("nehmen", sorted(uids), flags))
+
+    def logout(self) -> None:
+        self.protokoll.append(("abmelden",))
+
+
+def _zweite_mail(app: Any, gelesen: bool = False) -> int:
+    with SessionLocal() as db:
+        erste = db.get(Nachricht, app.mail["owner"])
+        neu = Nachricht(
+            benutzer_id=erste.benutzer_id, konto_id=erste.konto_id, ordner_id=erste.ordner_id, uid=erste.uid + 100,
+            betreff="Zweite", gelesen=gelesen,
+        )
+        db.add(neu)
+        db.commit()
+        return neu.id
+
+
+def test_gelesen_markieren_erst_am_server_ein_befehl_je_ordner(app, monkeypatch):
+    from app.services import imap as imapdienst
+
+    protokoll: list = []
+    monkeypatch.setattr(imapdienst, "fuer_konto", lambda db, konto: _Klient(protokoll))
+    zweite = _zweite_mail(app)
+    with SessionLocal() as db:
+        db.get(Nachricht, app.mail["owner"]).gelesen = False
+        db.commit()
+        uids = sorted([db.get(Nachricht, app.mail["owner"]).uid, db.get(Nachricht, zweite).uid])
+    geheim = _schluessel(app, "write")
+    antwort = call(app, geheim, "mark_read", {"message_ids": [app.mail["owner"], zweite, zweite]})["structuredContent"]
+    assert antwort == {"message_ids": [app.mail["owner"], zweite], "read": True, "changed": 2}
+    assert [e[0] for e in protokoll] == ["waehlen", "setzen", "abmelden"] and protokoll[0][2] is False
+    assert protokoll[1][1:] == (uids, [rb"\Seen"])
+    with SessionLocal() as db:
+        assert db.get(Nachricht, zweite).gelesen is True
+        assert db.get(Nachricht, zweite).ordner.ungelesen == 0
+    # schon gelesen: nichts am Server
+    protokoll.clear()
+    assert call(app, geheim, "mark_read", {"message_ids": [zweite]})["structuredContent"]["changed"] == 0
+    assert protokoll == []
+    # und zurueck auf ungelesen
+    assert call(app, geheim, "mark_read", {"message_ids": [zweite], "read": False})["structuredContent"]["changed"] == 1
+    assert protokoll[1][0] == "nehmen"
+
+
+def test_gelesen_markieren_aendert_lokal_nichts_wenn_der_server_nein_sagt(app, monkeypatch):
+    from app.services import imap as imapdienst
+
+    monkeypatch.setattr(imapdienst, "fuer_konto", lambda db, konto: _Klient([], scheitern=True))
+    zweite = _zweite_mail(app)
+    antwort = call(app, _schluessel(app, "write"), "mark_read", {"message_ids": [zweite]})
+    assert antwort.get("isError") is True
+    with SessionLocal() as db:
+        assert db.get(Nachricht, zweite).gelesen is False
+
+
+def test_papierkorb_geht_ueber_den_dienst_der_oberflaeche_und_auf_wunsch_erst_gelesen(app, monkeypatch):
+    from app.services import handeln
+    from app.services import imap as imapdienst
+
+    protokoll: list = []
+    monkeypatch.setattr(imapdienst, "fuer_konto", lambda db, konto: _Klient(protokoll))
+    gerufen: list = []
+
+    def in_rolle(db, mails, rolle, text=""):
+        gerufen.append(([m.id for m in mails], rolle, [m.gelesen for m in mails]))
+        return handeln.Rueckweg(konto_id="", quelle_pfad="", ziel_pfad="")
+
+    monkeypatch.setattr(handeln, "in_rolle", in_rolle)
+    zweite = _zweite_mail(app)
+    geheim = _schluessel(app, "write")
+    antwort = call(app, geheim, "trash_messages", {"message_ids": [zweite]})["structuredContent"]
+    assert antwort == {"message_ids": [zweite], "moved": 1, "not_moved": 0}
+    assert gerufen == [([zweite], "papierkorb", [False])] and protokoll == []
+    call(app, geheim, "trash_messages", {"message_ids": [zweite], "mark_read": True})
+    assert gerufen[-1] == ([zweite], "papierkorb", [True])
+    assert [e[0] for e in protokoll] == ["waehlen", "setzen", "abmelden"]
+
+
+def test_fremde_mails_markiert_und_loescht_niemand(app, monkeypatch):
+    from app.services import handeln
+    from app.services import imap as imapdienst
+
+    monkeypatch.setattr(imapdienst, "fuer_konto", lambda db, konto: pytest.fail("an den Mailserver"))
+    monkeypatch.setattr(handeln, "in_rolle", lambda *a, **k: pytest.fail("verschoben"))
+    geheim = _schluessel(app, "write")
+    for werkzeug in ("mark_read", "trash_messages"):
+        antwort = call(app, geheim, werkzeug, {"message_ids": [app.mail["owner"], app.mail["other"]]})
+        assert antwort.get("isError") is True and "Not found" in _text(antwort)
+
+
+def test_die_zeile_der_rueckfrage_nennt_die_mails(app):
+    from app.models import Benutzer, McpAnfrage
+
+    with SessionLocal() as db:
+        db.get(Benutzer, app.ids["owner"]).sprache = "de"
+        db.commit()
+    zweite = _zweite_mail(app)
+    made = mcp_key(app, right="write")
+    rechte = {"mark_read": "ask", "trash_messages": "ask"}
+    app.client("owner").put(f"{app.prefix}/keys/{made['key']['id']}/rights", json={"rights": rechte})
+    zeilen = []
+    for werkzeug, args in (("mark_read", {"message_ids": [zweite]}), ("trash_messages", {"message_ids": [zweite, app.mail["owner"]]})):
+        assert call(app, made["secret"], werkzeug, args)["structuredContent"]["status"] == "waiting"
+        with SessionLocal() as db:
+            zeilen.append(db.query(McpAnfrage).order_by(McpAnfrage.id.desc()).first().zusammenfassung)
+    assert zeilen == ["„Zweite“ als gelesen markieren", "2 Mails in den Papierkorb legen"]

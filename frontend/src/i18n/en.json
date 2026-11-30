@@ -2125,6 +2125,8 @@
     "w_create_draft": "New draft",
     "w_set_tags": "Set tags",
     "w_move_message": "Move a message",
+    "w_mark_read": "Mark messages as read",
+    "w_trash_messages": "Move messages to the trash",
     "w_complete_task": "Tick off a task",
     "w_request_status": "State of a request"
   }

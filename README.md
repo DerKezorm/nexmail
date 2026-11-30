@@ -26,7 +26,7 @@ Roundcube is webmail bolted onto one mailbox. Thunderbird does not run in a
 browser. Commercial clients want to pull your mail onto their servers. nexmail
 is the third option — and if you can use Outlook, you should feel at home.
 
-> **Version 0.36.0.** It reads, writes, searches, sorts, labels, sends,
+> **Version 0.36.1.** It reads, writes, searches, sorts, labels, sends,
 > schedules, prints, answers for you while you are away, keeps a calendar and
 > your address books in sync with iCloud or Google, invites people to your own
 > appointments, rephrases a draft with an AI service of your choice, connects
@@ -687,6 +687,7 @@ hours for a yes, and the person's browsers are told.
 | `list_tags`, `list_tasks` | read | the person's tags, the tasks made from messages |
 | `draft_reply`, `create_draft` | drafts | a reply or a new message as a draft |
 | `set_tags`, `move_message`, `complete_task` | change | on the mail server, as in the app |
+| `mark_read`, `trash_messages` | change | read or unread, or into the trash (not for good, optionally marked as read first), on the mail server |
 
 ## Webhooks for tasks
 

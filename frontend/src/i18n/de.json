@@ -2125,6 +2125,8 @@
     "w_create_draft": "Neuer Entwurf",
     "w_set_tags": "Schlagworte setzen",
     "w_move_message": "Mail verschieben",
+    "w_mark_read": "Mails als gelesen markieren",
+    "w_trash_messages": "Mails in den Papierkorb",
     "w_complete_task": "Aufgabe abhaken",
     "w_request_status": "Stand einer Rückfrage"
   }

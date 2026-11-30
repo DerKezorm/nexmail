@@ -1,11 +1,11 @@
 """nexmails KI-Werkzeuge (MCP, Modul mcp 1.1.0): die ``AppConfig`` des Moduls mit den zehn Werkzeugen des Bauplans
-(„Entwurf MCP-Modul“, Abschnitt „Erste Werkzeuge je App“, nexmail).
+(„Entwurf MCP-Modul“, Abschnitt „Erste Werkzeuge je App“, nexmail) und zwei fuer Caspers Mail-Box (30.11.2026).
 
 | Gruppe | Werkzeug | Stufe |
 |---|---|---|
 | lesen | ``mailbox_summary``, ``search_messages``, ``list_tags``, ``list_tasks``; ``read_message`` nur mit „Mailtext lesen“ | read |
 | entwerfen | ``draft_reply``, ``create_draft`` (landen in „Entwürfe“, nie gesendet) | draft |
-| ändern | ``set_tags``, ``move_message``, ``complete_task`` | write |
+| ändern | ``set_tags``, ``move_message``, ``mark_read``, ``trash_messages``, ``complete_task`` | write |
 
 ⚠️ **Senden gibt es nicht.** Kein Werkzeug schickt eine Mail; ein Entwurf liegt danach im Ordner „Entwürfe“ des
 Postfachs, wo die Person ihn selbst ansieht und sendet.
@@ -371,6 +371,85 @@ def move_message(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     return {"message_id": args["message_id"], "folder_id": ziel.id, "folder": ziel.name}
 
 
+def _auswahl(ctx: Any, args: dict[str, Any]) -> list[Nachricht]:
+    """Die Mails einer Liste von Kennungen, jede durch dieselbe Besitzpruefung, doppelte einmal."""
+    return [_mail(ctx, kennung) for kennung in dict.fromkeys(args["message_ids"])]
+
+
+def _gelesen_setzen(db: Any, nachrichten: list[Nachricht], gelesen: bool) -> int:
+    """Gelesen setzen wie ``POST /nachrichten/{id}/flags``, aber ein IMAP-Befehl je Ordner (wie
+    ``handeln.ordner_als_gelesen``). Erst der Server, dann hier: spielt er nicht mit, aendert sich auch lokal nichts."""
+    from . import abgleich
+    from . import imap as imapdienst
+
+    zu_tun = [n for n in nachrichten if bool(n.gelesen) != gelesen]
+    je_ordner: dict[int, list[Nachricht]] = {}
+    for n in zu_tun:
+        je_ordner.setdefault(n.ordner_id, []).append(n)
+    for liste in je_ordner.values():
+        ordner = liste[0].ordner
+        konto = db.get(Konto, liste[0].konto_id)
+        with abgleich.HALTER.schloss(konto.id):
+            klient = imapdienst.fuer_konto(db, konto)
+            try:
+                klient.select_folder(ordner.pfad, readonly=False)
+                uids = [n.uid for n in liste]
+                if gelesen:
+                    klient.add_flags(uids, [rb"\Seen"])
+                else:
+                    klient.remove_flags(uids, [rb"\Seen"])
+            finally:
+                try:
+                    klient.logout()
+                except Exception:  # noqa: BLE001
+                    pass
+        for n in liste:
+            n.gelesen = gelesen
+        db.flush()
+        ordner.ungelesen = (
+            db.query(Nachricht).filter(Nachricht.ordner_id == ordner.id, Nachricht.gelesen.is_(False)).count()
+        )
+        db.commit()
+    return len(zu_tun)
+
+
+def mark_read(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """Mails als gelesen (oder mit ``read`` false als ungelesen) markieren, auf dem Mailserver wie in der Oberflaeche."""
+    from . import ereignisse as ereignisdienst
+
+    db = _db(ctx)
+    nachrichten = _auswahl(ctx, args)
+    gelesen = bool(args.get("read", True))
+    try:
+        geaendert = _gelesen_setzen(db, nachrichten, gelesen)
+    except Exception as fehler:  # noqa: BLE001
+        raise _abgelehnt(fehler) from fehler
+    if geaendert:
+        ereignisdienst.melden(str(ctx.caller.account_id))
+    _protokoll(ctx, "marked messages")
+    return {"message_ids": [n.id for n in nachrichten], "read": gelesen, "changed": geaendert}
+
+
+def trash_messages(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """Mails in den Papierkorb ihres Postfachs, wie Entf in der Oberflaeche (nicht endgueltig). Mit ``mark_read``
+    vorher als gelesen markiert (Casper: „sollen aber als gelesen im Papierkorb landen“)."""
+    from . import ereignisse as ereignisdienst
+    from . import handeln
+
+    db = _db(ctx)
+    nachrichten = _auswahl(ctx, args)
+    try:
+        if args.get("mark_read"):
+            _gelesen_setzen(db, nachrichten, True)
+        weg = handeln.in_rolle(db, nachrichten, "papierkorb")
+    except Exception as fehler:  # noqa: BLE001
+        raise _abgelehnt(fehler) from fehler
+    ereignisdienst.melden(str(ctx.caller.account_id))
+    _protokoll(ctx, "trashed messages")
+    nicht = int(weg.nicht_bewegt or 0)
+    return {"message_ids": [n.id for n in nachrichten], "moved": len(nachrichten) - nicht, "not_moved": nicht}
+
+
 def complete_task(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     """Eine Aufgabe abhaken oder wieder oeffnen, wie ``POST /api/v1/tasks/{id}/complete`` (Todoist und nextasks
     zuerst dorthin)."""
@@ -402,6 +481,7 @@ def _schema(properties: dict[str, Any], required: list[str] | None = None) -> di
 _MAIL = {"type": "integer", "minimum": 1, "description": "The id of a message (from search_messages)."}
 _POSTFACH = {"type": "string", "maxLength": 64, "description": "The id of a mailbox (from mailbox_summary)."}
 _ADRESSEN = {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 320}}
+_MAILS = {"type": "array", "minItems": 1, "maxItems": 50, "items": _MAIL}
 _TAGS = {"type": "array", "maxItems": 20, "items": {"type": "integer", "minimum": 1}}
 _ROLLEN = ["posteingang", "gesendet", "entwuerfe", "archiv", "papierkorb", "junk", "eigen"]
 
@@ -423,6 +503,9 @@ ZEILEN = {
         "create_draft": "Neuen Entwurf „{betreff}“ in {postfach} ablegen",
         "set_tags": "Schlagworte von „{mail}“ ändern",
         "move_message": "„{mail}“ nach {ordner} verschieben",
+        "mark_read": "{mails} als gelesen markieren",
+        "mark_unread": "{mails} als ungelesen markieren",
+        "trash_messages": "{mails} in den Papierkorb legen",
         "complete_task": "Aufgabe „{aufgabe}“ abhaken",
         "reopen_task": "Aufgabe „{aufgabe}“ wieder öffnen",
     },
@@ -431,6 +514,9 @@ ZEILEN = {
         "create_draft": "Store a new draft \u201c{betreff}\u201d in {postfach}",
         "set_tags": "Change the tags of \u201c{mail}\u201d",
         "move_message": "Move \u201c{mail}\u201d to {ordner}",
+        "mark_read": "Mark {mails} as read",
+        "mark_unread": "Mark {mails} as unread",
+        "trash_messages": "Move {mails} to the trash",
         "complete_task": "Tick off the task \u201c{aufgabe}\u201d",
         "reopen_task": "Open the task \u201c{aufgabe}\u201d again",
     },
@@ -472,15 +558,31 @@ def _beschreiben(werkzeug: str):
                     return f"#{args.get('task_id')}"
                 return (a.betreff or "").strip()[:80] or f"#{a.id}"
 
+            def mails() -> str:
+                ids = [i for i in (args.get("message_ids") or []) if isinstance(i, int)]
+                if len(ids) != 1:
+                    return f"{len(ids)} Mails" if sprache == "de" else f"{len(ids)} messages"
+                return f"\u201e{mail_von(ids[0])}\u201c" if sprache == "de" else f"\u201c{mail_von(ids[0])}\u201d"
+
+            def mail_von(kennung: Any) -> str:
+                n = db.get(Nachricht, kennung) if isinstance(kennung, int) else None
+                if n is None or n.benutzer_id != konto_id:
+                    return f"#{kennung}"
+                return (n.betreff or "").strip()[:80] or f"#{n.id}"
+
             art = werkzeug
             if werkzeug == "complete_task" and args.get("done", True) is False:
                 art = "reopen_task"
+            if werkzeug == "mark_read" and args.get("read", True) is False:
+                art = "mark_unread"
             werte = {"betreff": str(args.get("subject", "")).strip()[:80]}
             vorlage = ZEILEN[sprache][art]
             if "{mail}" in vorlage:
                 werte["mail"] = mail()
             if "{ordner}" in vorlage:
                 werte["ordner"] = ordner()
+            if "{mails}" in vorlage:
+                werte["mails"] = mails()
             if "{postfach}" in vorlage:
                 werte["postfach"] = postfach()
             if "{aufgabe}" in vorlage:
@@ -593,6 +695,25 @@ MCP = nexmcp.AppConfig(
             _schema({"message_id": _MAIL, "folder_id": {"type": "integer", "minimum": 1}}, ["message_id", "folder_id"]),
             move_message,
             describe=_beschreiben("move_message"),
+        ),
+        nexmcp.Tool(
+            "mark_read",
+            "change",
+            "write",
+            "Mark messages as read, or as unread with read false, on the mail server.",
+            _schema({"message_ids": _MAILS, "read": {"type": "boolean"}}, ["message_ids"]),
+            mark_read,
+            describe=_beschreiben("mark_read"),
+        ),
+        nexmcp.Tool(
+            "trash_messages",
+            "change",
+            "write",
+            "Move messages to the trash of their mailbox (not for good), on the mail server; with mark_read true they are "
+            "marked as read first.",
+            _schema({"message_ids": _MAILS, "mark_read": {"type": "boolean"}}, ["message_ids"]),
+            trash_messages,
+            describe=_beschreiben("trash_messages"),
         ),
         nexmcp.Tool(
             "complete_task",

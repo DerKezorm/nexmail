@@ -16,6 +16,8 @@ export const WERKZEUGE = [
   'create_draft',
   'set_tags',
   'move_message',
+  'mark_read',
+  'trash_messages',
   'complete_task',
   'request_status',
 ] as const

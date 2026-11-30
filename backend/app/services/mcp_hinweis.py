@@ -25,6 +25,8 @@ WAS = {
         "create_draft": "einen Entwurf ablegen",
         "set_tags": "Schlagworte einer Mail ändern",
         "move_message": "eine Mail verschieben",
+        "mark_read": "Mails als gelesen markieren",
+        "trash_messages": "Mails in den Papierkorb legen",
         "complete_task": "eine Aufgabe abhaken",
     },
     "en": {
@@ -32,6 +34,8 @@ WAS = {
         "create_draft": "store a draft",
         "set_tags": "change the tags of a message",
         "move_message": "move a message",
+        "mark_read": "mark messages as read",
+        "trash_messages": "move messages to the trash",
         "complete_task": "tick off a task",
     },
 }
