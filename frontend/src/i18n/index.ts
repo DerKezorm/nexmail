@@ -26,7 +26,7 @@ import { oidcVariables, oidcWording, type OidcWording } from '../vendor/nexoidc/
 import { kontenVariables } from '../vendor/nexkonten/konten'
 import { postVariables } from '../vendor/nexpost/post'
 import { ownLanguages } from '../vendor/nexsprachen/languages'
-import type { Texts } from '../vendor/nexsprachen/sprachen'
+import { languageForModules, withModules, type Texts } from '../vendor/nexsprachen/sprachen'
 
 export const SPRACHEN = [
   { code: 'de', name: 'Deutsch' },
@@ -55,9 +55,53 @@ export const eigeneSprachen = ownLanguages({
 /** Die eingebauten Sprachen in der Form des Moduls (`useLanguageOptions`). */
 export const EINGEBAUT = SPRACHEN.map((s) => ({ code: s.code, name: s.name }))
 
-/** Die englischen Texte, wie i18next sie hat: die Vorlage für eine neue Sprache (`LanguagesCard template`). */
+/** Die englischen Tabellen aller Module, die ihre Wörter über `ownTexts` nehmen (ui 1.4.0, sprachen 1.1.0), nach
+ *  dem Namen, den das Modul dort nennt. ⚠️ **Jedes solche Modul gehört hierher**: `nexsprachen.module.test.ts` sucht
+ *  in `vendor/` und findet eines, das fehlt. Erst beim Bedarf geladen (die Karte „Sprachen“, Tests), nicht im Bündel
+ *  jedes Starts. */
+export async function modulTabellen(): Promise<Record<string, unknown>> {
+  const [ui, geraete, ki, log, mcp, post, schluessel, sicherung, sprachen, updates, verbinden] = await Promise.all([
+    import('../vendor/nexui/texts'),
+    import('../vendor/nexgeraete/geraete'),
+    import('../vendor/nexki/ki'),
+    import('../vendor/nexlog/log'),
+    import('../vendor/nexmcp/mcp'),
+    import('../vendor/nexpost/mailserver'),
+    import('../vendor/nexschluessel/schluessel'),
+    import('../vendor/nexsicherung/sicherung'),
+    import('../vendor/nexsprachen/sprachen'),
+    import('../vendor/nexupdates/updates'),
+    import('../vendor/nexverbinden/verbinden'),
+  ])
+  return {
+    ui: ui.NEXUI_TEXTS.en,
+    geraete: geraete.DEVICE_TEXTS.en,
+    ki: ki.KI_TEXTS.en,
+    log: log.LOG_TEXTS.en,
+    mcp: mcp.MCP_TEXTS.en,
+    post: post.POST_TEXTS.en,
+    schluessel: schluessel.KEY_TEXTS.en,
+    sicherung: sicherung.SICHERUNG_TEXTS.en,
+    sprachen: sprachen.SPRACHEN_TEXTS.en,
+    updates: updates.UPDATES_TEXTS.en,
+    verbinden: verbinden.VERBINDEN_TEXTS.en,
+  }
+}
+
+/** Die englischen Texte, wie i18next sie hat, und unter `_module` die Wörter aller Module: die Vorlage für eine neue
+ *  Sprache (`LanguagesCard template`). ⚠️ **Vorher fehlten die Module ganz** (Issue #24, 30.11.2026): Geräte, Log,
+ *  MCP, Schlüssel, Sicherung, die Karten des Bausatzes … standen in jeder hinzugefügten Sprache englisch da. */
 export async function englischeTexte(): Promise<Texts> {
-  return (await LADER.en()).default as Texts
+  const [eigen, tabellen] = await Promise.all([LADER.en(), modulTabellen()])
+  return withModules(eigen.default as Record<string, unknown>, tabellen) as Texts
+}
+
+/** Die Seite spricht `code`: erst die Wörter der Module (die Datei des Betreibers über ihren Tabellen, sonst die
+ *  Tabellen selbst), dann i18next. So liest, was neu zeichnet, schon die neuen Wörter. */
+async function seiteSprichtJetzt(code: string): Promise<void> {
+  languageForModules(code, i18n.getResourceBundle(code, 'translation'))
+  document.documentElement.lang = code
+  await i18n.changeLanguage(code)
 }
 
 /** Die Texte für `code`: eine eingebaute Sprache samt Datei des Betreibers darüber, eine hinzugefügte über dem
@@ -185,6 +229,7 @@ export async function spracheHochfahren(): Promise<void> {
     lng: code,
     ...GRUNDEINSTELLUNG,
   })
+  languageForModules(code, texte)
   document.documentElement.lang = code
 }
 
@@ -208,15 +253,13 @@ export async function spracheWieDerBrowser(): Promise<void> {
   }
   const code = browsersprache()
   if (!(await nachladen(code))) return
-  await i18n.changeLanguage(code)
-  document.documentElement.lang = code
+  await seiteSprichtJetzt(code)
 }
 
 export async function spracheSetzen(code: string): Promise<void> {
   if (!(await nachladen(code))) return
   localStorage.setItem(GEMERKT, code)
-  await i18n.changeLanguage(code)
-  document.documentElement.lang = code
+  await seiteSprichtJetzt(code)
 }
 
 export default i18n
