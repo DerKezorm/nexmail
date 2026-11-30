@@ -427,5 +427,35 @@
       "nexmail nutzt jetzt durchgehend die Schrift Inter, wie die anderen nex-Apps.",
       "Der Hinweis auf blockierte Bilder hat den Text oben und darunter „Bilder laden“ und „Immer laden“."
     ]
+  },
+  "0.36.0": {
+    "lead": "Favoriten gelten jetzt in jedem Browser und auf jedem Gerät, die Zahl an „Aufgaben“ zählt alles, was heute fällig oder überfällig ist, und Signaturen behalten ihre Bilder. Dazu: Mails des Kontos in deiner Sprache, eigene Sprachen für alle Einstellungen und alles, was die iPhone- und iPad-App 1.3.0 braucht.",
+    "sections": [
+      {
+        "title": "Favoriten für alle Browser und Geräte",
+        "where": "Ordnerspalte, Favoriten",
+        "body": "Favorisierte Ordner liegen jetzt an deinem Konto statt nur im Browser. Sie stehen in jedem Browser, in dem du dich anmeldest, und in der iPhone- und iPad-App gleich da. Was du bisher in einem Browser favorisiert hattest, übernimmt nexmail beim ersten Öffnen einmal ans Konto."
+      },
+      {
+        "title": "Die Zahl an „Aufgaben“ zählt alles, was heute ansteht",
+        "where": "Knopf „Aufgaben“",
+        "body": "Die Zahl zeigt jetzt alle offenen Aufgaben, die heute fällig oder überfällig sind, aus allen Quellen der Aufgabenseite: nextasks und die Aufgaben aus Mails. Das ist dieselbe Menge wie in der Ansicht „Heute und überfällig“. Vorher zählte sie nur die Aufgaben aus Mails. Eine Aufgabe aus einer Mail, die schon nach nextasks gegangen ist, zählt nur einmal."
+      },
+      {
+        "title": "Bilder in der Signatur",
+        "where": "Mail › Signaturen; Fenster zum Verfassen",
+        "body": "Eine Signatur darf jetzt Bilder enthalten, etwa ein Logo (PNG, JPEG, GIF oder WebP bis 512 KB). Das Bild bleibt beim Speichern erhalten, erscheint beim Schreiben, wandert beim Wechsel des Absenders mit und geht als eingebetteter Teil mit der Mail hinaus. Außerdem fügt der Wechsel zu einem Absender ohne Signatur keine Leerzeilen mehr ein, egal wie oft du hin und her wechselst."
+      },
+      {
+        "title": "Für die iPhone- und iPad-App 1.3.0",
+        "where": "nexmail für iPhone und iPad",
+        "body": "nexmail 0.36.0 bringt alles mit, was die App ab 1.3.0 nutzt: Favoriten, Farben und Symbole der Postfächer, Signaturen und Textvorlagen beim Schreiben, die Abwesenheitsnotiz, Termine aus Mails, Anhänge an nexpaper, Drucken, Ordner anlegen und die Aufgaben aus nextasks wie auf der Aufgabenseite. Mit einem älteren Server bleibt die App bei dem, was dieser kann."
+      }
+    ],
+    "smallTitle": "Außerdem",
+    "small": [
+      "Eigene Sprachen: Die Vorlage unter Server › Allgemein › Sprachen enthält jetzt auch die Texte der gemeinsamen Karten wie Geräte, Log, KI-Werkzeuge, Schlüssel und Sicherung, und eine hochgeladene Sprache übersetzt auch sie. Wer schon eine eigene Sprache hat, lädt die neue Vorlage herunter und ergänzt die fehlenden Texte.",
+      "Mails rund um dein Konto, etwa zu einer neuen Anmeldung oder einem neuen Gerät, kommen in der Sprache aus deinem Profil. Steht dort „Wie der Browser“, nimmt nexmail die Sprache des Browsers, mit dem du dich zuletzt angemeldet hast, statt der Sprache des Betreibers oder Englisch. Eine Einladung spricht die Sprache der Person, die einlädt."
+    ]
   }
 }
