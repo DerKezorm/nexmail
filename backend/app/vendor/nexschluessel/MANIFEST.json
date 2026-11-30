@@ -1,17 +1,17 @@
 {
   "files": {
-    "backend/app/vendor/nexschluessel/__init__.py": "sha256-cT/7tnNkyTC4LiLgaOmg2LsoYZtMRSiPlYkgD1tEzKY=",
+    "backend/app/vendor/nexschluessel/__init__.py": "sha256-6Pc3c9v/4OvClRVCCLC02QZGRyBiyoE/jNb5ouSYjy0=",
     "backend/app/vendor/nexschluessel/api.py": "sha256-v5K+51/ZKbsgcFd2hGVGvz9g8JBv0GadOy8pDn2Zx2s=",
     "backend/app/vendor/nexschluessel/config.py": "sha256-qsBbeiv3pJS5ntbCCVIWCTGbfThlegs46sx012ots4Y=",
     "backend/app/vendor/nexschluessel/errors.py": "sha256-M0tQyKh5Sxg7OLdwrXLo6Yrb+5fgXZszdUj2tOxdxlc=",
     "backend/app/vendor/nexschluessel/keys.py": "sha256-0UUtdRue/DaU2A+R+gZ0s/BPhmeZrEnSg0iYask05Ho=",
-    "backend/app/vendor/nexschluessel/model.py": "sha256-EPsYUI1Y4CdczU3P+Pw21gCCdnf05VIHiN0C5U+6/JU=",
+    "backend/app/vendor/nexschluessel/model.py": "sha256-n28bEjG8koIPe8GXgQrOoqzBXqMj15jSU0QCbGY0z7E=",
     "backend/app/vendor/nexschluessel/switches.py": "sha256-bG1CFxjUcHgCS1VD30e3GmrZ8W35XNQId0pt8z8n/U4=",
     "backend/app/vendor/nexschluessel/tokens.py": "sha256-50ZWqXN+23nCf37O9nXdhzhipS0B2wc3BJb2TzJojp4=",
     "backend/tests/nexschluessel/conftest.py": "sha256-h9WHKlifrlU3A2LIb0j0ritx4vQp4hdvfofbFpbfpSI=",
     "backend/tests/nexschluessel/schluessel_contract.py": "sha256-OEqNI3fhGOmzx3qCceqwSkEzZCqIqVHpxrhNyXvyJ1k=",
     "backend/tests/nexschluessel/test_nexschluessel_existing.py": "sha256-obK4bCqYhW8aH9KU/38tOqUFaFiAnJAbP6abFKiSvFY=",
-    "backend/tests/nexschluessel/test_nexschluessel_keys.py": "sha256-OwN7VUy1Fqw00xylFMPQZA3XBRbF52GvQdqCobL7Drw=",
+    "backend/tests/nexschluessel/test_nexschluessel_keys.py": "sha256-ea6IUaQEULyD9bz24U4c8z2qbF71WYFbYhwesjp8WMw=",
     "backend/tests/nexschluessel/test_nexschluessel_routes.py": "sha256-mnC/3w/PRptZS/Gi0JB7kEnJA5lAH2KxE9Okq99B/54=",
     "backend/tests/nexschluessel/test_nexschluessel_since_110.py": "sha256-upi+gIsTAQmNe3elm5GBd7zYWmcKI0akoG97Y9jR1Ks=",
     "backend/tests/nexschluessel/test_nexschluessel_vendored.py": "sha256-rC7o6I70A0SCobDm1FJ03ndE/DDk0BEdVZCTlBifUIg=",
@@ -32,5 +32,5 @@
     "fastapi": ">=0.121.0"
   },
   "vendor_path": "backend/app/vendor/nexschluessel",
-  "version": "1.2.0"
+  "version": "1.2.1"
 }
