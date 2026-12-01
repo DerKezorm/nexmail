@@ -68,6 +68,26 @@ interface Props {
   aufKi?: () => void
 }
 
+/** Was der Editor kann — eigene Funktion, damit ein Test genau diesen Editor baut. */
+export function editorErweiterungen() {
+  return [
+    StarterKit.configure({ heading: false }),
+    Underline,
+    TextStyle,
+    FontSize,
+    Color,
+    FontFamily,
+    Highlight.configure({ multicolor: true }),
+    Link.configure({ openOnClick: false, autolink: true }),
+    TextAlign.configure({ types: ['paragraph'] }),
+    /* ⚠️ **`allowBase64` muss an sein** (Issue #24, 01.12.2026): Ab Werk wirft Tiptap eingebettete Bilder (`data:`)
+       beim Laden weg. Das Logo einer Signatur stand frisch eingefügt da, war nach dem Speichern und im
+       Verfassen-Fenster aber verschwunden, und sein leerer Absatz blieb bei jedem Absenderwechsel stehen. Der Server
+       begrenzt solche Bilder (`bereinigen.daten_bilder`) und macht beim Senden Teile der Mail daraus. */
+    Image.configure({ inline: true, allowBase64: true }),
+  ]
+}
+
 export function Editor({ inhalt, aufAendern, aufBild, aufEditor, aufKi }: Props) {
   /** Was der Editor selbst gemeldet hat und noch nicht zurückkam. */
   const gemeldet = useRef<string[]>([])
@@ -90,18 +110,7 @@ export function Editor({ inhalt, aufAendern, aufBild, aufEditor, aufKi }: Props)
        ⚠️ Der Preis ist ein Durchgang mit `editor === null`. Den gab es vorher
        auch schon (unten `if (!editor)`), er ist nur jetzt der Normalfall. */
     immediatelyRender: false,
-    extensions: [
-      StarterKit.configure({ heading: false }),
-      Underline,
-      TextStyle,
-      FontSize,
-      Color,
-      FontFamily,
-      Highlight.configure({ multicolor: true }),
-      Link.configure({ openOnClick: false, autolink: true }),
-      TextAlign.configure({ types: ['paragraph'] }),
-      Image.configure({ inline: true }),
-    ],
+    extensions: editorErweiterungen(),
     content: inhalt,
     onUpdate: ({ editor }) => {
       const html = editor.getHTML()
