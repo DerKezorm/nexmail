@@ -9,11 +9,18 @@
  *
  * Rechts daneben kann etwas stehen, das zur Suche gehört (in der Mail: wo
  * gesucht wird). Es steht im Feld, nicht daneben.
+ *
+ * ⚠️ **Ein X leert die Suche** (Issue #26, 01.12.2026): Sobald Text im Feld
+ * steht, sitzt rechts ein kleines X (an der Stelle des Kürzels). Ein Klick
+ * leert das Feld, damit fallen die Treffer weg, und der Fokus bleibt im Feld,
+ * damit man gleich neu tippen kann. Escape tut dasselbe, in jedem Browser
+ * (vorher nur in Chromium über das eingebaute Kreuz, und das war
+ * ausgeblendet). Ein leeres Feld lässt Escape durch.
  */
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Search } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 
 /** Mac oder nicht: dort heißt die Taste ⌘. */
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -64,6 +71,12 @@ export function Suchfeld({ wert, aufWert, platzhalter, label, tasten = false, oh
   }, [tasten])
 
   const kuerzel = tasten && !ohneKuerzel ? (MAC ? '⌘ K' : t('suche.kuerzel')) : ''
+  const hatText = wert.length > 0
+
+  function leeren() {
+    aufWert('')
+    feld.current?.focus()
+  }
 
   return (
     <div
@@ -80,11 +93,31 @@ export function Suchfeld({ wert, aufWert, platzhalter, label, tasten = false, oh
         type="search"
         value={wert}
         onChange={(e) => aufWert(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !hatText) return
+          // Nicht weiterreichen: Escape gilt hier der Suche, nicht dem Fenster dahinter.
+          e.preventDefault()
+          e.stopPropagation()
+          leeren()
+        }}
         placeholder={platzhalter}
         aria-label={label ?? platzhalter}
         className="min-w-0 flex-1 bg-transparent text-[13.5px] text-fg-1 outline-none placeholder:text-fg-4 [&::-webkit-search-cancel-button]:hidden"
       />
-      {kuerzel && (
+      {hatText && (
+        /* Mausdruck abfangen, sonst wandert der Fokus kurz auf den Knopf. */
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={leeren}
+          aria-label={t('suche.leeren')}
+          title={t('suche.leeren')}
+          className="-mr-1 grid size-6 shrink-0 place-items-center rounded-full text-fg-4 hover:bg-surface-2 hover:text-fg-1 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+        >
+          <X aria-hidden className="size-[14px]" strokeWidth={2} />
+        </button>
+      )}
+      {kuerzel && !hatText && (
         <kbd
           aria-hidden
           className="hidden shrink-0 rounded border border-line px-1.5 font-mono text-[11px] leading-[18px] text-fg-4 md:inline"

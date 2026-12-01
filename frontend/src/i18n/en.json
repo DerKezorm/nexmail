@@ -1838,7 +1838,8 @@
     "beim_anbieter": "Search on the server too",
     "laeuft": "Searching …",
     "kuerzel": "Ctrl K",
-    "bereich_label": "Where to search"
+    "bereich_label": "Where to search",
+    "leeren": "Clear search"
   },
   "termin": {
     "ohne_titel": "Untitled event",

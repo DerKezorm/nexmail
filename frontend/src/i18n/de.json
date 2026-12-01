@@ -1838,7 +1838,8 @@
     "beim_anbieter": "Auch beim Anbieter suchen",
     "laeuft": "Wird gesucht …",
     "kuerzel": "Strg K",
-    "bereich_label": "Wo gesucht wird"
+    "bereich_label": "Wo gesucht wird",
+    "leeren": "Suche leeren"
   },
   "termin": {
     "ohne_titel": "Termin ohne Titel",
