@@ -26,6 +26,7 @@ import type { Befund, KontoZeile, Vorschlag } from '../api/client'
 import { Zeichenwahl } from '../components/Zeichenwahl'
 import type { Postfachfarbe } from '../daten/typen'
 import { servermeldung } from '../lib/servermeldung'
+import { pruefDaten } from '../lib/kontopruefung'
 import { GRUPPENTITEL } from '../ds/beschriftung'
 
 interface Props {
@@ -285,7 +286,7 @@ export function KontoFormular({
     setFehler('')
     setTestet(true)
     try {
-      setBefund(await api.senden<Befund>('/api/konten/pruefen', nutzdaten()))
+      setBefund(await api.senden<Befund>('/api/konten/pruefen', pruefDaten(nutzdaten(), bestehend?.id)))
     } catch (f) {
       setFehler(servermeldung(f, t('anmeldung.fehler_allgemein')))
     } finally {

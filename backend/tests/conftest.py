@@ -102,6 +102,17 @@ def ziel_sofort_nachziehen(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def anmeldewache_frisch():
+    """Die Zählung der Absagen lebt im Arbeitsspeicher (``anmeldewache``); ohne das
+    zählte ein Test die Absagen des vorigen mit."""
+    from app.services import anmeldewache
+
+    anmeldewache.zuruecksetzen()
+    yield
+    anmeldewache.zuruecksetzen()
+
+
+@pytest.fixture(autouse=True)
 def frische_datenbank():
     """Jeder Test bekommt eine leere Datenbank, ein leeres Blob-Verzeichnis
     und eine leere Bremse.

@@ -28,6 +28,7 @@ from ..services import (
     postfachwache,
     wiedervorlage as wiedervorlagedienst,
 )
+from ..services import anmeldewache
 from ..services import aliase as aliasdienst
 from ..services.aliase import Alias
 from ..services.konten import Zugangsdaten
@@ -117,6 +118,21 @@ class Eingabe(BaseModel):
             None if self.aliase is None else [Alias(a.adresse, a.name) for a in self.aliase]
         )
         return Zugangsdaten(**felder)
+
+
+class PruefEingabe(Eingabe):
+    """Wie ``Eingabe``, dazu die Kennung eines bestehenden Postfachs.
+
+    ⚠️ **Im Bearbeiten-Formular kommt kein Passwort mit**, solange niemand das
+    Feld anfasst; die Oberfläche kennt das gespeicherte nicht. Bis 0.36.2
+    prüfte der Test dann mit einem leeren Passwort und meldete bei jedem
+    Postfach „abgewiesen“, während der Abgleich daneben lief (01.12.2026).
+    """
+
+    konto_id: str = Field(default="", max_length=32)
+
+    def als_zugangsdaten(self) -> Zugangsdaten:
+        return Eingabe.model_validate(self.model_dump(exclude={"konto_id"})).als_zugangsdaten()
 
 
 class Aenderung(Eingabe):
@@ -335,7 +351,7 @@ def vorschlag(eingabe: NurAdresse, _: AngemeldeterBenutzer) -> VorschlagAntwort:
 
 @router.post("/pruefen", response_model=BefundAntwort)
 def pruefen(
-    eingabe: Eingabe, person: AngemeldeterBenutzer, db: DbSession
+    eingabe: PruefEingabe, person: AngemeldeterBenutzer, db: DbSession
 ) -> BefundAntwort:
     """Beide Wege prüfen, ohne etwas zu speichern.
 
@@ -345,7 +361,41 @@ def pruefen(
     einrichten.
     """
     wo, token = _wie_anmelden(db, person, eingabe)
-    return _befund_antwort(kontendienst.pruefen(eingabe.als_zugangsdaten(), wo, token))
+    daten = eingabe.als_zugangsdaten()
+    if eingabe.konto_id:
+        try:
+            konto = kontendienst.eines(db, person, eingabe.konto_id)
+        except kontendienst.KontoFehler as fehler:
+            raise MeldungHttp.aus(fehler, status.HTTP_404_NOT_FOUND) from fehler
+        _gespeicherte_passwoerter(konto, daten)
+    befund = kontendienst.pruefen(daten, wo, token)
+    if eingabe.konto_id and not token:
+        # Ohne Passwort weist der Server ab; der Grund ist dann hier bekannt.
+        for teil, passwort in ((befund.imap, daten.imap_passwort), (befund.smtp, daten.smtp_passwort)):
+            if not passwort and teil.art == imapdienst.Fehlerart.ANMELDUNG:
+                teil.text = (
+                    "Für eine andere Serveradresse nimmt nexmail das gespeicherte "
+                    "Passwort nicht mit. Bitte das Passwort neu eingeben."
+                )
+    return _befund_antwort(befund)
+
+
+def _gleicher_server(alt: str, neu: str) -> bool:
+    return alt.strip().lower() == neu.strip().lower()
+
+
+def _gespeicherte_passwoerter(konto, daten: Zugangsdaten) -> None:
+    """Leere Passwörter aus dem gespeicherten Postfach füllen.
+
+    ⚠️ **Nur zum selben Server.** Sonst ließe sich das gespeicherte Passwort
+    mit einer übernommenen Sitzung an einen beliebigen Server schicken und
+    dort mitlesen. Wer die Serveradresse ändert, tippt das Passwort neu.
+    """
+    imap_pw, smtp_pw = kontendienst.passwoerter_lesen(konto)
+    if not daten.imap_passwort and _gleicher_server(konto.imap_server, daten.imap_server):
+        daten.imap_passwort = imap_pw
+    if not daten.smtp_passwort and _gleicher_server(konto.smtp_server, daten.smtp_server):
+        daten.smtp_passwort = smtp_pw
 
 
 def _wie_anmelden(db, person, eingabe: Eingabe) -> tuple[str, str]:
@@ -439,6 +489,8 @@ def aendern(
     if konto.stoerung:
         konto.stoerung = ""
         db.commit()
+    # Und die Zählung der Absagen gilt für die alten Zugangsdaten.
+    anmeldewache.vergessen(konto.id)
     postfachwache.nachsehen()
     return _antwort(konto)
 

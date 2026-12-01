@@ -397,17 +397,17 @@ class Befund:
         return self.imap.ok and self.smtp.ok
 
 
-def pruefen(daten: Zugangsdaten, app_passwort_wo: str = "", token: str = "") -> Befund:
-    """Beide Wege prüfen — **und beide melden**, nicht nur den ersten Fehler.
+#: So lange darf ein Teil des Verbindungstests höchstens dauern, alles
+#: zusammen (Verbinden, Anmelden, Ordner lesen). Die Zeitgrenze des Sockets
+#: (``imap.ZEITGRENZE``) gilt je Schritt; bei einem Server, der Pakete
+#: verschluckt, und mehreren Adressen hintereinander summierte sich das auf
+#: über eine Minute, und so lange wartet kein Browser und kein Proxy.
+PRUEF_ZEITGRENZE = 15.0
 
-    ⚠️ Wer beim ersten Fehler abbricht, schickt den Betreiber durch zwei
-    Runden: erst IMAP reparieren, dann erfahren, dass SMTP auch nicht ging.
-    Bei iCloud ist genau das der Normalfall, weil dort die Benutzernamen
-    verschieden sind.
-    """
+
+def _imap_teil(daten: Zugangsdaten, app_passwort_wo: str, token: str):
     ordner: list[imapdienst.Ordnerangabe] = []
     koennen: list[str] = []
-
     try:
         # ⚠️ Hier gibt es noch kein Postfach — der Verbindungstest laeuft
         # vor dem Anlegen, mit den Daten aus dem Formular.
@@ -418,15 +418,20 @@ def pruefen(daten: Zugangsdaten, app_passwort_wo: str = "", token: str = "") -> 
         try:
             koennen = imapdienst.faehigkeiten(klient)
             ordner = imapdienst.ordner_lesen(klient)
-            imap_befund = Teilbefund(ok=True)
         finally:
             try:
                 klient.logout()
             except Exception:  # noqa: BLE001
                 pass
     except imapdienst.Verbindungsfehler as fehler:
-        imap_befund = Teilbefund(ok=False, art=fehler.art, text=fehler.text)
+        return Teilbefund(ok=False, art=fehler.art, text=fehler.text), [], []
+    except Exception as fehler:  # noqa: BLE001 - nach der Anmeldung: Leitung weg, Antwort kaputt
+        f = imapdienst._deuten(fehler, daten.imap_server, daten.imap_port)  # noqa: SLF001
+        return Teilbefund(ok=False, art=f.art, text=f.text), [], []
+    return Teilbefund(ok=True), ordner, koennen
 
+
+def _smtp_teil(daten: Zugangsdaten, app_passwort_wo: str, token: str) -> Teilbefund:
     try:
         imapdienst.smtp_pruefen(
             daten.smtp_server,
@@ -437,9 +442,58 @@ def pruefen(daten: Zugangsdaten, app_passwort_wo: str = "", token: str = "") -> 
             app_passwort_wo,
             token=token,
         )
-        smtp_befund = Teilbefund(ok=True)
     except imapdienst.Verbindungsfehler as fehler:
-        smtp_befund = Teilbefund(ok=False, art=fehler.art, text=fehler.text)
+        return Teilbefund(ok=False, art=fehler.art, text=fehler.text)
+    except Exception as fehler:  # noqa: BLE001
+        f = imapdienst._deuten(fehler, daten.smtp_server, daten.smtp_port)  # noqa: SLF001
+        return Teilbefund(ok=False, art=f.art, text=f.text)
+    return Teilbefund(ok=True)
+
+
+def _zu_langsam(server: str, port: int) -> Teilbefund:
+    return Teilbefund(
+        ok=False,
+        art=imapdienst.Fehlerart.KEINE_ANTWORT,
+        text=f"„{server}“ antwortet auf Port {port} nicht. Blockiert eine "
+        "Firewall, oder ist der Port ein anderer?",
+    )
+
+
+def pruefen(daten: Zugangsdaten, app_passwort_wo: str = "", token: str = "") -> Befund:
+    """Beide Wege prüfen — **und beide melden**, nicht nur den ersten Fehler.
+
+    ⚠️ Wer beim ersten Fehler abbricht, schickt den Betreiber durch zwei
+    Runden: erst IMAP reparieren, dann erfahren, dass SMTP auch nicht ging.
+    Bei iCloud ist genau das der Normalfall, weil dort die Benutzernamen
+    verschieden sind.
+
+    ⚠️ **Beide Teile laufen nebeneinander, jeder mit ``PRUEF_ZEITGRENZE``,
+    und jeder endet in einem Satz.** Am 01.12.2026, während der Störung bei
+    All-Inkl, drehte der Test lange und endete in „Das hat nicht geklappt.":
+    Ein ``OSError`` aus ``shutdown`` oder ``capabilities`` flog ungedeutet
+    hinaus und wurde ein 500. Ein Teil, der die Frist reißt, heißt „antwortet
+    nicht“; sein Faden läuft im Hintergrund bis zur Zeitgrenze des Sockets aus.
+    """
+    import concurrent.futures as cf
+    import time
+
+    pool = cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="nexmail-pruefen")
+    ende = time.monotonic() + PRUEF_ZEITGRENZE
+    try:
+        imap_zukunft = pool.submit(_imap_teil, daten, app_passwort_wo, token)
+        smtp_zukunft = pool.submit(_smtp_teil, daten, app_passwort_wo, token)
+        try:
+            imap_befund, ordner, koennen = imap_zukunft.result(timeout=max(0.0, ende - time.monotonic()))
+        except cf.TimeoutError:
+            imap_befund, ordner, koennen = _zu_langsam(daten.imap_server, daten.imap_port), [], []
+        try:
+            # Die Frist läuft für beide ab demselben Anfang; was der Posteingang
+            # schon verbraucht hat, braucht der Postausgang nicht noch einmal.
+            smtp_befund = smtp_zukunft.result(timeout=max(0.0, ende - time.monotonic()))
+        except cf.TimeoutError:
+            smtp_befund = _zu_langsam(daten.smtp_server, daten.smtp_port)
+    finally:
+        pool.shutdown(wait=False)
 
     return Befund(imap=imap_befund, smtp=smtp_befund, ordner=ordner, faehigkeiten=koennen)
 

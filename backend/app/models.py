@@ -715,7 +715,8 @@ class Konto(Base):
     #: versuchte es bis zum 02.09.2026 alle zwei Minuten neu, und niemand
     #: erfuhr davon - aufgefallen, als ein geaendertes iCloud-Passwort einfach
     #: keine neuen Mails mehr brachte. Hier steht 'anmeldung', sobald der
-    #: Server die Anmeldung ablehnt, und wieder '', sobald sie gelingt. Die
+    #: Server die Anmeldung dreimal in Folge ablehnt (seit 0.36.3, siehe
+    #: ``services/anmeldewache.py``), und wieder '', sobald sie gelingt. Die
     #: Oberflaeche macht daraus den roten Banner.
     stoerung: Mapped[str] = mapped_column(String(20), default="")
     #: Leer heisst: ``anzeigename`` nehmen. So bleibt es fuer alle, die vor

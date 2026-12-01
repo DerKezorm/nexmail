@@ -202,11 +202,15 @@ def versenden(db: Session, zeile: Ausgang) -> None:
         # ⚠️ **Eine abgelaufene Zustimmung gehört an den roten Banner**, wie
         # beim Abgleich. Sonst stünde nur im Postausgang „gescheitert", und
         # niemand käme darauf, dass neu verbunden werden muss.
-        if (
-            isinstance(fehler, imapdienst.Verbindungsfehler)
-            and fehler.art == imapdienst.Fehlerart.ANMELDUNG
-        ):
-            konto.stoerung = "anmeldung"
+        #
+        # ⚠️ **Aber erst die dritte Absage in Folge**, und nicht, wenn andere
+        # Postfächer auf demselben Server gerade auch scheitern
+        # (``anmeldewache``). Während der Störung bei All-Inkl am 01.12.2026
+        # wies auch der Postausgang richtige Passwörter ab.
+        if isinstance(fehler, imapdienst.Verbindungsfehler):
+            from . import anmeldewache
+
+            anmeldewache.fehler_melden(db, konto, fehler, anmeldewache.SMTP)
         zeile.stand = "gescheitert" if zeile.versuche >= MAX_VERSUCHE else "wartet"
         zeile.letzter_fehler = str(fehler)[:500]
         # ⚠️ **Geplantes rueckt nach hinten statt sofort wieder dran zu sein.**
@@ -229,6 +233,10 @@ def versenden(db: Session, zeile: Ausgang) -> None:
     zeile.gesendet = utcnow()
     zeile.letzter_fehler = ""
     db.commit()
+    # Die Reihe der Absagen am Postausgang fängt von vorn an.
+    from . import anmeldewache
+
+    anmeldewache.melden(db, konto, "", anmeldewache.SMTP)
 
     # ⚠️ **Mit Frist (die App) läuft die Ablage im Hintergrund.** Sie wartet auf
     # das Schloss des Postfachs, und das hält beim Nachholen der Abgleich. Die

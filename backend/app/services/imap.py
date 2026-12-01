@@ -69,6 +69,11 @@ class Verbindungsfehler(Exception):
     text: str
     #: Die Meldung des Servers, falls es eine gab. Fuer das Protokoll.
     roh: str = ""
+    #: ⚠️ **Wahr nur, wenn ein Neuversuch sicher nichts aendert**: eine
+    #: abgelaufene oder fehlende Zustimmung. Dann gilt die Marke sofort
+    #: (``anmeldewache``). Eine Absage des Mailservers selbst ist das nie: Am
+    #: 01.12.2026 wies All-Inkl waehrend einer Stoerung richtige Passwoerter ab.
+    endgueltig: bool = False
 
     def __str__(self) -> str:
         return self.text
@@ -177,13 +182,25 @@ def verbinden(
         else:
             klient.login(benutzer, passwort)
     except LoginError as fehler:
-        klient.shutdown()
+        _auflegen(klient)
         raise _anmeldefehler(app_passwort_wo) from fehler
     except Exception as fehler:  # noqa: BLE001
-        klient.shutdown()
+        _auflegen(klient)
         raise _deuten(fehler, server, port) from fehler
 
     return klient
+
+
+def _auflegen(klient: IMAPClient) -> None:
+    """⚠️ **Auflegen darf die Meldung nicht ersetzen.** Hat der Server die
+    Leitung schon gekappt (``Connection reset``), wirft ``shutdown`` selbst
+    einen ``OSError``. Bis 0.36.2 flog der statt der gedeuteten Meldung hinaus,
+    und der Verbindungstest endete in „Das hat nicht geklappt." (All-Inkl,
+    01.12.2026)."""
+    try:
+        klient.shutdown()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def smtp_pruefen(
@@ -470,7 +487,7 @@ def zugriffstoken_fuer_konto(db, konto) -> str:
         zugang = db.get(OauthZugang, konto.oauth_zugang_id)
         if zugang is None:
             raise Verbindungsfehler(
-                Fehlerart.ANMELDUNG, "Die Zustimmung zu diesem Konto fehlt."
+                Fehlerart.ANMELDUNG, "Die Zustimmung zu diesem Konto fehlt.", endgueltig=True
             )
         # ⚠️ **Eine abgelaufene Zustimmung ist eine abgewiesene Anmeldung,
         # kein Programmfehler.** Jeder Weg zum Postfach kennt als erwarteten
@@ -494,5 +511,6 @@ def zugriffstoken_fuer_konto(db, konto) -> str:
                 "Die Zustimmung zu diesem Konto gilt nicht mehr. Unter "
                 "Mein Konto › Sicherheit neu verbinden.",
                 str(f),
+                endgueltig=True,
             ) from f
     return ""

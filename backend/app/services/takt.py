@@ -390,9 +390,17 @@ def einmal() -> dict[str, int]:
             .scalars()
             .all()
         )
+        from . import anmeldewache
+
         for konto in konten:
             if _halt.is_set():
                 break
+            # ⚠️ **Ein markiertes Postfach nur noch stündlich**, nach einem
+            # Neustart sofort einmal (``anmeldewache``). Bis 0.36.2 jedes Mal:
+            # Ein Server, der ein falsches Passwort alle zwei Minuten sieht,
+            # sperrt den Absender.
+            if not anmeldewache.von_selbst_faellig(konto):
+                continue
             stand["postfaecher"] += 1
             # ⚠️ **Die Adresse VOR der Arbeit merken.** Wird das Postfach
             # waehrenddessen entfernt, ist die Sitzung nach dem gescheiterten

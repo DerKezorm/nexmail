@@ -155,6 +155,35 @@ def test_abgeschaltet_wird_gar_nicht_erst_verbunden(db, wachsam, monkeypatch):
     assert wache._lauschen(wachsam.id, threading.Event()) == wache.NICHT_MEHR
 
 
+def test_ein_markiertes_postfach_versucht_nur_der_takt(db, wachsam, monkeypatch):
+    """Ein falsches Passwort soll der Server nicht alle paar Minuten von der Wache sehen;
+    stündlich versucht es der Takt (``anmeldewache``)."""
+    wachsam.stoerung = "anmeldung"
+    db.commit()
+
+    def nicht_verbinden(*_a, **_k):
+        raise AssertionError("Die Wache hat ein markiertes Postfach angemeldet.")
+
+    monkeypatch.setattr(wache.imapdienst, "fuer_konto", nicht_verbinden)
+    with pytest.raises(wache.LeitungWeg):
+        wache._lauschen(wachsam.id, threading.Event())
+
+
+def test_ein_ruhender_server_wird_nicht_angestossen(db, wachsam, monkeypatch):
+    from app.services import anmeldewache
+
+    monkeypatch.setattr(anmeldewache, "uhr", lambda: 100.0)
+    server = wachsam.imap_server.strip().lower()
+    anmeldewache._pausen[server] = (0, 400.0)  # noqa: SLF001
+
+    def nicht_verbinden(*_a, **_k):
+        raise AssertionError("Die Wache hat einen ruhenden Server angestoßen.")
+
+    monkeypatch.setattr(wache.imapdienst, "fuer_konto", nicht_verbinden)
+    with pytest.raises(wache.LeitungWeg):
+        wache._lauschen(wachsam.id, threading.Event())
+
+
 def test_ein_entferntes_postfach_beendet_die_wache():
     assert wache._lauschen("gibt-es-nicht", threading.Event()) == wache.NICHT_MEHR
 

@@ -1102,8 +1102,16 @@ def test_abgewiesene_zugangsdaten_setzen_die_stoerungsmarke(klient, db, monkeypa
         )
 
     monkeypatch.setattr(imapdienst, "verbinden", abgewiesen)
-    with _pytest.raises(imapdienst.Verbindungsfehler):
-        abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    # ⚠️ Seit 0.36.3 erst die dritte Absage in Folge, je eine Runde auseinander
+    # (``anmeldewache``, Störung bei All-Inkl am 01.12.2026).
+    from app.services import anmeldewache
+
+    uhr = [1000.0]
+    monkeypatch.setattr(anmeldewache, "uhr", lambda: uhr[0])
+    for _ in range(anmeldewache.SCHWELLE):
+        with _pytest.raises(imapdienst.Verbindungsfehler):
+            abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+        uhr[0] += 120
 
     db.refresh(konto)
     assert konto.stoerung == "anmeldung"

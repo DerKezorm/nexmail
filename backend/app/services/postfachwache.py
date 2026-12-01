@@ -108,6 +108,16 @@ def _lauschen(konto_id: str, halt: threading.Event) -> str:
         if not eingang:
             # Der erste Abgleich steht noch aus; der Takt legt die Ordner an.
             raise LeitungWeg("no inbox yet")
+        if konto.stoerung == "anmeldung":
+            # ⚠️ **Ein markiertes Postfach versucht nur der Takt, stündlich**
+            # (``anmeldewache``). Gelingt es dort, ist die Marke weg, und die
+            # Wache lauscht mit ihrer nächsten Pause wieder.
+            raise LeitungWeg("sign-in flagged")
+        from . import anmeldewache
+
+        if anmeldewache.server_pausiert(konto):
+            # Scheitern mehrere Postfächer dieses Servers, ruht er für alle.
+            raise LeitungWeg("server paused")
         klient = imapdienst.fuer_konto(db, konto)
 
     try:

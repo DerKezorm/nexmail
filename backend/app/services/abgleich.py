@@ -1107,31 +1107,21 @@ def blobs_aufraeumen(db: Session) -> int:
 # --- Ein ganzes Konto ---------------------------------------------------- #
 
 
-def _stoerung_merken(db: Session, konto: Konto, art: str) -> None:
-    """Abgewiesene Zugangsdaten am Konto festhalten - oder wieder austragen.
+def _stoerung_merken(db: Session, konto: Konto, fehler: "imapdienst.Verbindungsfehler | None") -> None:
+    """Das Ergebnis der Anmeldung an ``anmeldewache`` weitergeben.
 
-    ⚠️ **Nur die Anmeldung zaehlt als Stoerung.** Ein Server, der gerade nicht
-    erreichbar ist, heilt von selbst; ein geaendertes Passwort heilt nie von
-    selbst. Wer beides in denselben Banner steckt, bringt den Betreiber dazu,
-    ihn wegzuklicken - und dann uebersieht er den Fall, der sein Zutun braucht.
+    ⚠️ **Nur die Anmeldung zaehlt als Stoerung, und erst die dritte Absage in
+    Folge.** Ein Server, der gerade nicht erreichbar ist, heilt von selbst; ein
+    geaendertes Passwort heilt nie von selbst. Und ein Server mitten in einer
+    Stoerung weist auch richtige Passwoerter ab (All-Inkl, 01.12.2026). Die
+    Regeln stehen in ``anmeldewache``.
     """
-    if art == imapdienst.Fehlerart.ANMELDUNG:
-        neu = "anmeldung"
-    elif art == "":
-        neu = ""
+    from . import anmeldewache
+
+    if fehler is None:
+        anmeldewache.melden(db, konto, "")
     else:
-        # Unerreichbar, Zeitgrenze, TLS: voruebergehend. Eine bestehende
-        # Anmelde-Stoerung bleibt stehen, bis eine Anmeldung GELINGT -
-        # sonst loescht ein kurzer Netzausfall die Meldung, die den
-        # Betreiber zum neuen Passwort fuehren soll.
-        return
-    if konto.stoerung != neu:
-        konto.stoerung = neu
-        db.commit()
-        if neu:
-            logger.warning("Sign-in to the mailbox was rejected; the account is flagged.")
-        else:
-            logger.info("Sign-in to the mailbox works again; the flag was cleared.")
+        anmeldewache.fehler_melden(db, konto, fehler)
 
 
 def _ordnerliste_nachziehen(klient, db: Session, konto: Konto) -> None:
@@ -1226,10 +1216,10 @@ def konto_abgleichen(db: Session, konto: Konto, nur_posteingang: bool = False) -
         try:
             klient = imapdienst.fuer_konto(db, konto)
         except imapdienst.Verbindungsfehler as fehler:
-            _stoerung_merken(db, konto, fehler.art)
+            _stoerung_merken(db, konto, fehler)
             raise
         verbunden_seit = time.monotonic()
-        _stoerung_merken(db, konto, "")
+        _stoerung_merken(db, konto, None)
         try:
             _ordnerliste_nachziehen(klient, db, konto)
             ordner = [o for o in konto.ordner if o.waehlbar and o.abonniert]
