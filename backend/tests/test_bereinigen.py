@@ -8,6 +8,8 @@ Anzeigen fremder Mails und beim Senden eigener.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.services import bereinigen
@@ -401,3 +403,144 @@ def test_die_hervorhebung_aus_dem_editor_bleibt_stehen(weg):
 def test_mark_bringt_keine_handlung_mit():
     sauber = bereinigen.saeubern('<mark onclick="alert(1)">Text</mark>')
     assert sauber == "<mark>Text</mark>"
+
+
+# --- Hintergrundbilder im style (Issue #25) -------------------------------- #
+
+#: So baut Zillow seine Hausfotos: kein <img>, sondern ein Hintergrund an der Zelle.
+ZILLOW = (
+    '<table><tr>'
+    '<td bgcolor="#e0e0e0" style="background-image:url(https://photos.example.com/haus.jpg?w=600&h=400);'
+    'background-size:cover;width:300px;height:200px">Haus</td>'
+    "<th style=\"background:#eee url('https://photos.example.com/b.jpg') no-repeat center / cover\">B</th>"
+    '</tr></table>'
+)
+
+
+def test_hintergrundbild_wird_ausgeklinkt():
+    """⚠️ **nh3 lässt ``url()`` im ``style`` durch.**
+
+    Bis Issue #25 stand die fremde Adresse deshalb im gespeicherten Text; nur
+    die Inhaltsregel des Lesebereichs hielt den Browser davon ab. Jetzt geht sie
+    denselben Weg wie ein ``<img>``.
+    """
+    html, anzahl = bereinigen.fuer_anzeige(ZILLOW)
+    assert anzahl == 2
+    assert "url(" not in html
+    assert html.count(bereinigen.HINTERGRUND_MERKMAL) == 2
+    # Farbe, Größe und Lage bleiben stehen.
+    assert "background-size:cover" in html
+    assert "#eee none no-repeat center / cover" in html
+    assert 'bgcolor="#e0e0e0"' in html
+
+
+def test_hintergrund_kommt_ueber_den_vermittler_zurueck():
+    html, _ = bereinigen.fuer_anzeige(ZILLOW)
+    gesehen: list[str] = []
+
+    def adresse(u: str) -> str:
+        gesehen.append(u)
+        return "/api/bilder/MARKE"
+
+    wieder = bereinigen.hintergruende_vermitteln(html, adresse)
+    # ⚠️ Unmaskiert, wie beim <img>: ``&amp;`` aus dem Attribut gäbe eine
+    # Adresse, die es nie gab.
+    assert gesehen == [
+        "https://photos.example.com/haus.jpg?w=600&h=400",
+        "https://photos.example.com/b.jpg",
+    ]
+    assert wieder.count('background-image:url(&quot;/api/bilder/MARKE&quot;)') == 2
+    assert "photos.example.com" not in wieder
+    assert bereinigen.HINTERGRUND_MERKMAL not in wieder
+
+
+@pytest.mark.parametrize(
+    "stil",
+    [
+        "cursor:url(https://zaehl.example/c.cur),auto",
+        "list-style-image:url('https://zaehl.example/l.png')",
+        "border-image:url(https://zaehl.example/r.png) 30",
+        "mask-image:url(https://zaehl.example/m.svg)",
+        'background-image:-webkit-image-set("https://zaehl.example/i.png" 1x)',
+        "background-image:image-set('https://zaehl.example/i.png' 1x)",
+        r"background:\75 rl(https://zaehl.example/e.png)",
+        r"background:u\72 l(https://zaehl.example/e.png)",
+        "BACKGROUND-IMAGE:URL( https://zaehl.example/g.png )",
+        "background-image:url(\"https://zaehl.example/a.png\"), url(https://zaehl.example/b.png)",
+    ],
+)
+def test_kein_weg_ins_netz_bleibt_im_stil(stil):
+    """Jedes ``url()`` und jeder andere Weg, über den CSS etwas holen könnte."""
+    html, _ = bereinigen.fuer_anzeige(f"<div style='{stil}'>x</div>")
+    sichtbar = html.replace(bereinigen.HINTERGRUND_MERKMAL, "")
+    stile = " ".join(re.findall(r'style="([^"]*)"', sichtbar))
+    assert "zaehl.example" not in stile, html
+    assert "url(" not in stile.lower(), html
+
+
+def test_daten_adresse_im_stil_bleibt():
+    """``data:`` geht nicht ins Netz — und Verläufe sind kein Bild von draußen."""
+    roh = (
+        '<div style="background:url(data:image/png;base64,AAAA) no-repeat">a</div>'
+        '<div style="background-image:linear-gradient(#fff, #000)">b</div>'
+    )
+    html, anzahl = bereinigen.fuer_anzeige(roh)
+    assert anzahl == 0
+    assert "url(data:image/png;base64,AAAA)" in html
+    assert "linear-gradient(#fff, #000)" in html
+
+
+def test_stil_mit_semikolon_in_zeichenkette_bleibt_ganz():
+    html, _ = bereinigen.fuer_anzeige(
+        '<p style=\'font-family:"A;B", Arial; background:url(https://x.example/a.png)\'>t</p>'
+    )
+    assert "font-family:&quot;A;B&quot;, Arial" in html
+
+
+def test_ohne_hintergrund_bleibt_das_tag_unberuehrt():
+    roh = '<p title="a&gt;b" style="color:blue">t</p>'
+    assert bereinigen.hintergruende_ausklinken(roh) == (roh, 0)
+
+
+def test_zweimal_ausklinken_aendert_nichts():
+    """Der Bestand von vor Issue #25 wird beim Öffnen nachgezogen — ohne Doppel."""
+    html, _ = bereinigen.fuer_anzeige(ZILLOW)
+    assert bereinigen.hintergruende_ausklinken(html) == (html, 0)
+
+
+def test_relative_und_fremde_schemata_werden_nicht_vermittelt():
+    roh = (
+        '<div style="background:url(/bild.png)">a</div>'
+        '<div style="background:url(cid:logo)">b</div>'
+        '<div style="background:url(//cdn.example/c.png)">c</div>'
+    )
+    html, anzahl = bereinigen.fuer_anzeige(roh)
+    assert anzahl == 1
+    assert 'data-nexmail-bg="https://cdn.example/c.png"' in html
+    assert "bild.png" not in html
+    assert "cid:logo" not in html
+
+
+def test_eine_boese_adresse_bricht_nicht_aus_dem_stil():
+    """⚠️ Was ins ``style`` zurückgeschrieben wird, prüft niemand mehr."""
+    html, _ = bereinigen.fuer_anzeige('<div style="background:url(https://x.example/a.png)">x</div>')
+    wieder = bereinigen.hintergruende_vermitteln(html, lambda _: '/b") ; color:red; x:url("y\\')
+    stil = re.search(r'style="([^"]*)"', wieder).group(1)
+    from html import unescape
+
+    assert unescape(stil).count('url("') == 1
+    assert "color:red" not in unescape(stil).split('url("')[0]
+    assert '"' not in unescape(stil).split('url("')[1][:-2]
+
+
+def test_druck_traegt_keine_hintergrund_adresse():
+    assert "photos.example.com" not in bereinigen.fuer_druck(ZILLOW)
+
+
+def test_ein_anderes_url_nimmt_seine_angabe_mit():
+    """Aus ``cursor:url(…),auto`` wird nicht ``cursor:none,auto`` — die Angabe fällt weg."""
+    html, anzahl = bereinigen.fuer_anzeige(
+        '<div style="color:red;cursor:url(https://z.example/c.cur),auto">x</div>'
+    )
+    assert anzahl == 0
+    assert 'style="color:red"' in html

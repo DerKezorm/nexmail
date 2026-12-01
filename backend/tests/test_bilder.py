@@ -586,3 +586,64 @@ def test_was_kein_bild_ist_wird_nicht_eingebettet(klient, ohne_netz):
     assert "cid:datei1" not in html
     assert 'alt="Vertrag"' in html
 
+
+
+# --- Hintergrundbilder (Issue #25) ----------------------------------------- #
+
+#: Wie es nach dem Holen gespeichert ist (``bereinigen.fuer_anzeige``).
+_HINTERGRUND = (
+    '<table><tbody><tr><td style="background-image:none;background-size:cover" '
+    'data-nexmail-bg="https://photos.example.com/haus.jpg?w=1&amp;h=2">Haus</td></tr></tbody></table>'
+)
+#: Wie Mails vor 0.37.1 gespeichert sind: die Adresse noch im style.
+_HINTERGRUND_ALT = (
+    '<table><tbody><tr><td style="background-image:url(https://photos.example.com/alt.jpg)">'
+    "Haus</td></tr></tbody></table>"
+)
+
+
+def test_ein_freigegebener_absender_bekommt_auch_hintergruende(klient, ohne_netz):
+    """⚠️ **Issue #25.** „Immer laden“ kannte nur ``<img>``; Zillows Hausfotos
+    blieben graue Kästen."""
+    einrichten(klient)
+    kennung = _mail_anlegen(klient, _HINTERGRUND)
+    klient.post(f"/api/nachrichten/{kennung}/bilder", json={"absender_merken": True})
+
+    html = klient.get(f"/api/nachrichten/{kennung}").json()["html"]
+    assert "photos.example.com" not in html
+    marke = html.split("/api/bilder/")[1].split("&quot;")[0]
+    assert bildvermittler.marke_pruefen(marke) == "https://photos.example.com/haus.jpg?w=1&h=2"
+
+
+def test_bilder_anzeigen_holt_auch_hintergruende(klient, ohne_netz):
+    einrichten(klient)
+    kennung = _mail_anlegen(klient, _HINTERGRUND)
+    html = klient.post(f"/api/nachrichten/{kennung}/bilder", json={}).json()["html"]
+    assert "background-image:url(&quot;" in html
+    assert "/api/bilder/" in html
+    assert "data-nexmail-bg" not in html
+
+
+def test_ohne_freigabe_bleibt_der_hintergrund_ausgeklinkt(klient, ohne_netz):
+    einrichten(klient)
+    kennung = _mail_anlegen(klient, _HINTERGRUND)
+    voll = klient.get(f"/api/nachrichten/{kennung}").json()
+    assert "/api/bilder/" not in voll["html"]
+    assert "url(" not in voll["html"]
+
+
+def test_der_bestand_von_vorher_wird_beim_oeffnen_ausgeklinkt(klient, ohne_netz):
+    """⚠️ Schon geholte Mails tragen ``url()`` noch im ``style`` — und zählen
+    in ``geblockte_bilder`` nicht. Ohne Nachzählen fehlte der Knopf."""
+    einrichten(klient)
+    kennung = _mail_anlegen(klient, _HINTERGRUND_ALT)
+
+    voll = klient.get(f"/api/nachrichten/{kennung}").json()
+    assert 'data-nexmail-bg="https://photos.example.com/alt.jpg"' in voll["html"]
+    assert "url(" not in voll["html"]
+    # Der Helfer speichert 1, das nachgezählte Hintergrundbild kommt dazu.
+    assert voll["geblockte_bilder"] == 2
+
+    html = klient.post(f"/api/nachrichten/{kennung}/bilder", json={}).json()["html"]
+    marke = html.split("/api/bilder/")[1].split("&quot;")[0]
+    assert bildvermittler.marke_pruefen(marke) == "https://photos.example.com/alt.jpg"

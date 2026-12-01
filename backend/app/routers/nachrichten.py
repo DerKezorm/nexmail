@@ -600,10 +600,22 @@ def _koerper_fuer_anzeige(nachricht: Nachricht, mit_bildern: bool) -> str:
     Rohtext zurueck. Wer den Knopf drueckte, verlor damit ausgerechnet die
     Bilder, die schon da waren — Logo und Bildschirmfotos derselben Mail.
     """
+    return _koerper_und_nachzuegler(nachricht, mit_bildern)[0]
+
+
+def _koerper_und_nachzuegler(nachricht: Nachricht, mit_bildern: bool) -> tuple[str, int]:
+    """Wie ``_koerper_fuer_anzeige``, dazu die Zahl der Hintergrundbilder aus dem Bestand.
+
+    ⚠️ **Mails, die vor Issue #25 geholt wurden, tragen ``url()`` noch im
+    ``style``.** Sie werden hier beim Öffnen ausgeklinkt; ihre Bilder zählen
+    nicht in ``geblockte_bilder``, deshalb kommt die Zahl mit zurück.
+    """
     html = bereinigen.cid_einsetzen(nachricht.koerper_html, _inline_quellen(nachricht))
+    html, nachzuegler = bereinigen.hintergruende_ausklinken(html)
     if mit_bildern:
         html = bereinigen.bilder_vermitteln(html, _bildadresse)
-    return html
+        html = bereinigen.hintergruende_vermitteln(html, _bildadresse)
+    return html, nachzuegler
 
 
 #: So lange wartet eine Anfrage auf eine Änderung.
@@ -664,13 +676,14 @@ def eine(nachricht_id: int, person: AngemeldeterBenutzer, db: DbSession) -> Voll
     vertraut = _vertraut(db, [nachricht])
     grund = _zeile(nachricht, vertraut).model_dump()
     grund["an"] = _personen(nachricht.an_json)
+    html, nachzuegler = _koerper_und_nachzuegler(nachricht, mit_bildern=freigegeben)
     return Voll(
         **grund,
         abbestellen=_abbestellweg(nachricht, vertraut),
         kopie=_personen(nachricht.kopie_json),
-        html=_koerper_fuer_anzeige(nachricht, mit_bildern=freigegeben),
+        html=html,
         text=nachricht.koerper_text,
-        geblockte_bilder=0 if freigegeben else nachricht.geblockte_bilder,
+        geblockte_bilder=0 if freigegeben else nachricht.geblockte_bilder + nachzuegler,
         absender_freigegeben=freigegeben,
         faerbt_sich_selbst=bereinigen.faerbt_sich_selbst(nachricht.koerper_html),
         anhaenge=[

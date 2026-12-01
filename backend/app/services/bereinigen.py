@@ -9,7 +9,8 @@ verteidigt — hier ist die erste:
    ``javascript:``-Verweise.
 2. **Bilder**: Jedes ``src`` wird zu ``data-nexmail-src``. Der Browser darf die
    Adresse gar nicht erst anfassen — sonst hat der Absender seine Bestätigung
-   schon, dass und wann gelesen wurde.
+   schon, dass und wann gelesen wurde. Hintergrundbilder im ``style`` gehen
+   denselben Weg über ``data-nexmail-bg`` (Issue #25).
 3. **Im Browser**: Anzeige in ``<iframe sandbox>`` ohne ``allow-scripts``.
 
 ⚠️ **Bereinigt wird in beide Richtungen.** Beim Anzeigen fremder Mails *und*
@@ -51,8 +52,10 @@ ERLAUBTE_ELEMENTE = {
 }
 
 #: ⚠️ **Keine ``on*``-Attribute, kein ``style`` mit Ausbruch.** ``style`` bleibt
-#: erlaubt, weil Mails ohne Inline-Stile unlesbar aussehen - nh3 filtert darin
-#: nach eigener Liste und laesst ``expression()`` und ``url()`` nicht durch.
+#: erlaubt, weil Mails ohne Inline-Stile unlesbar aussehen.
+#: ⚠️ **nh3 filtert im ``style`` NICHTS** — auch ``url()`` kommt durch
+#: (gemessen am 01.12.2026, Issue #25; bis dahin stand hier das Gegenteil).
+#: Die Adressen darin löst ``hintergruende_ausklinken`` heraus.
 #: ⚠️ **``background`` fehlt ueberall, und das ist kein Versehen.** Es traegt
 #: eine ADRESSE, kein Farbwort — ein Hintergrundbild waere damit ein Zaehlpixel,
 #: das an der Bilder-Ausklinkung vorbeigeht. ``bgcolor`` ist harmlos, es kann
@@ -240,10 +243,210 @@ def bilder_vermitteln(html: str, adresse: Callable[[str], str]) -> str:
     return _IMG_AUSGEKLINKT.sub(tauschen, html)
 
 
+#: Womit ein ausgeklinktes Hintergrundbild wiederkommt (Issue #25).
+HINTERGRUND_MERKMAL = "data-nexmail-bg"
+
+#: Ein Starttag, wie nh3 ihn schreibt.
+#:
+#: ⚠️ **Nur nach dem Säubern verlässlich.** nh3 setzt jeden Wert in doppelte
+#: Anführungszeichen und maskiert darin ``"`` und ``>`` — erst dadurch lässt
+#: sich ein Tag ohne HTML-Parser genau abgrenzen. Auf rohem Mail-HTML wäre das
+#: Muster löchrig.
+_STARTTAG = re.compile(r"""<([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s"'>/=]+(?:="[^"]*")?)*)(\s*/?)>""")
+_ATTRIBUT = re.compile(r"""\s+([^\s"'>/=]+)(?:="([^"]*)")?""")
+#: ``url(…)`` in CSS — in doppelten, einfachen oder ohne Anführungszeichen.
+_CSS_URL = re.compile(
+    r"""url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^"'()\s]*))\s*\)""",
+    re.IGNORECASE | re.DOTALL,
+)
+_CSS_FLUCHT = re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|\n|(.))", re.DOTALL)
+#: Woran CSS sonst noch etwas aus dem Netz holen könnte.
+#: ⚠️ ``image-set()`` nimmt eine blosse Zeichenkette als Adresse, ganz ohne
+#: ``url(``. Ein ``\`` zusammen mit ``(`` kann ein maskiertes ``url(`` sein
+#: (``\75 rl(``) — beides fliegt als ganze Angabe hinaus.
+_LAEDT_NACH = re.compile(r"url\(|image-set\(|image\(|cross-fade\(|element\(|src\(", re.IGNORECASE)
+#: Nur hier wird ein Bild gemerkt und später vermittelt; jedes andere ``url()``
+#: (``cursor``, ``mask``, ``list-style``, ``border-image``) verliert seine Angabe.
+_HINTERGRUND_EIGENSCHAFTEN = {"background", "background-image"}
+
+
+def _css_entmaskieren(text: str) -> str:
+    def ersetzen(t: re.Match[str]) -> str:
+        if t.group(1):
+            punkt = int(t.group(1), 16)
+            return chr(punkt) if 0 < punkt <= 0x10FFFF else "\ufffd"
+        return t.group(2) or ""
+
+    return _CSS_FLUCHT.sub(ersetzen, text)
+
+
+def _fremde_bildadresse(roh: str) -> str | None:
+    """``http``/``https`` (auch ``//…``) oder nichts — anderes holt der Vermittler nicht."""
+    adresse = roh.strip()
+    if adresse.startswith("//"):
+        adresse = "https:" + adresse
+    if re.match(r"https?://", adresse, re.IGNORECASE):
+        return adresse
+    return None
+
+
+def _stil_ausklinken(stil: str) -> tuple[str, list[str]]:
+    """Aus einem ``style``-Wert jedes ``url()`` holen.
+
+    Rückgabe: der Stil ohne fremde Adressen und die gefundenen Bildadressen
+    für ``background``/``background-image`` (vermittelt wird die erste).
+    Jedes andere ``url()`` nimmt seine ganze Angabe mit. An die Stelle des ``url()`` tritt
+    ``none`` — so bleibt eine Kurzschreibweise wie ``background: #eee url(…)
+    no-repeat center / cover`` gültig und behält Farbe, Größe und Lage.
+    ``data:`` bleibt stehen: Es geht nicht ins Netz.
+    """
+    adressen: list[str] = []
+    urls: list[tuple[str, str]] = []
+
+    def url_merken(t: re.Match[str]) -> str:
+        roh = t.group(1) if t.group(1) is not None else t.group(2) if t.group(2) is not None else t.group(3)
+        urls.append((t.group(0), _css_entmaskieren(roh or "").strip()))
+        return f"\x00{len(urls) - 1}\x00"
+
+    # ⚠️ Erst die url() heraus, dann an ``;`` teilen: Ein ``;`` in der Adresse
+    # zerrisse sonst die Angabe. Ein ``;`` in einer anderen Zeichenkette
+    # schadet nicht, die Teile kommen mit ``;`` wieder zusammen.
+    maskiert = _CSS_URL.sub(url_merken, stil)
+    platz = re.compile("\x00(\\d+)\x00")
+
+    behalten: list[str] = []
+    for angabe in maskiert.split(";"):
+        if not angabe.strip():
+            continue
+        name = angabe.split(":", 1)[0].strip().lower()
+        ist_hintergrund = ":" in angabe and name in _HINTERGRUND_EIGENSCHAFTEN
+        verworfen = False
+
+        def url_ersetzen(t: re.Match[str]) -> str:
+            nonlocal verworfen
+            original, adresse = urls[int(t.group(1))]
+            if adresse.lower().startswith("data:"):
+                return original
+            fremd = _fremde_bildadresse(adresse)
+            if ist_hintergrund:
+                if fremd:
+                    adressen.append(fremd)
+                return "none"
+            verworfen = True
+            return "none"
+
+        neu = platz.sub(url_ersetzen, angabe)
+        if verworfen:
+            continue
+        # Was nach dem Herauslösen noch nachladen könnte, kommt nicht durch.
+        ohne_daten = _CSS_URL.sub(
+            lambda t: "none" if (t.group(1) or t.group(2) or t.group(3) or "").strip().lower().startswith("data:") else t.group(0),
+            neu,
+        )
+        if _LAEDT_NACH.search(ohne_daten) or ("\\" in ohne_daten and "(" in ohne_daten):
+            continue
+        behalten.append(neu)
+    return ";".join(behalten), adressen
+
+
+def _attributwert(text: str) -> str:
+    return text.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def hintergruende_ausklinken(html: str) -> tuple[str, int]:
+    """Hintergrundbilder aus ``style`` lösen — dasselbe wie ``bilder_ausklinken``.
+
+    ⚠️ **nh3 lässt ``url()`` im ``style`` durch** (gemessen am 01.12.2026, Issue
+    #25). Bis dahin stand im Kopf dieser Datei das Gegenteil, und die fremden
+    Adressen lagen in der Datenbank; abgehalten hat sie nur die Inhaltsregel
+    des Lesebereichs. Für den Browser blieb das ein grauer Kasten, auch bei
+    freigegebenem Absender — „Bilder anzeigen" kannte nur ``<img>``.
+
+    Die Adresse wandert nach ``data-nexmail-bg``; je Element zählt ein Bild.
+    Schon Ausgeklinktes bleibt, wie es ist — die Funktion lässt sich deshalb
+    auch auf den Bestand aus der Zeit davor anwenden.
+    """
+    anzahl = 0
+
+    def tauschen(t: re.Match[str]) -> str:
+        nonlocal anzahl
+        attribute = t.group(2)
+        if "style=" not in attribute.lower():
+            return t.group(0)
+        geaendert = False
+        teile: list[str] = []
+        gefunden: list[str] = []
+        for a in _ATTRIBUT.finditer(attribute):
+            if a.group(1).lower() == "style" and a.group(2) is not None:
+                alt = unescape(a.group(2))
+                neu, adressen = _stil_ausklinken(alt)
+                if neu != alt or adressen:
+                    geaendert = True
+                    gefunden += adressen
+                    if neu.strip():
+                        teile.append(f' style="{_attributwert(neu)}"')
+                    continue
+            teile.append(a.group(0))
+        if not geaendert:
+            return t.group(0)
+        if gefunden:
+            anzahl += 1
+            teile.append(f' {HINTERGRUND_MERKMAL}="{_attributwert(gefunden[0])}"')
+        return f"<{t.group(1)}{''.join(teile)}{t.group(3)}>"
+
+    return _STARTTAG.sub(tauschen, html), anzahl
+
+
+def _css_adresse(adresse: str) -> str:
+    """Eine Adresse für ``url("…")`` — ohne Ausbruch aus der Zeichenkette."""
+    return "".join(
+        f"\\{ord(z):x} " if z in '"\\\n\r\f' or ord(z) < 0x20 else z for z in adresse
+    )
+
+
+def hintergruende_vermitteln(html: str, adresse: Callable[[str], str]) -> str:
+    """Die Umkehr von ``hintergruende_ausklinken`` — über den Vermittler.
+
+    ⚠️ **Angehängt, nicht eingesetzt.** ``background-image`` kommt ans Ende
+    des Stils und schlägt damit das ``none`` aus der Kurzschreibweise; Farbe,
+    Größe und Lage davor bleiben stehen.
+    """
+
+    def tauschen(t: re.Match[str]) -> str:
+        attribute = t.group(2)
+        if HINTERGRUND_MERKMAL not in attribute:
+            return t.group(0)
+        bild = ""
+        stil = ""
+        teile: list[str] = []
+        for a in _ATTRIBUT.finditer(attribute):
+            name = a.group(1).lower()
+            if name == HINTERGRUND_MERKMAL:
+                bild = unescape(a.group(2) or "").strip()
+            elif name == "style" and a.group(2) is not None:
+                stil = unescape(a.group(2))
+            else:
+                teile.append(a.group(0))
+        if bild:
+            ziel = _css_adresse(adresse(bild))
+            stil = f'{stil.rstrip().rstrip(";")};background-image:url("{ziel}")'.lstrip(";")
+        if stil:
+            teile.append(f' style="{_attributwert(stil)}"')
+        return f"<{t.group(1)}{''.join(teile)}{t.group(3)}>"
+
+    return _STARTTAG.sub(tauschen, html)
+
+
 def fuer_anzeige(roh_html: str) -> tuple[str, int]:
-    """Der ganze Weg für den Lesebereich: säubern, dann Bilder ausklinken."""
+    """Der ganze Weg für den Lesebereich: säubern, dann Bilder ausklinken.
+
+    Hintergrundbilder zählen mit (Issue #25): Eine Mail, die nur solche trägt,
+    braucht den Knopf „Bilder anzeigen" genauso.
+    """
     sauber = saeubern(roh_html)
-    return bilder_ausklinken(sauber)
+    html, bilder = bilder_ausklinken(sauber)
+    html, hintergruende = hintergruende_ausklinken(html)
+    return html, bilder + hintergruende
 
 
 def fuer_druck(roh_html: str) -> str:
@@ -263,7 +466,7 @@ def fuer_druck(roh_html: str) -> str:
     sauber, _ = fuer_anzeige(roh_html)
     # nh3 setzt Attribute stets in doppelte Anführungszeichen — der Rohfall
     # ohne Anführungszeichen kann nach dem Säubern nicht mehr vorkommen.
-    return re.sub(rf'\s{BILD_MERKMAL}="[^"]*"', "", sauber)
+    return re.sub(rf'\s(?:{BILD_MERKMAL}|{HINTERGRUND_MERKMAL})="[^"]*"', "", sauber)
 
 
 #: Bilder, die eine Signatur in sich trägt (Issue #24, 30.11.2026): ein Logo als

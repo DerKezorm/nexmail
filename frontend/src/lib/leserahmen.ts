@@ -62,8 +62,10 @@ export function rahmenSchema(grund: Lesegrund, dunkel: boolean): 'light' | 'dark
  *
  * ⚠️ **Bilder werden zurückgedreht** — sonst stünde jedes Logo als Negativ da
  * und jedes Foto sähe aus wie eine Röntgenaufnahme. Dasselbe gilt für alles,
- * was ein Bild trägt: `video`, `svg`, und ein Element mit `background-image`
- * erwischt man so nicht — das ist der bekannte Rest, und er ist selten.
+ * was ein Bild trägt: `video`, `svg` — und seit Issue #25 ein Element mit
+ * vermitteltem `background-image` (Zillows Hausfotos). Der Server schreibt es
+ * immer als `background-image:url(` ans Ende des Stils; daran hängt der
+ * Wähler. Ein Bild darin wäre sonst zweimal zurückgedreht, also wieder negativ.
  *
  * ⚠️ **`background: Canvas` trägt den ganzen Rand der Mail** — alles, was sie
  * selbst nicht bemalt. Es ist deshalb nur zusammen mit `color-scheme: light`
@@ -71,8 +73,13 @@ export function rahmenSchema(grund: Lesegrund, dunkel: boolean): 'light' | 'dark
  */
 const UMKEHR = `
     html { filter: invert(1) hue-rotate(180deg); background: Canvas; }
-    img, video, svg, picture, canvas, iframe, embed, object {
+    img, video, svg, picture, canvas, iframe, embed, object,
+    [style*="background-image:url("] {
       filter: invert(1) hue-rotate(180deg);
+    }
+    [style*="background-image:url("] :is(img, video, svg, picture, canvas, iframe, embed, object),
+    [style*="background-image:url("] [style*="background-image:url("] {
+      filter: none;
     }
   `
 
