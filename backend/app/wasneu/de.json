@@ -457,5 +457,24 @@
       "Eigene Sprachen: Die Vorlage unter Server › Allgemein › Sprachen enthält jetzt auch die Texte der gemeinsamen Karten wie Geräte, Log, KI-Werkzeuge, Schlüssel und Sicherung, und eine hochgeladene Sprache übersetzt auch sie. Wer schon eine eigene Sprache hat, lädt die neue Vorlage herunter und ergänzt die fehlenden Texte.",
       "Mails rund um dein Konto, etwa zu einer neuen Anmeldung oder einem neuen Gerät, kommen in der Sprache aus deinem Profil. Steht dort „Wie der Browser“, nimmt nexmail die Sprache des Browsers, mit dem du dich zuletzt angemeldet hast, statt der Sprache des Betreibers oder Englisch. Eine Einladung spricht die Sprache der Person, die einlädt."
     ]
+  },
+  "0.37.0": {
+    "lead": "Die iPhone- und iPad-App kann jetzt mehr selbst pflegen: Signaturen samt Bildern, Textvorlagen, Ordner und Schlagworte, dazu eine Regel aus einer Mail und einen Absender als Kontakt. Und sie zeigt dein Profilbild.",
+    "sections": [
+      {
+        "title": "Mehr pflegen in der iPhone- und iPad-App",
+        "where": "nexmail für iPhone und iPad",
+        "body": "nexmail 0.37.0 bringt die Wege mit, über die die App jetzt selbst pflegt, was bisher nur im Browser ging: Signaturen anlegen, ändern und löschen, auch mit einem Logo oder anderen Bildern; Textvorlagen anlegen, ändern und löschen; Ordner umbenennen, löschen und mit „Verwenden als“ zum Papierkorb, Archiv oder Junk machen; Schlagworte anlegen, umbenennen, färben und löschen; aus einer Mail eine Regel machen, wie mit dem Rechtsklick im Browser; einen Absender zu den Kontakten hinzufügen. Alles gilt nur für dein eigenes Konto und landet genau dort, wo es auch der Browser ablegt. Die App nutzt diese Wege, sobald ihre nächste Fassung da ist; mit einem älteren Server bleibt sie bei dem, was dieser kann."
+      },
+      {
+        "title": "Dein Profilbild auf iPhone und iPad",
+        "where": "nexmail für iPhone und iPad, unten in der Seitenleiste",
+        "body": "Das Profilbild, das du im Browser unter Mein Konto › Profil gesetzt hast, kann jetzt auch die App unten in der Seitenleiste neben deinem Namen zeigen, ab ihrer nächsten Fassung. Ein neues Bild erscheint dort von selbst."
+      }
+    ],
+    "smallTitle": "Außerdem",
+    "small": [
+      "Eine Regel, die Mails verschiebt, nimmt nur noch Zielordner aus deinen eigenen Postfächern, und bei einer Regel für ein Postfach nur Ordner dieses Postfachs. Vorher ließ sich ein anderer Ordner speichern, und die Regel tat dann still nichts. Ebenso gehören Postfächer an Regeln und Signaturen immer zu deinem Konto."
+    ]
   }
 }

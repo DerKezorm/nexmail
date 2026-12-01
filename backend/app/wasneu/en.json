@@ -457,5 +457,24 @@
       "Languages of your own: the template under Server › General › Languages now also carries the words of the shared cards such as Devices, Log, AI tools, Keys and Backups, and an uploaded language translates them as well. If you already have a language of your own, download the new template and fill in the missing words.",
       "Mails about your account, such as a new sign-in or a new device, come in the language from your profile. If it says “As the browser”, nexmail takes the language of the browser you last signed in with, instead of the operator's language or English. An invitation speaks the language of the person who invites."
     ]
+  },
+  "0.37.0": {
+    "lead": "The iPhone and iPad app can now look after more on its own: signatures with pictures, text templates, folders and tags, a rule made from a message, and a sender added to your contacts. And it shows your profile picture.",
+    "sections": [
+      {
+        "title": "More to look after in the iPhone and iPad app",
+        "where": "nexmail for iPhone and iPad",
+        "body": "nexmail 0.37.0 brings the ways the app now uses for what only the browser could do before: create, change and delete signatures, also with a logo or other pictures; create, change and delete text templates; rename and delete folders, and make one your trash, archive or junk with “Use as”; create, rename, recolour and delete tags; make a rule from a message, as with the right click in the browser; add a sender to your contacts. Everything applies to your own account only and ends up exactly where the browser puts it. The app uses these ways as soon as its next version is out; with an older server it stays with what that server can do."
+      },
+      {
+        "title": "Your profile picture on iPhone and iPad",
+        "where": "nexmail for iPhone and iPad, at the bottom of the sidebar",
+        "body": "The profile picture you set in the browser under My account › Profile can now also show in the app, at the bottom of the sidebar next to your name, from its next version on. A new picture appears there by itself."
+      }
+    ],
+    "smallTitle": "Also",
+    "small": [
+      "A rule that moves messages now only takes target folders from your own mailboxes, and a rule for one mailbox only folders of that mailbox. Before, another folder could be saved, and the rule then quietly did nothing. Likewise, the mailbox of a rule or a signature always belongs to your account."
+    ]
   }
 }
