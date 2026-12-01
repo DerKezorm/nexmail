@@ -1,14 +1,20 @@
 {
+  "DELETE /api/app/1/accounts/{konto_id}/folders/{ordner_id}": [],
   "DELETE /api/app/1/device": [],
   "DELETE /api/app/1/drafts/{uid}": [],
+  "DELETE /api/app/1/labels/{schlagwort_id}": [
+    "entfernt"
+  ],
   "DELETE /api/app/1/messages/labels/{atom}": [
     "beruehrt"
   ],
   "DELETE /api/app/1/push": [
     "status"
   ],
+  "DELETE /api/app/1/signatures/{signatur_id}": [],
   "DELETE /api/app/1/snoozes/{eintrag_id}": [],
   "DELETE /api/app/1/tasks/{aufgabe_id}": [],
+  "DELETE /api/app/1/text-templates/{vorlage_id}": [],
   "GET /api/app/1/accounts": [
     "absendername",
     "adresse",
@@ -65,6 +71,7 @@
     "name",
     "sichtbar"
   ],
+  "GET /api/app/1/avatars/{benutzer_id}": [],
   "GET /api/app/1/away": [
     "adresse",
     "aktiv",
@@ -744,6 +751,13 @@
     "this",
     "via"
   ],
+  "PATCH /api/app/1/labels/{schlagwort_id}": [
+    "anzahl",
+    "atom",
+    "farbe",
+    "id",
+    "name"
+  ],
   "PATCH /api/app/1/nextasks/tasks/{aufgabe_id}": [
     "abschnitt_id",
     "abschnitt_name",
@@ -822,6 +836,50 @@
     "senden_ab",
     "stand"
   ],
+  "POST /api/app/1/contacts": [
+    "abteilung",
+    "adressbuch_id",
+    "adresse",
+    "adressen",
+    "adressen.adresse",
+    "adressen.art",
+    "adressen.beschriftung",
+    "adressen.bevorzugt",
+    "anschriften",
+    "anschriften.art",
+    "anschriften.beschriftung",
+    "anschriften.bevorzugt",
+    "anschriften.land",
+    "anschriften.ort",
+    "anschriften.plz",
+    "anschriften.postfach",
+    "anschriften.region",
+    "anschriften.strasse",
+    "anschriften.zusatz",
+    "firma",
+    "geburtstag",
+    "hat_foto",
+    "id",
+    "nachname",
+    "name",
+    "notiz",
+    "nummern",
+    "nummern.art",
+    "nummern.beschriftung",
+    "nummern.bevorzugt",
+    "nummern.nummer",
+    "quelle",
+    "spitzname",
+    "telefon",
+    "titel",
+    "verwendet",
+    "vorname",
+    "webseite",
+    "weiteres",
+    "weiteres.art",
+    "weiteres.beschriftung",
+    "weiteres.text"
+  ],
   "POST /api/app/1/devices": [
     "account",
     "account.id",
@@ -840,6 +898,13 @@
     "bewegt",
     "nicht_bewegt",
     "rueckweg"
+  ],
+  "POST /api/app/1/labels": [
+    "anzahl",
+    "atom",
+    "farbe",
+    "id",
+    "name"
   ],
   "POST /api/app/1/messages/archive": [
     "bewegt",
@@ -979,6 +1044,22 @@
     "account.name",
     "key"
   ],
+  "POST /api/app/1/rules": [
+    "aktionen",
+    "aktionen.art",
+    "aktionen.wert",
+    "aktiv",
+    "bedingungen",
+    "bedingungen.feld",
+    "bedingungen.vergleich",
+    "bedingungen.wert",
+    "id",
+    "konto_id",
+    "name",
+    "reihenfolge",
+    "stopp",
+    "verknuepfung"
+  ],
   "POST /api/app/1/search": [
     "treffer",
     "treffer.absender_geprueft",
@@ -1005,6 +1086,13 @@
     "treffer.von.name",
     "treffer.wichtigkeit",
     "vollstaendig"
+  ],
+  "POST /api/app/1/signatures": [
+    "html",
+    "id",
+    "konto_id",
+    "name",
+    "standard"
   ],
   "POST /api/app/1/snoozes": [
     "aufwachen",
@@ -1051,6 +1139,38 @@
     "aufgabe.von_name",
     "neu"
   ],
+  "POST /api/app/1/text-templates": [
+    "id",
+    "inhalt_html",
+    "name",
+    "reihenfolge"
+  ],
+  "PUT /api/app/1/accounts/{konto_id}/folders/{ordner_id}": [
+    "abonniert",
+    "anzahl",
+    "id",
+    "name",
+    "namensraum",
+    "pfad",
+    "rolle",
+    "rolle_von_hand",
+    "ungelesen",
+    "waehlbar",
+    "wiedervorlage"
+  ],
+  "PUT /api/app/1/accounts/{konto_id}/folders/{ordner_id}/role": [
+    "abonniert",
+    "anzahl",
+    "id",
+    "name",
+    "namensraum",
+    "pfad",
+    "rolle",
+    "rolle_von_hand",
+    "ungelesen",
+    "waehlbar",
+    "wiedervorlage"
+  ],
   "PUT /api/app/1/away/{konto_id}": [
     "adresse",
     "aktiv",
@@ -1077,5 +1197,18 @@
     "kinds.on",
     "kinds.operator_only",
     "kinds.title"
+  ],
+  "PUT /api/app/1/signatures/{signatur_id}": [
+    "html",
+    "id",
+    "konto_id",
+    "name",
+    "standard"
+  ],
+  "PUT /api/app/1/text-templates/{vorlage_id}": [
+    "id",
+    "inhalt_html",
+    "name",
+    "reihenfolge"
   ]
 }

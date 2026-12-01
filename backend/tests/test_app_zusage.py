@@ -79,6 +79,11 @@ def test_jede_zugesagte_adresse_hat_eine_antwortform():
     """
     ohne = {k for k, v in _felder_je_pfad().items() if not v}
     erlaubt_leer = {
+        # 0.37.0: Löschen antwortet 204, der Ordner nur mit der Zahl der Nachrichten ({nachrichten}), das Bild als Datei.
+        "DELETE /api/app/1/accounts/{konto_id}/folders/{ordner_id}",
+        "DELETE /api/app/1/signatures/{signatur_id}",
+        "DELETE /api/app/1/text-templates/{vorlage_id}",
+        "GET /api/app/1/avatars/{benutzer_id}",
         "DELETE /api/app/1/device",
         "DELETE /api/app/1/drafts/{uid}",
         "DELETE /api/app/1/snoozes/{eintrag_id}",

@@ -59,6 +59,11 @@ def _adresse(_request: Request) -> str:
 #: aus nextasks und den Aufgaben aus Mails, dieselbe Zahl wie am Knopf im Browser).
 #: Seit Befund N2 (30.11.2026): ``nextasks_ansicht`` (``/nextasks/state``, ``/nextasks/lists``, ``/nextasks/tasks``,
 #: ``PATCH /nextasks/tasks/{id}``), die nextasks-Aufgaben wie auf der Aufgabenseite im Browser.
+#: Seit 0.37.0 (Pflegen in der App): ``signaturen_pflegen`` (``POST /signatures``, ``PUT``/``DELETE
+#: /signatures/{id}``), ``textvorlagen_pflegen`` (dasselbe unter ``/text-templates``), ``ordner_pflegen`` (``PUT``/
+#: ``DELETE /accounts/{k}/folders/{o}``, ``PUT …/role``), ``regel_aus_mail`` (``POST /rules``), ``kontakt_anlegen``
+#: (``POST /contacts``), ``schlagworte_pflegen`` (``POST /labels``, ``PATCH``/``DELETE /labels/{id}``),
+#: ``profilbild`` (``GET /avatars/{id}``).
 GRUNDFAEHIGKEITEN = (
     "abbestellen",
     "abwesenheit",
@@ -70,12 +75,19 @@ GRUNDFAEHIGKEITEN = (
     "favoriten",
     "geraete",
     "kalender",
+    "kontakt_anlegen",
     "kontakte",
     "nextasks_ansicht",
     "ordner_anlegen",
+    "ordner_pflegen",
+    "profilbild",
+    "regel_aus_mail",
+    "schlagworte_pflegen",
     "signaturen",
+    "signaturen_pflegen",
     "termin_aus_mail",
     "textvorlagen",
+    "textvorlagen_pflegen",
     "todoapps",
     "wiedervorlage",
 )

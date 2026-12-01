@@ -80,6 +80,29 @@ def pruefen(bedingungen: list[dict], aktionen: list[dict]) -> None:
             raise RegelFehler("regel_ohne_schlagwort")
 
 
+def ziele_pruefen(db: Session, person: Benutzer, konto_id: str, aktionen: list[dict]) -> None:
+    """Jeder Zielordner von „Verschieben" gehört der Person, und zum Postfach der Regel, wenn sie eines hat.
+
+    ⚠️ **Seit 0.37.0 (die App legt Regeln aus einer Mail an).** Angewandt hätte der Lauf ein fremdes Ziel ohnehin
+    nicht (``_ziel_bestimmen``), aber gespeichert stand die Regel da und tat still nichts. Fremd und „gibt es nicht"
+    melden dasselbe.
+    """
+    for a in aktionen:
+        if a.get("art") != "verschieben":
+            continue
+        try:
+            ordner = db.get(Ordner, int(str(a.get("wert", "")).strip()))
+        except (TypeError, ValueError):
+            ordner = None
+        if (
+            ordner is None
+            or ordner.konto is None
+            or ordner.konto.benutzer_id != person.id
+            or (konto_id and ordner.konto_id != konto_id)
+        ):
+            raise RegelFehler("regel_ziel_unbekannt")
+
+
 # --- Prüfen ---------------------------------------------------------------- #
 
 

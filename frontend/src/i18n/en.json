@@ -1667,6 +1667,7 @@
     "vcard_zu_gross": "The file is larger than 5 MB; that is not a vCard.",
     "vergleich_unbekannt": "There is no comparison “{{vergleich}}”.",
     "regel_ohne_schlagwort": "“Add a tag” needs a tag.",
+    "regel_ziel_unbekannt": "This target folder does not exist in this mailbox.",
     "verschieben_ohne_ziel": "“Move” needs a target folder.",
     "vorkommen_fehlt": "An occurrence is required.",
     "wert_unlesbar": "A stored value could not be decrypted.",

@@ -42,6 +42,7 @@ from ..vendor import nexverbinden
 from ..vendor.nexgeraete import Caller, DeviceRefused, api, forms
 from ..vendor.nexgeraete import push as geraetepush
 from . import geraete as geraetewege
+from . import auth as authwege
 from . import (
     absenderbild,
     abwesenheit,
@@ -574,6 +575,75 @@ _zweitschrift("/contacts/{kontakt_id}/photo", kontakte.router, kontakte.foto, "G
 _zweitschrift("/address-books", adressbuecher.router, adressbuecher.liste, "GET", "The address books")
 
 
+# --- Pflegen (0.37.0, entschieden am 01.12.2026) ------------------------------------------------- #
+#
+# Bis 0.36 blieb Einrichten im Browser („Bewusst nicht in Block 1"). Jetzt pflegt die App, was zum Schreiben und
+# Ordnen der eigenen Post gehört: Signaturen samt Bildern, Textvorlagen, Ordner (umbenennen, löschen, „Verwenden
+# als"), eine Regel aus einer Mail, ein Absender als Kontakt, Schlagworte, dazu das eigene Profilbild zum Anzeigen.
+# ⚠️ **Wieder nur Zweitschriften** der Handler, die der Browser benutzt: Besitzprüfung, Fehler und Statuscodes sind
+# dieselben. ⚠️ **Je Gruppe ein Wort in ``faehigkeiten``** (``geraete.GRUNDFAEHIGKEITEN``); ein älterer Server
+# kennt die Wege nicht, und ein unbekanntes ``PUT``/``DELETE`` gäbe dort 405 oder die Startseite.
+
+_zweitschrift("/signatures", regeln.router, regeln.signatur_anlegen, "POST", "Create a signature (pictures allowed)")
+_zweitschrift(
+    "/signatures/{signatur_id}", regeln.router, regeln.signatur_aendern, "PUT", "Change a signature"
+)
+_zweitschrift(
+    "/signatures/{signatur_id}", regeln.router, regeln.signatur_entfernen, "DELETE", "Delete a signature"
+)
+_zweitschrift("/text-templates", regeln.router, regeln.textvorlage_anlegen, "POST", "Create a text template")
+_zweitschrift(
+    "/text-templates/{vorlage_id}", regeln.router, regeln.textvorlage_aendern, "PUT", "Change a text template"
+)
+_zweitschrift(
+    "/text-templates/{vorlage_id}",
+    regeln.router,
+    regeln.textvorlage_entfernen,
+    "DELETE",
+    "Delete a text template",
+)
+# ⚠️ ``/role`` steht vor nichts, das es schlucken könnte: ``{ordner_id}`` ist eine Zahl und endet am Schrägstrich.
+_zweitschrift(
+    "/accounts/{konto_id}/folders/{ordner_id}",
+    konten.router,
+    konten.ordner_umbenennen,
+    "PUT",
+    "Rename a folder on the server (subfolders come along)",
+)
+_zweitschrift(
+    "/accounts/{konto_id}/folders/{ordner_id}",
+    konten.router,
+    konten.ordner_entfernen,
+    "DELETE",
+    "Delete a folder on the server, with everything in it",
+)
+_zweitschrift(
+    "/accounts/{konto_id}/folders/{ordner_id}/role",
+    konten.router,
+    konten.ordner_rolle,
+    "PUT",
+    "Tell the server what a folder is used as (trash, archive, …)",
+)
+# ⚠️ **Nur anlegen.** Die App macht eine Regel aus einer Mail, wie der Rechtsklick im Browser; Regeln ändern,
+# ordnen und löschen bleibt dort.
+_zweitschrift("/rules", regeln.router, regeln.regel_anlegen, "POST", "Create a rule, as from a message")
+_zweitschrift("/contacts", kontakte.router, kontakte.anlegen, "POST", "Create a contact, e.g. from a sender")
+_zweitschrift("/labels", schlagworte.router, schlagworte.anlegen, "POST", "Create a tag")
+_zweitschrift("/labels/{schlagwort_id}", schlagworte.router, schlagworte.aendern, "PATCH", "Rename or recolour a tag")
+_zweitschrift(
+    "/labels/{schlagwort_id}",
+    schlagworte.router,
+    schlagworte.loeschen,
+    "DELETE",
+    "Delete a tag, first from the mail servers",
+)
+# Das Profilbild für den Fuß der Seitenleiste (NexRahmen ``.sidebarFoot(picture: .load)``), wie nextime
+# ``avatars/{id}?v=<stempel>``; der Stempel steht in ``/me`` unter ``account.avatar`` (leer ohne Bild).
+_zweitschrift(
+    "/avatars/{benutzer_id}", authwege.router, authwege.profilbild, "GET", "A profile picture, for those who may see it"
+)
+
+
 # --- Nur für die App ------------------------------------------------------- #
 
 
@@ -743,8 +813,11 @@ def push_vergessen(request: Request, gefunden: Aufrufer, daten: GeraeteDaten) ->
 ZUGESAGT = (
     "/api/app/1/accounts",
     "/api/app/1/accounts/{konto_id}/folders",
+    "/api/app/1/accounts/{konto_id}/folders/{ordner_id}",
+    "/api/app/1/accounts/{konto_id}/folders/{ordner_id}/role",
     "/api/app/1/address-books",
     "/api/app/1/ai/text",
+    "/api/app/1/avatars/{benutzer_id}",
     "/api/app/1/away",
     "/api/app/1/away/{konto_id}",
     "/api/app/1/calendar/events",
@@ -767,6 +840,7 @@ ZUGESAGT = (
     "/api/app/1/folders/{ordner_id}/read",
     "/api/app/1/hello",
     "/api/app/1/labels",
+    "/api/app/1/labels/{schlagwort_id}",
     "/api/app/1/me",
     "/api/app/1/messages",
     "/api/app/1/messages/archive",
@@ -801,9 +875,11 @@ ZUGESAGT = (
     "/api/app/1/pairing/{pairing_id}/key",
     "/api/app/1/push",
     "/api/app/1/push/kinds",
+    "/api/app/1/rules",
     "/api/app/1/search",
     "/api/app/1/sender-image",
     "/api/app/1/signatures",
+    "/api/app/1/signatures/{signatur_id}",
     "/api/app/1/snoozes",
     "/api/app/1/snoozes/{eintrag_id}",
     "/api/app/1/sync",
@@ -815,4 +891,5 @@ ZUGESAGT = (
     "/api/app/1/tasks/with-target",
     "/api/app/1/tasks/{aufgabe_id}",
     "/api/app/1/text-templates",
+    "/api/app/1/text-templates/{vorlage_id}",
 )

@@ -1667,6 +1667,7 @@
     "vcard_zu_gross": "Die Datei ist größer als 5 MB, das ist keine vCard.",
     "vergleich_unbekannt": "Den Vergleich „{{vergleich}}“ gibt es nicht.",
     "regel_ohne_schlagwort": "„Schlagwort setzen“ braucht ein Schlagwort.",
+    "regel_ziel_unbekannt": "Diesen Zielordner gibt es in diesem Postfach nicht.",
     "verschieben_ohne_ziel": "„Verschieben“ braucht einen Zielordner.",
     "vorkommen_fehlt": "Ohne Vorkommen geht es nicht.",
     "wert_unlesbar": "Ein gespeicherter Wert ließ sich nicht entschlüsseln.",

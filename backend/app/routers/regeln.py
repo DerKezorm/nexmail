@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..deps import AngemeldeterBenutzer, DbSession
 from ..models import Ordner, Regel, Signatur, Textvorlage
 from ..services import (
+    konten as kontendienst,
     regeln as regeldienst,
     signaturen as signaturdienst,
     textvorlagen as vorlagendienst,
@@ -59,6 +60,34 @@ class RegelEingabe(BaseModel):
     reihenfolge: int = 0
 
 
+def _eigenes_postfach(db, person, konto_id: str) -> None:
+    """Ein Postfach an Regel oder Signatur gehört der Person; leer heißt „alle". Fremd und unbekannt antworten 404.
+
+    ⚠️ Seit 0.37.0, als die App diese Wege bekam: Vorher stand eine fremde Kennung still gespeichert da.
+    """
+    if not konto_id:
+        return
+    try:
+        kontendienst.eines(db, person, konto_id)
+    except kontendienst.KontoFehler as fehler:
+        raise MeldungHttp.aus(fehler, status.HTTP_404_NOT_FOUND) from fehler
+
+
+def _regel_pruefen(db, person, eingabe: "RegelEingabe") -> tuple[list[dict], list[dict]]:
+    bedingungen = [b.model_dump() for b in eingabe.bedingungen]
+    aktionen = [a.model_dump() for a in eingabe.aktionen]
+    try:
+        regeldienst.pruefen(bedingungen, aktionen)
+    except regeldienst.RegelFehler as fehler:
+        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+    _eigenes_postfach(db, person, eingabe.konto_id)
+    try:
+        regeldienst.ziele_pruefen(db, person, eingabe.konto_id, aktionen)
+    except regeldienst.RegelFehler as fehler:
+        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+    return bedingungen, aktionen
+
+
 def _regel(r: Regel) -> RegelZeile:
     return RegelZeile(
         id=r.id,
@@ -82,12 +111,7 @@ def regeln(person: AngemeldeterBenutzer, db: DbSession) -> list[RegelZeile]:
 def regel_anlegen(
     eingabe: RegelEingabe, person: AngemeldeterBenutzer, db: DbSession
 ) -> RegelZeile:
-    bedingungen = [b.model_dump() for b in eingabe.bedingungen]
-    aktionen = [a.model_dump() for a in eingabe.aktionen]
-    try:
-        regeldienst.pruefen(bedingungen, aktionen)
-    except regeldienst.RegelFehler as fehler:
-        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+    bedingungen, aktionen = _regel_pruefen(db, person, eingabe)
 
     vorhandene = regeldienst.meine(db, person)
     zeile = Regel(
@@ -124,12 +148,7 @@ def regel_aendern(
     if zeile is None or zeile.benutzer_id != person.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
-    bedingungen = [b.model_dump() for b in eingabe.bedingungen]
-    aktionen = [a.model_dump() for a in eingabe.aktionen]
-    try:
-        regeldienst.pruefen(bedingungen, aktionen)
-    except regeldienst.RegelFehler as fehler:
-        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+    bedingungen, aktionen = _regel_pruefen(db, person, eingabe)
 
     zeile.name = eingabe.name or _name_raten(bedingungen)
     zeile.aktiv = eingabe.aktiv
@@ -212,6 +231,7 @@ def signaturen(person: AngemeldeterBenutzer, db: DbSession) -> list[SignaturZeil
 def signatur_anlegen(
     eingabe: SignaturEingabe, person: AngemeldeterBenutzer, db: DbSession
 ) -> SignaturZeile:
+    _eigenes_postfach(db, person, eingabe.konto_id)
     try:
         return _signatur(
             signaturdienst.anlegen(
@@ -226,6 +246,7 @@ def signatur_anlegen(
 def signatur_aendern(
     signatur_id: int, eingabe: SignaturEingabe, person: AngemeldeterBenutzer, db: DbSession
 ) -> SignaturZeile:
+    _eigenes_postfach(db, person, eingabe.konto_id)
     try:
         return _signatur(
             signaturdienst.aendern(db, person, signatur_id, **eingabe.model_dump())
