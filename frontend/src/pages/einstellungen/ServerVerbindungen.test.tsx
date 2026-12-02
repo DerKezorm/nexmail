@@ -23,6 +23,7 @@ const ANTWORTEN: Record<string, unknown> = {
   '/api/connect/admin': { connections: true, partners: ['nextasks', 'nextime', 'nexpaper'], addresses: {}, local: false },
   '/api/connections/interfaces': { api: false, mcp: true, app: true, pairing: false },
   '/api/connections/mcp/admin': { programs: false, levels: ['read', 'write'], max_level: 'write', blocked_tools: [], tools: [] },
+  '/api/immich/admin': { allowed: false, address: '', connected: 0, keys_page: '', check: null },
 }
 
 async function antwort(pfad: string): Promise<unknown> {
@@ -112,12 +113,12 @@ const karten = (slug: string) =>
   )
 
 describe('Server › Verbindungen (E67)', () => {
-  it('zeigt „Andere nex-Apps“, dann „Schnittstellen“, mit der Überschrift aus dem Bausatz und allen Schaltern', async () => {
+  it('zeigt „Andere nex-Apps“, „Immich“ (Modul immich), dann „Schnittstellen“, mit der Überschrift aus dem Bausatz und allen Schaltern', async () => {
     await oeffnen('/settings/server-connections')
     expect(wo()).toBe('/settings/server-connections')
     const teil = bereichsteil('server-connections')!
     expect(teil).not.toBeNull()
-    expect(karten('server-connections')).toEqual(['nex-apps', 'interfaces'])
+    expect(karten('server-connections')).toEqual(['nex-apps', 'immich', 'interfaces'])
     const worte = areaText(NEXUI_TEXTS.de, 'server-connections', { app: 'nexmail' })!
     expect(worte.title).toBe('Verbindungen')
     expect(teil.querySelector('h1')!.textContent).toBe(worte.title)
@@ -143,7 +144,7 @@ describe('Server › Verbindungen (E67)', () => {
     await oeffnen(`/settings/general${anker}`)
     expect(wo()).toBe(`/settings/server-connections${anker}`)
     expect(bereichsteil('general')).toBeNull()
-    expect(karten('server-connections')).toEqual(['nex-apps', 'interfaces'])
+    expect(karten('server-connections')).toEqual(['nex-apps', 'immich', 'interfaces'])
   })
 
   it('Allgemein hat die beiden Karten nicht mehr, ein anderer Anker bleibt dort', async () => {
@@ -156,5 +157,24 @@ describe('Server › Verbindungen (E67)', () => {
     const zeile = bereichsteil('general')!.textContent ?? ''
     expect(zeile).not.toContain(NEXUI_TEXTS.de.generalParts.interfaces)
     expect(zeile).not.toContain(NEXUI_TEXTS.de.generalParts.nexApps)
+  })
+})
+
+describe('Mein Konto › Verbindungen (Modul immich)', () => {
+  it('zeigt die Karte „Immich“ gleich nach den anderen nex-Apps, mit nexmails eigener Zeile', async () => {
+    ANTWORTEN['/api/immich'] = { state: 'none', reason: null, problem: null, missing: [], address: 'https://fotos.example.com',
+      keys_page: '', needed: [], optional: [], account: null, version: null, since: null, ok_at: null, stale_since: null,
+      picker: { accepts: ['image'], limit: 1, forms: ['mail', 'original'], albums: true, people: false } }
+    await oeffnen('/settings/connections')
+    // Die anderen nex-Apps sind ein Bereich des Moduls verbinden (keine eigene `data-card`): gleich danach Immich,
+    // vor nexmails Karte „Aufgaben“.
+    const da = karten('connections')
+    expect(da.indexOf('immich')).toBe(da.indexOf('install') + 1)
+    expect(da.indexOf('tasks')).toBe(da.indexOf('immich') + 1)
+    const teil = bereichsteil('connections')!
+    const karte = teil.querySelector('[data-card="immich"]')!
+    const andere = teil.querySelector('[data-testid="connections-area"]')!
+    expect(andere.compareDocumentPosition(karte) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(karte.textContent).toContain('immich.untertitel')
   })
 })

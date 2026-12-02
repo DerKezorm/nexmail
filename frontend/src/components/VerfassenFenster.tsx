@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronsDown, ChevronsUp, Clock, FileText, Minus, Paperclip, PenLine, Send, Trash2, X } from 'lucide-react'
+import { ChevronsDown, ChevronsUp, Clock, FileText, FolderOpen, Images, Minus, Paperclip, PenLine, Send, Trash2, X } from 'lucide-react'
 import type { Editor as TiptapEditor } from '@tiptap/react'
 import { Button, IconButton } from '../ds'
 import { Adressfeld } from './Adressfeld'
@@ -35,6 +35,7 @@ import { eigenerText, erwaehntAnhang } from '../lib/anhang'
 import { groesse } from '../lib/format'
 import { useGemerkt } from '../lib/haken'
 import { servermeldung } from '../lib/servermeldung'
+import { useImmichAuswahl } from '../immich/Auswahl'
 
 export type Verfassart = 'neu' | 'antwort' | 'allen' | 'weiter' | 'anhang' | 'entwurf'
 
@@ -272,6 +273,18 @@ export function VerfassenFenster({
   const [vorlagenOffen, setVorlagenOffen] = useState(false)
   const vorlagenRef = useRef<HTMLDivElement | null>(null)
   const editorRef = useRef<TiptapEditor | null>(null)
+  /* Die Büroklammer (Modul immich, Bauplan B17 wie nexnotes): Mit verbundenem Immich ist sie ein Menü („Dateien
+     wählen …“, „Aus Immich …“), ohne bleibt sie, wie sie war. Ein Foto aus Immich wird eine Anlage wie eine Datei,
+     die die Büroklammer liest, und geht mit dem Entwurf denselben Weg hinaus. */
+  const [anhangOffen, setAnhangOffen] = useState(false)
+  const anhangRef = useRef<HTMLDivElement | null>(null)
+  const dateiRef = useRef<HTMLInputElement | null>(null)
+  const immich = useImmichAuswahl(
+    offen,
+    kontoId,
+    (neu) => setAnlagen((alt) => [...alt, ...neu.map((a) => ({ ...a, cid: '' }))]),
+    setFehler,
+  )
 
   /* „Senden rückholen" aus Einstellungen → Darstellung, in Sekunden. 0 heißt
      aus — dann verhält sich Senden exakt wie bisher. Eingestellt geht die
@@ -296,6 +309,15 @@ export function VerfassenFenster({
     document.addEventListener('mousedown', beiKlick)
     return () => document.removeEventListener('mousedown', beiKlick)
   }, [planOffen])
+
+  useEffect(() => {
+    if (!anhangOffen) return
+    function beiKlick(e: MouseEvent) {
+      if (anhangRef.current && !anhangRef.current.contains(e.target as Node)) setAnhangOffen(false)
+    }
+    document.addEventListener('mousedown', beiKlick)
+    return () => document.removeEventListener('mousedown', beiKlick)
+  }, [anhangOffen])
 
   useEffect(() => {
     if (!vorlagenOffen) return
@@ -1112,18 +1134,76 @@ export function VerfassenFenster({
             )}
           </div>
 
-          <label className="cursor-pointer">
-            <input
-              type="file"
-              multiple
-              className="sr-only"
-              onChange={(e) => void anhaengen(e.target.files)}
-            />
-            <span className="inline-flex h-[var(--control-h-md)] items-center gap-2 rounded-md border border-transparent px-3.5 text-sm font-medium text-fg-2 transition-colors duration-[var(--dur-fast)] hover:bg-surface-3 hover:text-fg-1">
-              <Paperclip className="size-4" />
-              {t('verfassen.anhang')}
-            </span>
-          </label>
+          {immich.verbunden ? (
+            <div ref={anhangRef} className="relative">
+              <input
+                ref={dateiRef}
+                type="file"
+                multiple
+                className="sr-only"
+                tabIndex={-1}
+                aria-hidden
+                onChange={(e) => {
+                  void anhaengen(e.target.files)
+                  e.target.value = ''
+                }}
+              />
+              <Button
+                variant="ghost"
+                iconLeft={<Paperclip className="size-4" />}
+                aria-expanded={anhangOffen}
+                aria-haspopup="menu"
+                onClick={() => setAnhangOffen((o) => !o)}
+              >
+                {t('verfassen.anhang')}
+              </Button>
+              {anhangOffen && (
+                <div
+                  role="menu"
+                  aria-label={t('verfassen.anhang')}
+                  className="absolute bottom-full left-0 z-10 mb-1 w-56 rounded-lg border border-line bg-surface-1 p-1 shadow-[var(--shadow-3)]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAnhangOffen(false)
+                      dateiRef.current?.click()
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg-1 transition-colors duration-[var(--dur-fast)] hover:bg-surface-3"
+                  >
+                    <FolderOpen className="size-4 shrink-0 text-fg-3" aria-hidden />
+                    {t('verfassen.dateien_waehlen')}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAnhangOffen(false)
+                      immich.oeffnen()
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg-1 transition-colors duration-[var(--dur-fast)] hover:bg-surface-3"
+                  >
+                    <Images className="size-4 shrink-0 text-fg-3" aria-hidden />
+                    {t('verfassen.aus_immich')}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <label className="cursor-pointer">
+              <input
+                type="file"
+                multiple
+                className="sr-only"
+                onChange={(e) => void anhaengen(e.target.files)}
+              />
+              <span className="inline-flex h-[var(--control-h-md)] items-center gap-2 rounded-md border border-transparent px-3.5 text-sm font-medium text-fg-2 transition-colors duration-[var(--dur-fast)] hover:bg-surface-3 hover:text-fg-1">
+                <Paperclip className="size-4" />
+                {t('verfassen.anhang')}
+              </span>
+            </label>
+          )}
 
           {/* „Vorlage" — ein Klick fügt den Baustein an der Schreibmarke
               ein. Dasselbe Menümuster wie „Später senden" und das Mehr-Menü
@@ -1222,6 +1302,9 @@ export function VerfassenFenster({
       {/* Die Anhang-Nachfrage legt sich über das Fenster; ihr eigener Schleier
           fängt jeden Klick ab, bevor er das Verfassen-Fenster schlösse. */}
       {nachfrage}
+
+      {/* „Aus Immich“: der Dialog des Moduls über dem Fenster; Escape gehört ihm allein (zwei `aria-modal`). */}
+      {immich.dialog}
 
       {kiAuswahl && (
         <KiFenster

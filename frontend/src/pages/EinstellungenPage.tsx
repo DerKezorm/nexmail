@@ -60,6 +60,7 @@ import { MailCard } from '../vendor/nexpost/MailCard'
 import { Profil } from './einstellungen/Profil'
 import { Anmeldung } from './einstellungen/Anmeldung'
 import { AndereNexApps } from './einstellungen/AndereNexApps'
+import { ImmichKontoKarte } from '../immich/Karten'
 import { KalenderUndBuecher } from './einstellungen/KalenderUndBuecher'
 import { Karte } from './einstellungen/Karte'
 import {
@@ -284,6 +285,8 @@ export function EinstellungenPage({
             <Installieren />
             {/* Andere nex-Apps (Modul verbinden): seit 0.1.8 „Einrichten“ und „Von Hand verbinden“ nur für den Betreiber. */}
             <AndereNexApps betreiber={Boolean(ich?.ist_betreiber)} />
+            {/* Immich (Modul immich): Fotos aus dem eigenen Immich an Mails anhängen, nach den anderen nex-Apps. */}
+            <ImmichKontoKarte betreiber={Boolean(ich?.ist_betreiber)} />
             <Karte id="tasks" symbol={ListChecks} titel={t('einstellungen.aufgaben')}>
               {/* nextasks steht in seiner Karte oben (Befund 1 vom 24.11.2026). */}
               <TodoApps teil="ohne-nextasks" />

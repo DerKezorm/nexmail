@@ -52,6 +52,12 @@ source of every part is public.
 Only the open-source Tiptap packages (`@tiptap/*`) are used. The commercial
 `@tiptap-pro/*` extensions are not part of this project.
 
+## Marks of other services
+
+| Mark | Where | Owner | Terms |
+|---|---|---|---|
+| The Immich logo (windmill) | the cards **Immich** under My account › Connections and Server › Connections, as SVG paths from the icon collection dashboard-icons (homarr-labs), drawn on a neutral tile (`frontend/src/vendor/neximmich/ImmichMark.tsx`, the shared module immich) | Immich project (logo), homarr-labs (collection) | a trademark of the Immich project, used only to point to the service the cards connect to, no endorsement implied; collection Apache-2.0 |
+
 ## Compatibility
 
 All of the above are permissive licences and may be combined into an

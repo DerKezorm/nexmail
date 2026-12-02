@@ -149,7 +149,10 @@ class SicherheitskopfMiddleware:
             if nachricht["type"] == "http.response.start":
                 kopf = nachricht.setdefault("headers", [])
                 kopf.append((b"content-security-policy", self.regeln.encode("latin-1")))
-                kopf.append((b"x-content-type-options", b"nosniff"))
+                # ⚠️ **Nur, wenn der Weg ihn nicht selbst setzt** (Vorschaubilder aus Immich, Absenderbilder): sonst
+                # stünde ``nosniff, nosniff`` da, und der Vertrag des Moduls immich liest den Kopf wörtlich.
+                if not any(name.lower() == b"x-content-type-options" for name, _wert in kopf):
+                    kopf.append((b"x-content-type-options", b"nosniff"))
                 kopf.append((b"referrer-policy", b"no-referrer"))
                 kopf.append((b"cross-origin-opener-policy", b"same-origin"))
             await send(nachricht)

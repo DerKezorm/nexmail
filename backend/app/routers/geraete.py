@@ -74,6 +74,9 @@ GRUNDFAEHIGKEITEN = (
     "endgueltig_loeschen",
     "favoriten",
     "geraete",
+    # „Aus Immich“ unter ``/api/app/1/immich`` (Modul immich, ``routers/immich.py``): Dialog und Übernehmen, eingerichtet
+    # wird im Browser. Ob die Person verbunden ist, sagt ``GET /api/app/1/immich``.
+    "immich",
     "kalender",
     "kontakt_anlegen",
     "kontakte",

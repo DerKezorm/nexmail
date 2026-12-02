@@ -19,10 +19,17 @@ from app.routers.app1 import ZUGESAGT
 
 ABDRUCK = Path(__file__).with_name("app1_abdruck.json")
 PRAEFIX = "/api/app/1"
+#: Wege gemeinsamer Module unter der Fläche, die deren eigener Vertrag festhält, nicht die Zusage von nexmail:
+#: ``/api/app/1/immich`` (Modul immich, ``tests/neximmich``), wie die Wege von teilen in nextasks.
+MODULWEGE = ("/api/app/1/immich",)
+
+
+def _ist_zugesagt(pfad: str) -> bool:
+    return pfad.startswith(PRAEFIX) and not pfad.startswith(MODULWEGE)
 
 
 def _pfade() -> set[str]:
-    return {r.path for r in app.routes if getattr(r, "path", "").startswith(PRAEFIX)}
+    return {r.path for r in app.routes if _ist_zugesagt(getattr(r, "path", ""))}
 
 
 def _felder(schema: dict, teile: dict, vorne: str = "", gesehen: tuple = ()) -> set[str]:
@@ -53,7 +60,7 @@ def _felder_je_pfad() -> dict[str, list[str]]:
     teile = beschreibung.get("components", {}).get("schemas", {})
     raus: dict[str, list[str]] = {}
     for pfad, wege in beschreibung["paths"].items():
-        if not pfad.startswith(PRAEFIX):
+        if not _ist_zugesagt(pfad):
             continue
         for methode, weg in wege.items():
             felder: set[str] = set()

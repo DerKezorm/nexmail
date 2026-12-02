@@ -1,0 +1,37 @@
+{
+  "files": {
+    "backend/app/vendor/neximmich/__init__.py": "sha256-5hLV8YKdWSxg3TDDIsqhssU2Lapd0k3t84T/OwFiqJU=",
+    "backend/app/vendor/neximmich/admin.py": "sha256-GJjSWJy/oHdvfa2Aj9xs9BtkQpQnT4F8Gdi4KfeJOx0=",
+    "backend/app/vendor/neximmich/api.py": "sha256-InHkivbCuEh4TAm9SfhNz1u+Lqrtlbqd08KgiTaImZc=",
+    "backend/app/vendor/neximmich/browse.py": "sha256-BL9ETzyrfi1gm8b1WjRP+3pb4CjaO6mG8uGkWFzBl8g=",
+    "backend/app/vendor/neximmich/client.py": "sha256-vLSDTz/DztC2J4ZXix1OcHL0gdnVr/jUk6qID6Cmm2M=",
+    "backend/app/vendor/neximmich/config.py": "sha256-rdciSyJe2vphJ/HbDlATsIpTEFJ4idLUbty3RYi4X1U=",
+    "backend/app/vendor/neximmich/errors.py": "sha256-xFFRgoR885qIkSmrSZMoMclvjT9LaGAxv8sDDoebXn0=",
+    "backend/app/vendor/neximmich/fetch.py": "sha256-+jp6BslxjnkulPTH1v0b9yMitrFtPFVkHAfb8OCsF34=",
+    "backend/app/vendor/neximmich/link.py": "sha256-yshDbqRc9SyGzXiLJXzYSujcwH42cg/XtsQ3IHh2CEQ=",
+    "backend/app/vendor/neximmich/model.py": "sha256-C6lb56/xi08gU4Yq0bZjsrep4HtPo9J04haSkGei0Mg=",
+    "backend/app/vendor/neximmich/outbound.py": "sha256-7d9PbCZnx33j/vnXa4jODlbSwXviIEBolI0V3Wwl02Y=",
+    "backend/app/vendor/neximmich/pictures.py": "sha256-2V1wpIQWVgD23jqCRb2NRRDNZ8mRzuXGAywsQbjz0bU=",
+    "backend/tests/neximmich/conftest.py": "sha256-keVtnq8h9db7Jq9oDMhus8RCmW3pgd29seeSxRTitkM=",
+    "backend/tests/neximmich/fake_immich.py": "sha256-IjbhbjZvkU0Uy5i027/A5nzAZRQwKYfICMfWgM8xXYw=",
+    "backend/tests/neximmich/immich_contract.py": "sha256-39WmTVYYARtSIzdtD+Fw4wGd/aQljMqR+gskU54whGE=",
+    "backend/tests/neximmich/test_neximmich_routes.py": "sha256-bUBOrxyNz/+XO7ud2oHExi15Pt/VbyLLW55S+DGE1n0=",
+    "backend/tests/neximmich/test_neximmich_vendored.py": "sha256-4b8hv+EgfzLQSIa+A8PEQTCD6xVMrz5jkvCjPfeFwg0=",
+    "frontend/src/vendor/neximmich/ImmichCard.tsx": "sha256-4U1Qs+mkrC4RuRCzdV/dkB4ZD5yPcsjN/VuyJsufRMs=",
+    "frontend/src/vendor/neximmich/ImmichMark.tsx": "sha256-ztc6HtV9Oq7McnH76pf3WSbdpbir/B/NFbOfVm5aiUo=",
+    "frontend/src/vendor/neximmich/ImmichOperatorCard.tsx": "sha256-HUmNeIt7VCJuRrrzV4IfBPkT0N2oXlYGGMkALARkAw8=",
+    "frontend/src/vendor/neximmich/ImmichPicker.tsx": "sha256-4s7kMJgcBn8VkQ56hEV/DT4COTpMMmXQPfxCd7PQI84=",
+    "frontend/src/vendor/neximmich/immich.de.json": "sha256-n0IbEjgiajlgp1G9kPD74LgHUNBLHhCYyKJvEwpwxLE=",
+    "frontend/src/vendor/neximmich/immich.en.json": "sha256-/kro90Q+id/ZvGYQ9/T3L+pauGp4PZX+DtErh9bhOO0=",
+    "frontend/src/vendor/neximmich/immich.fr.json": "sha256-1yCDxKlVSuTSaz4XDpEbQnv8HojWbrJNAT0mc6eIMZY=",
+    "frontend/src/vendor/neximmich/immich.ts": "sha256-mD8sY1c+uU0FgrUyfiyC4LJmkF2Z8kKLMDdD5Bgjx64=",
+    "frontend/src/vendor/neximmich/index.ts": "sha256-hvoawLP7keRUXxwHPZbrb5keiRbjbfzvxnZKOGp4wXU="
+  },
+  "module": "immich",
+  "requires": {
+    "fastapi": ">=0.121.0",
+    "httpx": ">=0.28.1"
+  },
+  "vendor_path": "backend/app/vendor/neximmich",
+  "version": "0.1.2"
+}

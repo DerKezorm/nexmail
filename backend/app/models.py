@@ -2629,3 +2629,18 @@ class VbWartend(Base):
     partner_base: Mapped[str | None] = mapped_column(Text, nullable=True)
     token: Mapped[str | None] = mapped_column(Text, nullable=True)
     since: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ImmichVerbindung(Base):
+    """Die Verbindung einer Person zu Immich (Modul immich, ``services/immich_store.py``): ihr eigener Schlüssel aus
+    Immich, versiegelt im Zusammenhang ihres Kontos (ein Wert, der für ein Konto versiegelt ist, geht für ein anderes
+    nie auf). Die Adresse gehört dem Betreiber (Einstellung ``immich_address``), nicht der Person.
+
+    ⚠️ **Mit ``benutzer_id``**, damit ``benutzer.entfernen`` sie mitnimmt wie jede Tabelle eines Kontos."""
+
+    __tablename__ = "immich_verbindung"
+
+    benutzer_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("benutzer.id", ondelete="CASCADE"), primary_key=True
+    )
+    versiegelt: Mapped[str] = mapped_column(Text, default="")

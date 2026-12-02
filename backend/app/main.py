@@ -875,6 +875,15 @@ app.include_router(
         about=_post_mit_person.ueber_person,
     )
 )
+# „Aus Immich“ (Modul immich 0.1.2): an der Büroklammer des Verfassen-Fensters, die Karten unter Mein Konto ›
+# Verbindungen und Server › Verbindungen. ``/api/immich`` für den Browser (samt Einrichten), ``/api/app/1/immich`` für
+# die iPhone-App hinter ``nur_geraet`` (ohne Einrichten, nicht in ``ZUGESAGT``, ``faehigkeiten`` ``immich``).
+from .routers import immich as immich_router  # noqa: E402
+from .services import immich_store as _immich_store  # noqa: E402
+
+_immich_store.konfigurieren()
+app.include_router(immich_router.browser_router(), dependencies=NUR_ANGEMELDET)
+app.include_router(immich_router.app_router(), dependencies=[Depends(nur_geraet)])
 # Die Wege des Moduls sicherung (``/api/server/storage``), nur für Betreiber.
 app.include_router(sicherung.modul_router, dependencies=NUR_ANGEMELDET)
 # ⚠️ **Ohne ``NUR_ANGEMELDET``, und das ist keine Nachlaessigkeit.** Die

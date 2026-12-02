@@ -1962,7 +1962,9 @@
     "anhang_frage_titel": "Ohne Anhang senden?",
     "anhang_nicht_lesbar": "„{{name}}“ ließ sich nicht lesen. Ordner lassen sich nicht anhängen.",
     "anhang_frage_text": "Im Text steht etwas von einem Anhang, aber es ist keiner dran. Trotzdem senden?",
-    "empfaenger_entfernen": "{{adresse}} entfernen"
+    "empfaenger_entfernen": "{{adresse}} entfernen",
+    "dateien_waehlen": "Dateien wählen …",
+    "aus_immich": "Aus Immich …"
   },
   "verwaltung": {
     "eigenes_netz": "Server im eigenen Netz",
@@ -2129,5 +2131,13 @@
     "w_trash_messages": "Mails in den Papierkorb",
     "w_complete_task": "Aufgabe abhaken",
     "w_request_status": "Stand einer Rückfrage"
+  },
+  "immich": {
+    "untertitel": "Fotos aus deinem Immich an Mails anhängen.",
+    "wie": "Du verbindest dein Immich-Konto mit einem eigenen API-Schlüssel, den du in Immich anlegst. Danach hängst du Fotos aus Immich über die Büroklammer an Mails an, wie Dateien von deinem Gerät.",
+    "kopien": "Wird an die Mail angehängt. Was in Immich passiert, ändert den Anhang nicht.",
+    "abgelehnt": "„{{name}}“ kam nicht aus Immich: {{grund}}",
+    "abgelehnt_mehr_one": "„{{name}}“ kam nicht aus Immich: {{grund}}",
+    "abgelehnt_mehr_other": "{{count}} Fotos kamen nicht aus Immich, darunter „{{name}}“: {{grund}}"
   }
 }

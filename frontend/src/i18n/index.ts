@@ -60,9 +60,10 @@ export const EINGEBAUT = SPRACHEN.map((s) => ({ code: s.code, name: s.name }))
  *  in `vendor/` und findet eines, das fehlt. Erst beim Bedarf geladen (die Karte „Sprachen“, Tests), nicht im Bündel
  *  jedes Starts. */
 export async function modulTabellen(): Promise<Record<string, unknown>> {
-  const [ui, geraete, ki, log, mcp, post, schluessel, sicherung, sprachen, updates, verbinden] = await Promise.all([
+  const [ui, geraete, immich, ki, log, mcp, post, schluessel, sicherung, sprachen, updates, verbinden] = await Promise.all([
     import('../vendor/nexui/texts'),
     import('../vendor/nexgeraete/geraete'),
+    import('../vendor/neximmich/immich'),
     import('../vendor/nexki/ki'),
     import('../vendor/nexlog/log'),
     import('../vendor/nexmcp/mcp'),
@@ -76,6 +77,7 @@ export async function modulTabellen(): Promise<Record<string, unknown>> {
   return {
     ui: ui.NEXUI_TEXTS.en,
     geraete: geraete.DEVICE_TEXTS.en,
+    immich: immich.IMMICH_TEXTS.en,
     ki: ki.KI_TEXTS.en,
     log: log.LOG_TEXTS.en,
     mcp: mcp.MCP_TEXTS.en,

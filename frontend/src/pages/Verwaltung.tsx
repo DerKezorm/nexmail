@@ -26,6 +26,7 @@ import { LanguagesCard } from '../vendor/nexsprachen/LanguagesCard'
 import { eigeneSprachenVergessen, englischeTexte } from '../i18n'
 import { BASIS } from '../lib/basis'
 import { servermeldung } from '../lib/servermeldung'
+import { ImmichServerKarte } from '../immich/Karten'
 import { Button, Card, CheckboxRow, Field, Notice } from '../vendor/nexui'
 
 export function ServerAllgemein() {
@@ -48,6 +49,8 @@ export function ServerVerbindungen({ dokuHref }: { dokuHref?: string }) {
   return (
     <>
       <ConnectionsOperatorCard app="nexmail" request={modulAnfrage} />
+      {/* Modul immich: die eine Adresse des Immich und der Schalter für den Server, neben „Andere nex-Apps“. */}
+      <ImmichServerKarte />
       {/* Modul schluessel: „Programmschnittstelle (API) für Mitglieder" und „iPhone-App erlauben" (ersetzt den Schalter
           in der alten Karte „API-Schlüssel" und den in „iPhone verbinden"). */}
       <InterfacesCard

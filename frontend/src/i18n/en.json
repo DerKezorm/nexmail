@@ -1962,7 +1962,9 @@
     "anhang_frage_titel": "Send without an attachment?",
     "anhang_nicht_lesbar": "“{{name}}” could not be read. Folders cannot be attached.",
     "anhang_frage_text": "The text mentions an attachment, but nothing is attached. Send anyway?",
-    "empfaenger_entfernen": "Remove {{adresse}}"
+    "empfaenger_entfernen": "Remove {{adresse}}",
+    "dateien_waehlen": "Choose files …",
+    "aus_immich": "From Immich …"
   },
   "verwaltung": {
     "eigenes_netz": "Servers on the local network",
@@ -2129,5 +2131,13 @@
     "w_trash_messages": "Move messages to the trash",
     "w_complete_task": "Tick off a task",
     "w_request_status": "State of a request"
+  },
+  "immich": {
+    "untertitel": "Attach photos from your Immich to mails.",
+    "wie": "You connect your Immich account with an API key of your own that you create in Immich. Then you attach photos from Immich to mails with the paperclip, like files from your device.",
+    "kopien": "Attached to the mail. What happens in Immich does not change the attachment.",
+    "abgelehnt": "“{{name}}” did not come from Immich: {{grund}}",
+    "abgelehnt_mehr_one": "“{{name}}” did not come from Immich: {{grund}}",
+    "abgelehnt_mehr_other": "{{count}} photos did not come from Immich, among them “{{name}}”: {{grund}}"
   }
 }
