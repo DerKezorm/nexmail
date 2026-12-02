@@ -476,5 +476,40 @@
     "small": [
       "Eine Regel, die Mails verschiebt, nimmt nur noch Zielordner aus deinen eigenen Postfächern, und bei einer Regel für ein Postfach nur Ordner dieses Postfachs. Vorher ließ sich ein anderer Ordner speichern, und die Regel tat dann still nichts. Ebenso gehören Postfächer an Regeln und Signaturen immer zu deinem Konto."
     ]
+  },
+  "0.38.0": {
+    "lead": "Fotos aus deinem Immich hängst du jetzt direkt an eine Mail oder setzt sie in den Text, ohne sie erst herunterzuladen. Und jedes Bild im Text bekommt die Größe, die du ihm gibst.",
+    "sections": [
+      {
+        "title": "Aus Immich anhängen",
+        "where": "Neue Mail › Anhang › Aus Immich",
+        "body": "Sobald dein Immich verbunden ist, wird die Büroklammer ein Menü: „Dateien wählen …“ wie bisher oder „Aus Immich …“. Der Dialog zeigt die Zeitleiste, „Neu in Immich“, deine Alben und die Suche; du wählst mehrere Fotos auf einmal. Vorgewählt ist „Für Mail (JPEG, verkleinert)“, so kommt beim Empfänger kein HEIC an und die Mail bleibt klein; mit „Original statt verkleinert“ hängst du das Foto an, wie es in Immich liegt. Was größer ist als 25 MB, ist dann ausgegraut. Die Fotos werden Anhänge wie Dateien von deinem Gerät, unter ihrem Namen aus Immich."
+      },
+      {
+        "title": "Fotos in den Text",
+        "where": "Neue Mail › Bild einfügen › Aus Immich",
+        "body": "Auch der Bild-Knopf in der Leiste bietet „Aus Immich …“ an. Die gewählten Fotos stehen dann an der Schreibmarke im Text, als JPEG für Mail, damit jedes Mailprogramm sie zeigt."
+      },
+      {
+        "title": "Bilder im Text in ihrer Größe",
+        "where": "Neue Mail › ein Bild im Text anklicken",
+        "body": "Jedes Bild im Text hat jetzt Anfasser an den vier Ecken. Ziehst du daran, wird es größer oder kleiner, das Seitenverhältnis bleibt. Das gilt für Fotos aus Immich ebenso wie für Bilder von deinem Gerät, eingefügte Bildschirmfotos und Bilder in der Signatur. Der Empfänger sieht das Bild in derselben Größe; die Datei selbst bleibt, wie sie ist."
+      },
+      {
+        "title": "Immich verbinden",
+        "where": "Mein Konto › Verbindungen › Immich",
+        "body": "Jede Person verbindet ihr eigenes Immich-Konto mit einem eigenen API-Schlüssel. Die Karte führt direkt zur Schlüsselseite deines Immich, nennt die nötigen Rechte und prüft den Schlüssel sofort. Der Schlüssel bleibt versiegelt auf dem Server und wird nie wieder angezeigt; „Trennen“ löscht ihn."
+      },
+      {
+        "title": "Für den Betreiber",
+        "where": "Server › Verbindungen › Immich",
+        "operator": true,
+        "body": "Immich ist ab Werk aus. Der Betreiber trägt die eine Adresse des Immich ein, prüft sie und schaltet „Immich erlaubt“ ein. Unter Server › Konten nimmt er einzelnen Konten das Recht „Immich erlaubt“, wenn sie es nicht nutzen sollen."
+      }
+    ],
+    "smallTitle": "Außerdem",
+    "small": [
+      "Die iPhone- und iPad-App findet die Wege für Immich schon auf dem Server; der Dialog kommt dort in einer eigenen Runde."
+    ]
   }
 }

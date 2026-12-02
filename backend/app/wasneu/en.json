@@ -476,5 +476,40 @@
     "small": [
       "A rule that moves messages now only takes target folders from your own mailboxes, and a rule for one mailbox only folders of that mailbox. Before, another folder could be saved, and the rule then quietly did nothing. Likewise, the mailbox of a rule or a signature always belongs to your account."
     ]
+  },
+  "0.38.0": {
+    "lead": "Photos from your Immich now go straight into a mail, as attachments or into the text, without downloading them first. And every picture in the text takes the size you give it.",
+    "sections": [
+      {
+        "title": "Attach from Immich",
+        "where": "New mail › Attach › From Immich",
+        "body": "Once your Immich is connected, the paperclip becomes a menu: “Choose files …” as before, or “From Immich …”. The dialog shows the timeline, “New in Immich”, your albums and search; you pick several photos at once. “For mail (JPEG, smaller)” is chosen to begin with, so no HEIC reaches the recipient and the mail stays small; with “Original instead of smaller” you attach the photo as it is in Immich, and anything larger than 25 MB is greyed out. The photos become attachments like files from your device, under their names from Immich."
+      },
+      {
+        "title": "Photos into the text",
+        "where": "New mail › Insert picture › From Immich",
+        "body": "The picture button in the toolbar offers “From Immich …” too. The chosen photos then stand at the cursor in the text, as JPEGs for mail, so every mail program shows them."
+      },
+      {
+        "title": "Pictures in the text at their size",
+        "where": "New mail › click a picture in the text",
+        "body": "Every picture in the text now has handles at its four corners. Drag them to make it larger or smaller; the proportions stay. This goes for photos from Immich as well as pictures from your device, pasted screenshots and pictures in your signature. The recipient sees the picture at the same size; the file itself stays as it is."
+      },
+      {
+        "title": "Connect Immich",
+        "where": "My account › Connections › Immich",
+        "body": "Everyone connects their own Immich account with an API key of their own. The card takes you straight to the key page of your Immich, names the rights needed and checks the key at once. The key stays sealed on the server and is never shown again; “Disconnect” deletes it."
+      },
+      {
+        "title": "For the operator",
+        "where": "Server › Connections › Immich",
+        "operator": true,
+        "body": "Immich is off out of the box. The operator enters the one address of the Immich, checks it and switches “Immich allowed” on. Under Server › Accounts they take the right “Immich allowed” from accounts that should not use it."
+      }
+    ],
+    "smallTitle": "Also",
+    "small": [
+      "The iPhone and iPad app already finds the ways to Immich on the server; the dialog comes there in a round of its own."
+    ]
   }
 }
