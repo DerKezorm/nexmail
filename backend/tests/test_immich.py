@@ -171,3 +171,29 @@ def test_mit_dem_konto_geht_seine_verbindung(nexmail: Any, immich: FakeImmich) -
         benutzerdienst.entfernen(db, person)
     assert nexmail.stored_link("member") == ""
     assert nexmail.client("operator").get(f"{BASIS}/admin").json()["connected"] == 0
+
+
+def test_waehrend_immich_gefragt_wird_haelt_nexmail_keine_datenbankverbindung(nexmail: Any, immich: FakeImmich) -> None:
+    """Live am 02.12.2026: Jede Anfrage hielt die Verbindung ihrer Anmeldung und wartete auf eine zweite für den Store.
+    Über den Proxy kommen die Vorschaubilder des Dialogs zu Dutzenden gleichzeitig; nexmails Pool (5 + 10) war voll,
+    alle warteten 30 s und scheiterten, und so lange stand der Rest von nexmail mit. Darum gilt: Während nexmail
+    Immich fragt (Vorschau, Liste, Übernehmen), ist keine Verbindung ausgeliehen."""
+    from app.db import engine
+
+    _oeffnen(nexmail, immich)
+    foto = _foto()
+    wer = _verbinden(nexmail, immich, foto)
+    gesehen: list[tuple[str, int]] = []
+
+    def messen(_handler: Any, pfad: str) -> bool:
+        if pfad.startswith("/api/assets/") or pfad.startswith("/api/timeline") or pfad.startswith("/api/search"):
+            gesehen.append((pfad, engine.pool.checkedout()))
+        return False
+
+    immich.misbehave = messen
+    assert wer.get(f"{BASIS}/assets/{foto.id}/thumbnail").status_code == 200
+    assert wer.get(f"{BASIS}/timeline").status_code == 200
+    assert _holen(wer, foto, "original", nexmail.target("member")).status_code == 201
+    assert gesehen, "Immich wurde nicht gefragt"
+    assert [pfad for pfad, ausgeliehen in gesehen if ausgeliehen] == [], gesehen
+

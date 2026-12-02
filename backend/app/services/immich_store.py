@@ -14,6 +14,12 @@ neben „Dateien wählen“ an der Büroklammer des Verfassen-Fensters.
   wie ``_entwurf_bauen`` und gibt der Seite die Anlage in der Form, die sie für eine selbst gewählte Datei baut:
   ``{"dateiname", "mime_typ", "inhalt_b64", "groesse"}``. Mit dem Entwurf geht sie denselben Weg hinaus wie jede
   andere Anlage, samt Prüfung, Grenze und Ablage in „Gesendet“.
+- ⚠️ **Keine Datenbankverbindung, während Immich gefragt wird.** nexmail hat einen festen Pool (5 + 10, anders als die
+  anderen nex-Apps mit ``NullPool``). Live am 02.12.2026 hielt jede Anfrage des Dialogs die Verbindung ihrer Anmeldung
+  und wartete auf eine zweite für den Store; die Vorschaubilder kommen über den Proxy zu Dutzenden gleichzeitig, der
+  Pool lief voll, alle warteten 30 s, und so lange stand ganz nexmail. Darum öffnet jede Methode hier eine kurze eigene
+  Sitzung und schreibt sofort fest (``commit`` ist leer), und ``routers/immich._wer`` gibt die Sitzung der Anmeldung
+  frei, bevor das Modul Immich fragt. ``test_immich`` misst das am Pool.
 - **Ort und Kameradaten:** Die Büroklammer schickt Dateien unverändert; ein Foto aus Immich auch (Entscheidung 6). Ob
   nexmail beim Anhängen den Ort aus Fotos nimmt, ist im Bauplan offen und eine eigene Frage, nicht die des Moduls.
 """
@@ -21,7 +27,8 @@ neben „Dateien wählen“ an der Büroklammer des Verfassen-Fensters.
 from __future__ import annotations
 
 import base64
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from fastapi import status
@@ -58,56 +65,76 @@ def grenze() -> int:
 
 
 class ImmichStore:
-    """``neximmich.Store`` innerhalb einer Sitzung."""
+    """``neximmich.Store`` mit einer kurzen Sitzung je Aufruf (siehe oben: keine Verbindung über die Wartezeit auf
+    Immich)."""
 
-    def __init__(self, db: Session) -> None:
-        self.db = db
+    def __init__(self, fabrik: Callable[[], Session] | None = None) -> None:
+        if fabrik is None:
+            from ..db import SessionLocal
+
+            fabrik = SessionLocal
+        self.fabrik = fabrik
+
+    @contextmanager
+    def _sitzung(self) -> Iterator[Session]:
+        with self.fabrik() as db:
+            yield db
 
     # --- Der Betreiber --------------------------------------------------------------------------------------------
 
-    def _wert(self, schluessel: str) -> str:
-        zeile = self.db.get(Einstellung, schluessel)
+    @staticmethod
+    def _wert(db: Session, schluessel: str) -> str:
+        zeile = db.get(Einstellung, schluessel)
         return zeile.wert if zeile is not None else ""
 
-    def _setzen(self, schluessel: str, wert: str) -> None:
-        zeile = self.db.get(Einstellung, schluessel)
+    @staticmethod
+    def _setzen(db: Session, schluessel: str, wert: str) -> None:
+        zeile = db.get(Einstellung, schluessel)
         if zeile is None:
-            self.db.add(Einstellung(schluessel=schluessel, wert=wert))
+            db.add(Einstellung(schluessel=schluessel, wert=wert))
         else:
             zeile.wert = wert
-        self.db.flush()
 
     def settings(self) -> neximmich.Settings:
-        return neximmich.Settings(address=self._wert(SCHLUESSEL_ADRESSE), allowed=self._wert(SCHLUESSEL_ERLAUBT) == "1")
+        with self._sitzung() as db:
+            return neximmich.Settings(address=self._wert(db, SCHLUESSEL_ADRESSE),
+                                      allowed=self._wert(db, SCHLUESSEL_ERLAUBT) == "1")
 
     def save_settings(self, settings: neximmich.Settings) -> None:
-        self._setzen(SCHLUESSEL_ADRESSE, settings.address)
-        self._setzen(SCHLUESSEL_ERLAUBT, "1" if settings.allowed else "0")
+        with self._sitzung() as db:
+            self._setzen(db, SCHLUESSEL_ADRESSE, settings.address)
+            self._setzen(db, SCHLUESSEL_ERLAUBT, "1" if settings.allowed else "0")
+            db.commit()
 
     def allowed(self, account: Any) -> bool:
-        return bool(self.db.scalar(select(Benutzer.immich_erlaubt).where(Benutzer.id == str(account))))
+        with self._sitzung() as db:
+            return bool(db.scalar(select(Benutzer.immich_erlaubt).where(Benutzer.id == str(account))))
 
     # --- Die Verbindung der Person --------------------------------------------------------------------------------
 
     def link(self, account: Any) -> str | None:
-        return self.db.scalar(select(ImmichVerbindung.versiegelt).where(ImmichVerbindung.benutzer_id == str(account)))
+        with self._sitzung() as db:
+            return db.scalar(select(ImmichVerbindung.versiegelt).where(ImmichVerbindung.benutzer_id == str(account)))
 
     def save_link(self, account: Any, sealed: str) -> None:
-        zeile = self.db.get(ImmichVerbindung, str(account))
-        if zeile is None:
-            self.db.add(ImmichVerbindung(benutzer_id=str(account), versiegelt=sealed))
-        else:
-            zeile.versiegelt = sealed
-        self.db.flush()
+        with self._sitzung() as db:
+            zeile = db.get(ImmichVerbindung, str(account))
+            if zeile is None:
+                db.add(ImmichVerbindung(benutzer_id=str(account), versiegelt=sealed))
+            else:
+                zeile.versiegelt = sealed
+            db.commit()
 
     def remove_link(self, account: Any) -> None:
-        zeile = self.db.get(ImmichVerbindung, str(account))
-        if zeile is not None:
-            self.db.delete(zeile)
-            self.db.flush()
+        with self._sitzung() as db:
+            zeile = db.get(ImmichVerbindung, str(account))
+            if zeile is not None:
+                db.delete(zeile)
+                db.commit()
 
     def links(self) -> int:
-        return int(self.db.scalar(select(func.count()).select_from(ImmichVerbindung)) or 0)
+        with self._sitzung() as db:
+            return int(db.scalar(select(func.count()).select_from(ImmichVerbindung)) or 0)
 
     def seal(self, account: Any, text: str) -> str:
         return verschluesseln(text, _kontext(account))
@@ -122,21 +149,23 @@ class ImmichStore:
         # nexmail hat keine Zone je Konto: die des Betreibers.
         from .zeit import zonenname_der_anwendung
 
-        return zonenname_der_anwendung(self.db)
+        with self._sitzung() as db:
+            return zonenname_der_anwendung(db)
 
     # --- Ein Foto anhängen ----------------------------------------------------------------------------------------
 
     def limit(self, viewer: neximmich.Viewer) -> int | None:
         return grenze()
 
-    def _postfach(self, viewer: neximmich.Viewer, target: dict[str, Any]) -> Konto:
+    def _postfach(self, viewer: neximmich.Viewer, target: dict[str, Any]) -> None:
         """Das Postfach des Entwurfs, nur ein eigenes; ein fremdes heißt wie eines, das es nicht gibt (wie
         ``konten.eines``)."""
         konto_id = str((target or {}).get("konto_id") or "")[:64]
-        konto = self.db.get(Konto, konto_id) if konto_id else None
-        if konto is None or konto.benutzer_id != str(viewer.id):
+        with self._sitzung() as db:
+            konto = db.get(Konto, konto_id) if konto_id else None
+            eigenes = konto is not None and konto.benutzer_id == str(viewer.id)
+        if not eigenes:
             raise MeldungHttp(status.HTTP_404_NOT_FOUND, "postfach_unbekannt")
-        return konto
 
     def admit(self, viewer: neximmich.Viewer, target: dict[str, Any], name: str, size: int | None) -> None:
         """Vor dem Holen: nur in den Entwurf eines eigenen Postfachs (B16). Die Grenze prüft das Modul selbst."""
@@ -160,19 +189,13 @@ class ImmichStore:
         }
 
     def commit(self) -> None:
-        self.db.commit()
+        # Jede Methode schreibt in ihrer eigenen Sitzung schon fest.
+        return None
 
 
-def store_fuer(db: Session) -> ImmichStore:
-    return ImmichStore(db)
-
-
-def anfrage_store() -> Iterator[ImmichStore]:
-    """Die Abhängigkeit der Wege des Moduls: ein Store über eine eigene Sitzung."""
-    from ..db import SessionLocal
-
-    with SessionLocal() as db:
-        yield ImmichStore(db)
+def anfrage_store() -> ImmichStore:
+    """Die Abhängigkeit der Wege des Moduls: ein Store, der für jeden Aufruf eine kurze Sitzung öffnet."""
+    return ImmichStore()
 
 
 def betrachter(person: Benutzer) -> neximmich.Viewer:

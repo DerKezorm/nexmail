@@ -19,7 +19,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
-from ..deps import angemeldet
+from ..deps import DbSession, angemeldet
 from ..models import Benutzer
 from ..services.immich_store import anfrage_store, betrachter
 from ..vendor.neximmich import api as immich_api
@@ -30,8 +30,14 @@ PRAEFIX = "/api/immich"
 APP_PRAEFIX = "/api/app/1/immich"
 
 
-def _wer(person: Annotated[Benutzer, Depends(angemeldet)]) -> Any:
-    return betrachter(person)
+def _wer(person: Annotated[Benutzer, Depends(angemeldet)], db: DbSession) -> Any:
+    """Wer fragt; danach gibt die Sitzung der Anmeldung ihre Verbindung frei (``commit``, ohne Verfall der Objekte).
+    ⚠️ Sonst hielte jede Anfrage sie, während das Modul auf Immich wartet, und Dutzende Vorschaubilder auf einmal
+    leerten nexmails Pool (live am 02.12.2026, siehe ``services/immich_store.py``). Dieselbe Sitzung hängt auch an
+    ``NUR_ANGEMELDET`` am Router; FastAPI gibt sie in einer Anfrage nur einmal aus."""
+    wer = betrachter(person)
+    db.commit()
+    return wer
 
 
 def browser_router() -> APIRouter:
