@@ -208,6 +208,10 @@ class Benutzer(Base):
     #: zugestimmt, dass sie bei einem KI-Anbieter landet. Der Betreiber hat
     #: dafür zusätzlich einen eigenen Riegel (``kidienst.fremde_post_erlaubt``).
     ki_fremde_post: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    #: Das Recht „Immich erlaubt“ (konten 1.3.0, Modul immich): an für jedes Konto, bis der Betreiber es
+    #: nimmt. Darüber steht der Schalter des Servers (``immich_allowed`` in den Einstellungen, ab Werk aus); ohne
+    #: ihn nützt das Recht nichts (Bauplan B2).
+    immich_erlaubt: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     #: Die Basisadresse, OpenAI-foermig. Mit Schraegstrich am Ende, damit
     #: ``urljoin`` daraus ``…/models`` und ``…/chat/completions`` macht.
     ki_url: Mapped[str] = mapped_column(String(500), default="")

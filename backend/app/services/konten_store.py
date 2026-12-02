@@ -217,7 +217,8 @@ class KontenStore:
             blocked_at=zeile.gesperrt_seit,
             deleted_at=zeile.geloescht_am,
             theme=zeile.theme or "",
-            rights=frozenset({"ai"} if zeile.ki_erlaubt else ()),
+            # konten 1.3.0: „Immich erlaubt“ (Modul immich) neben „KI erlaubt“.
+            rights=frozenset({"ai"} if zeile.ki_erlaubt else ()) | frozenset({"immich"} if zeile.immich_erlaubt else ()),
         )
 
     def count_accounts(self) -> int:
@@ -993,9 +994,10 @@ class KontenStore:
         raise NotImplementedError("nexmail has no storage limit per account (konten config.FEATURES)")
 
     def set_right(self, account_id: AccountId, right: str, allowed: bool) -> None:
-        if right != "ai":
+        spalte = {"ai": "ki_erlaubt", "immich": "immich_erlaubt"}.get(right)
+        if spalte is None:
             raise NotImplementedError(right)
-        self.db.execute(update(Benutzer).where(Benutzer.id == str(account_id)).values(ki_erlaubt=bool(allowed)))
+        self.db.execute(update(Benutzer).where(Benutzer.id == str(account_id)).values({spalte: bool(allowed)}))
         self._auffrischen(account_id)
 
     # --- konten 1.1.0: hell oder dunkel (``ThemeStore``) ------------------------------------------------------------
