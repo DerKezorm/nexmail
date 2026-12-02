@@ -1837,9 +1837,7 @@
     "nur_zwischenspeicher": "Subject and sender searched in full, message text only where it was already fetched.",
     "beim_anbieter": "Search on the server too",
     "laeuft": "Searching …",
-    "kuerzel": "Ctrl K",
-    "bereich_label": "Where to search",
-    "leeren": "Clear search"
+    "bereich_label": "Where to search"
   },
   "termin": {
     "ohne_titel": "Untitled event",

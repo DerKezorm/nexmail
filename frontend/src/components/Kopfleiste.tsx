@@ -12,8 +12,8 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AppWindow, Maximize2, PanelLeft, PanelRight, PenLine, RefreshCw } from 'lucide-react'
-import { Suchfeld } from './Suchfeld'
 import { Button, IconButton } from '../ds'
+import { SearchField } from '../vendor/nexui'
 import { naechsterLesemodus } from '../lib/lesemodus'
 import type { Lesemodus } from '../lib/lesemodus'
 
@@ -101,36 +101,38 @@ export function Kopfleiste({
         {schmal ? '' : t('aktion.neu')}
       </Button>
 
-      {/* ⚠️ **Das Suchfeld wie in nexnotes** (seit 23.11.2026, `Suchfeld`), mit
-          Kürzel; die Wahl, wo gesucht wird, steht rechts im Feld. */}
-      <Suchfeld
-        tasten
-        ohneKuerzel={schmal}
-        wert={suche}
-        aufWert={aufSuche}
-        platzhalter={t('suche.platzhalter')}
-        className="flex-1"
-        rechts={
-          !schmal && (
-            <select
-              value={bereich}
-              onChange={(e) => aufBereich(e.target.value as Suchbereich)}
-              aria-label={t('suche.bereich_label')}
-              className="shrink-0 cursor-pointer rounded-sm bg-transparent text-[12px] text-fg-3 outline-none hover:text-fg-1"
-            >
-              <option value="ordner" className="bg-surface-1 text-fg-1">
-                {t('suche.bereich.ordner')}
-              </option>
-              <option value="postfach" className="bg-surface-1 text-fg-1">
-                {t('suche.bereich.postfach')}
-              </option>
-              <option value="alle" className="bg-surface-1 text-fg-1">
-                {t('suche.bereich.alle')}
-              </option>
-            </select>
-          )
-        }
-      />
+      {/* ⚠️ **Das Suchfeld aller nex-Apps** (seit 02.12.2026 `SearchField` aus
+          ui 1.5.0, vorher nexmails `Suchfeld`), mit Strg+K und Strg+F; die Wahl,
+          wo gesucht wird, steht rechts im Feld. */}
+      <div className="flex min-w-0 flex-1">
+        <SearchField
+          shortcut={['k', 'f']}
+          size="sm"
+          value={suche}
+          onValue={aufSuche}
+          label={t('suche.platzhalter')}
+          end={
+            !schmal && (
+              <select
+                value={bereich}
+                onChange={(e) => aufBereich(e.target.value as Suchbereich)}
+                aria-label={t('suche.bereich_label')}
+                className="shrink-0 cursor-pointer rounded-sm bg-transparent text-[12px] text-fg-3 outline-none hover:text-fg-1"
+              >
+                <option value="ordner" className="bg-surface-1 text-fg-1">
+                  {t('suche.bereich.ordner')}
+                </option>
+                <option value="postfach" className="bg-surface-1 text-fg-1">
+                  {t('suche.bereich.postfach')}
+                </option>
+                <option value="alle" className="bg-surface-1 text-fg-1">
+                  {t('suche.bereich.alle')}
+                </option>
+              </select>
+            )
+          }
+        />
+      </div>
 
       {/* Ein Knopf, drei Modi, reihum. Symbol und Name sagen, was GERADE
           gilt, und der Name nennt dazu, was ein Klick daraus macht. Ohne den

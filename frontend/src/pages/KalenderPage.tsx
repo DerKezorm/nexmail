@@ -75,7 +75,7 @@ import { Kalendereinfuhr } from '../components/Kalendereinfuhr'
 import { Konfliktfenster } from '../components/Konfliktfenster'
 import { Kalenderfenster } from '../components/Kalenderfenster'
 import type { Ansichtsrahmen } from '../components/Ansichtsleiste'
-import { Suchfeld } from '../components/Suchfeld'
+import { SearchField } from '../vendor/nexui'
 import { Aktionsblatt } from '../components/Aktionsblatt'
 import { Kontextmenue } from '../components/Kontextmenue'
 import type { MenueEintrag } from '../components/Kontextmenue'
@@ -793,12 +793,12 @@ export function KalenderPage({ rahmen }: SeitenProps) {
         /* ⚠️ Sucht über alle sichtbaren Kalender; deshalb oben, nicht in der
            Kalenderspalte, wo es aussähe, als gehörte es zu einem davon. */
         suche: (
-          <Suchfeld
-            wert={wort}
-            aufWert={setWort}
-            platzhalter={t('kalender.suchen')}
-            tasten
-            className="w-full"
+          <SearchField
+            shortcut={['k', 'f']}
+            size="sm"
+            value={wort}
+            onValue={setWort}
+            label={t('kalender.suchen')}
           />
         ),
       })
@@ -1434,19 +1434,13 @@ function KalenderSchmal({
           )}
         </div>
         {(suchtSichtbar || wort) && (
-          <div className="relative mt-2 px-1.5">
-            <Search
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-fg-4"
-            />
-            <input
-              type="search"
-              value={wort}
+          <div className="mt-2 px-1.5">
+            <SearchField
+              size="sm"
               autoFocus
-              onChange={(e) => aufWort(e.target.value)}
-              placeholder={t('kalender.suchen')}
-              aria-label={t('kalender.suchen')}
-              className="fokusrahmen h-[var(--control-h-sm)] w-full rounded-md border border-line bg-surface-3 pr-2 pl-8 text-[14px] text-fg-1 outline-none placeholder:text-fg-4 focus:border-accent"
+              value={wort}
+              onValue={aufWort}
+              label={t('kalender.suchen')}
             />
           </div>
         )}

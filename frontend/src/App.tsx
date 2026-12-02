@@ -1587,7 +1587,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
   }, [betroffene, handeln, mehrfach.length, menue, t, verfassen.offen, mitLesebereich, lesemodus, geoeffnet, ansicht, nachrichten, schmal])
 
   /* ⚠️ **Strg+Umschalt+P, nicht mehr Strg+K** (seit 23.11.2026): Strg+K springt
-     in allen nex-Apps in die Suche (`Suchfeld`); die Palette nimmt das Kürzel,
+     in allen nex-Apps in die Suche (`SearchField`); die Palette nimmt das Kürzel,
      das man aus Editoren kennt.
      ⚠️ **Eigener Zuhörer, und auch in Eingabefeldern.** Das Kürzel ist kein Zeichen,
      und wer gerade im Suchfeld steht, will genauso weiter. Ein offenes Fenster

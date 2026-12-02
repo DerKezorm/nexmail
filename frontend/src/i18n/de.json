@@ -1837,9 +1837,7 @@
     "nur_zwischenspeicher": "Betreff und Absender vollständig durchsucht, im Text nur, was schon geholt wurde.",
     "beim_anbieter": "Auch beim Anbieter suchen",
     "laeuft": "Wird gesucht …",
-    "kuerzel": "Strg K",
-    "bereich_label": "Wo gesucht wird",
-    "leeren": "Suche leeren"
+    "bereich_label": "Wo gesucht wird"
   },
   "termin": {
     "ohne_titel": "Termin ohne Titel",

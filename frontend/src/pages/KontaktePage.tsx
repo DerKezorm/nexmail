@@ -29,7 +29,7 @@ import { ApiFehler, api } from '../api/client'
 import { Badge, Button, Checkbox, EmptyState, IconButton, Input, Select } from '../ds'
 import { Buchfenster } from '../components/Buchfenster'
 import type { Ansichtsrahmen } from '../components/Ansichtsleiste'
-import { Suchfeld } from '../components/Suchfeld'
+import { SearchField } from '../vendor/nexui'
 import { Kontaktkonflikt } from '../components/Kontaktkonflikt'
 import type { Kontaktfassung } from '../components/Kontaktkonflikt'
 import { useNachfrage } from '../components/Nachfrage'
@@ -751,13 +751,12 @@ export function KontaktePage({ rahmen }: SeitenProps) {
           </Button>
         ),
         suche: (
-          <Suchfeld
-            wert={suche}
-            aufWert={setSuche}
-            platzhalter={t('kontakte.suchen')}
-            tasten
-            ohneKuerzel={rahmen.schmal}
-            className="w-full"
+          <SearchField
+            shortcut={['k', 'f']}
+            size="sm"
+            value={suche}
+            onValue={setSuche}
+            label={t('kontakte.suchen')}
           />
         ),
       })}

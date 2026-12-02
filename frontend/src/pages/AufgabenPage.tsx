@@ -47,7 +47,7 @@ import type { Ansichtsrahmen } from '../components/Ansichtsleiste'
 import { api } from '../api/client'
 import type { Konto } from '../daten/typen'
 import { Button, EmptyState, IconButton } from '../ds'
-import { Suchfeld } from '../components/Suchfeld'
+import { SearchField } from '../vendor/nexui'
 import { NextasksAufgabe } from '../components/NextasksAufgabe'
 import {
   fernaufgaben,
@@ -603,13 +603,12 @@ export function AufgabenPage({ rahmen, konten, aufMail, aufAenderung }: Props) {
                 </Button>
               ),
               suche: (
-                <Suchfeld
-                  wert={suche}
-                  aufWert={setSuche}
-                  platzhalter={t('nextasks.suchen')}
-                  tasten
-                  ohneKuerzel={rahmen.schmal}
-                  className="w-full"
+                <SearchField
+                  shortcut={['k', 'f']}
+                  size="sm"
+                  value={suche}
+                  onValue={setSuche}
+                  label={t('nextasks.suchen')}
                 />
               ),
             }
