@@ -196,16 +196,26 @@ def test_allen_antworten_nimmt_alle_mit_ausser_mir():
 
 
 @pytest.mark.parametrize(
-    "betreff,erwartet",
+    "sprache,betreff,erwartet",
     [
-        ("Wochenende", "AW: Wochenende"),
-        ("AW: Wochenende", "AW: Wochenende"),
-        ("Re: Wochenende", "AW: Wochenende"),
-        ("WG: AW: Wochenende", "AW: Wochenende"),
+        ("de", "Wochenende", "AW: Wochenende"),
+        ("de", "AW: Wochenende", "AW: Wochenende"),
+        ("de", "Re: Wochenende", "AW: Wochenende"),
+        ("de", "WG: AW: Wochenende", "AW: Wochenende"),
+        ("en", "Wochenende", "Re: Wochenende"),
+        ("en", "AW: Wochenende", "Re: Wochenende"),
+        ("en", "Fwd: Re: Wochenende", "Re: Wochenende"),
     ],
 )
-def test_antwortbetreff_verdoppelt_nichts(betreff, erwartet):
-    assert verfassen.antwort_betreff(betreff) == erwartet
+def test_antwortbetreff_verdoppelt_nichts(sprache, betreff, erwartet):
+    assert verfassen.antwort_betreff(betreff, sprache) == erwartet
+
+
+@pytest.mark.parametrize(
+    "sprache,erwartet", [("de", "WG: Wochenende"), ("en", "Fwd: Wochenende")]
+)
+def test_weiterleitungsbetreff_in_der_sprache(sprache, erwartet):
+    assert verfassen.weiterleitung_betreff("AW: Wochenende", sprache) == erwartet
 
 
 def test_kette_waechst_und_wird_nicht_ersetzt():
@@ -248,8 +258,9 @@ def test_zitat_wird_bereinigt():
 
 
 def test_weiterleitung_traegt_den_kopfblock():
-    html = verfassen.weiterleitung_html(_eingehend())
+    html = verfassen.weiterleitung_html(_eingehend(), "de")
     assert "Weitergeleitete Nachricht" in html
+    assert "<b>Von:</b>" in html and "<b>Betreff:</b>" in html
     assert "anja@example.org" in html
     assert "Wochenende am See" in html
 
@@ -504,6 +515,40 @@ def original_im_posteingang(db, postausgang):
         .one()
     )
     return konto, smtp, nachricht
+
+
+@pytest.mark.parametrize(
+    "koepfe,betreff,weiter,schrieb,trennzeile,von",
+    [
+        ({"X-Nex-Sprache": "en"}, "Re: Rechnung Mai", "Fwd: Rechnung Mai", "wrote:",
+         "---------- Forwarded message ----------", "<b>From:</b>"),
+        ({"X-Nex-Sprache": "de"}, "AW: Rechnung Mai", "WG: Rechnung Mai", "schrieb",
+         "---------- Weitergeleitete Nachricht ----------", "<b>Von:</b>"),
+        # Englische Oberfläche, deutscher Browser: Die Oberfläche gilt.
+        ({"X-Nex-Sprache": "en", "Accept-Language": "de-DE,de;q=0.9"}, "Re: Rechnung Mai", "Fwd: Rechnung Mai",
+         "wrote:", "---------- Forwarded message ----------", "<b>From:</b>"),
+    ],
+)
+def test_antworten_und_weiterleiten_in_der_sprache_der_oberflaeche(
+    klient, original_im_posteingang, koepfe, betreff, weiter, schrieb, trennzeile, von
+):
+    """Issue #27: Was nexmail über das Zitat schreibt, geht an Fremde hinaus.
+    Bis 0.37.2 stand es auch bei englischer Oberfläche auf Deutsch."""
+    _, _, nachricht = original_im_posteingang
+
+    for art in ("antwort", "allen"):
+        antwort = klient.get(f"/api/verfassen/vorlage/{nachricht.id}?art={art}", headers=koepfe)
+        assert antwort.status_code == 200, antwort.text
+        vorlage = antwort.json()
+        assert vorlage["betreff"] == betreff
+        assert schrieb in vorlage["html"], vorlage["html"][:200]
+
+    vorlage = klient.get(f"/api/verfassen/vorlage/{nachricht.id}?art=weiter", headers=koepfe).json()
+    assert vorlage["betreff"] == weiter
+    assert trennzeile in vorlage["html"]
+    assert von in vorlage["html"]
+    andere = [z for z in verfassen.TRENNZEILEN if z != trennzeile]
+    assert not any(z in vorlage["html"] for z in andere)
 
 
 def test_anhang_vorlage_traegt_die_rohe_mail(klient, original_im_posteingang):
@@ -779,15 +824,18 @@ def test_die_trennzeile_ist_ein_vertrag_mit_der_oberflaeche():
     Verschiebung gemeldet hat — genau dafür steht er da."""
     from pathlib import Path
 
-    marke = "---------- Weitergeleitete Nachricht ----------"
-    assert marke in verfassen.weiterleitung_html(_eingehend())
-
-    quelle = Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "eigenerteil.ts"
-    assert marke in quelle.read_text(encoding="utf-8"), (
-        "Die Marke in eigenerteil.ts weicht vom Server ab — die "
-        "Anhang-Erinnerung saehe den weitergeleiteten Text als eigenen, und "
-        "der KI-Knopf schickte ihn mit hinaus."
+    quelle = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "eigenerteil.ts").read_text(
+        encoding="utf-8"
     )
+    assert "---------- Weitergeleitete Nachricht ----------" in verfassen.TRENNZEILEN
+    assert "---------- Forwarded message ----------" in verfassen.TRENNZEILEN
+    for sprache, marke in zip(("de", "en"), verfassen.TRENNZEILEN, strict=True):
+        assert marke in verfassen.weiterleitung_html(_eingehend(), sprache)
+        assert marke in quelle, (
+            f"Die Marke ({sprache}) in eigenerteil.ts weicht vom Server ab — die "
+            "Anhang-Erinnerung saehe den weitergeleiteten Text als eigenen, und "
+            "der KI-Knopf schickte ihn mit hinaus."
+        )
 
 
 # --- Absender-Aliasse ----------------------------------------------------- #

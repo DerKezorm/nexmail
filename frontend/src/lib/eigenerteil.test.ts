@@ -21,6 +21,12 @@ describe('zitatBeginn', () => {
     expect(zitatBeginn(html)).toBe(html.indexOf('----------'))
   })
 
+  it('findet die englische Weiterleitungszeile (Issue #27)', () => {
+    const html = '<p>Have a look</p><p>---------- Forwarded message ----------</p><div><b>From:</b> x</div>'
+    expect(zitatBeginn(html)).toBe(html.indexOf('----------'))
+    expect(eigenesHtml(html)).not.toContain('From:')
+  })
+
   it('nimmt die FRÜHERE der beiden Marken — in beiden Reihenfolgen', () => {
     /* ⚠️ **Beide Richtungen, und das ist keine Gründlichkeit, sondern Pflicht.**
        Der erste Anlauf prüfte nur den Fall, in dem die Weiterleitungszeile vor

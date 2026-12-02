@@ -489,18 +489,22 @@ def test_ein_unerreichbares_postfach_gibt_keinen_500(klient, db, monkeypatch):
     db.commit()
 
     def abgewiesen(*_a, **_k):
-        raise imapdienst.Verbindungsfehler(
-            imapdienst.Fehlerart.ANMELDUNG,
-            "Benutzername oder Passwort wurde abgewiesen.",
-            "AUTHENTICATIONFAILED",
-        )
+        raise imapdienst._anmeldefehler("")  # noqa: SLF001
 
     monkeypatch.setattr(imapdienst, "verbinden", abgewiesen)
 
-    antwort = klient.post(f"/api/nachrichten/{nachricht.id}/flags", json={"markiert": True})
+    antwort = klient.post(
+        f"/api/nachrichten/{nachricht.id}/flags", json={"markiert": True}, headers={"X-Nex-Sprache": "de"}
+    )
 
     assert antwort.status_code == 502, f"Erwartet 502, bekommen {antwort.status_code}."
     assert "abgewiesen" in antwort.json()["detail"], "Die Meldung sagt nicht, was los ist."
+
+    # Issue #27: Der Satz folgt der Sprache der Oberfläche, ohne Angabe Englisch.
+    for koepfe in ({"X-Nex-Sprache": "en"}, {}):
+        antwort = klient.post(f"/api/nachrichten/{nachricht.id}/flags", json={"markiert": True}, headers=koepfe)
+        assert antwort.status_code == 502
+        assert antwort.json()["detail"] == "The user name or password was rejected.", koepfe
 
 
 # --- Zielordner im Hintergrund (22.11.2026) ------------------------------- #

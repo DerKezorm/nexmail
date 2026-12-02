@@ -105,7 +105,7 @@ def welt(klient, db, monkeypatch):
     def verbinden(name, *a, **k):
         kennung = "ka" if ".ka." in name else "kb"
         if kennung in w.gesperrt:
-            raise imapdienst.Verbindungsfehler(art="netz", text="Server not reachable.")
+            raise imapdienst.Verbindungsfehler(art="netz", kennung="Server not reachable.")
         return w.server[kennung]
 
     monkeypatch.setattr(kontendienst, "passwoerter_lesen", lambda k: ("pw", "pw"))

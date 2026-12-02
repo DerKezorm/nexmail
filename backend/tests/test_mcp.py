@@ -179,8 +179,34 @@ def test_eine_antwort_als_entwurf_zitiert_und_haengt_an_die_kette(app, monkeypat
     assert not antwort["isError"], antwort
     entwurf = abgelegt[0]
     assert entwurf.an == ["kim@example.com"] and entwurf.in_reply_to == "<frage@example.com>"
-    assert entwurf.betreff == "AW: Frage" and "Ja, gern." in entwurf.html and "Geht morgen?" in entwurf.html
+    # Ohne eigene Sprache am Konto: Englisch (Issue #27, wie die Mails an das Konto).
+    assert entwurf.betreff == "Re: Frage" and "wrote:" in entwurf.html and "Ja, gern." in entwurf.html and "Geht morgen?" in entwurf.html
 
+
+
+def test_eine_antwort_als_entwurf_schreibt_in_der_sprache_des_kontos(app, monkeypatch):
+    """Issue #27: Hier fragt keine Oberfläche; es gilt die Sprache des Kontos wie bei den Mails an es."""
+    from app.routers import verfassen as verfassen_router
+    from app.services import entwuerfe
+    from app.services import konten_store
+    from app.vendor import nexkonten
+
+    roh = (
+        b"From: Kim <kim@example.com>\r\nTo: owner@example.com\r\nSubject: Frage\r\n"
+        b"Message-ID: <frage@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nGeht morgen?\r\n"
+    )
+    monkeypatch.setattr(verfassen_router, "_roh", lambda db, konto, nachricht: roh)
+    abgelegt: list[Any] = []
+    monkeypatch.setattr(entwuerfe, "ablegen", lambda db, konto, entwurf, ersetzt=None: abgelegt.append(entwurf) or 3)
+    with SessionLocal() as db:
+        besitzer = db.get(Nachricht, app.mail["owner"]).benutzer_id
+        nexkonten.profiles.change_language(konten_store.store_fuer(db), besitzer, "de")
+        db.commit()
+    geheim = _schluessel(app, "draft")
+    antwort = call(app, geheim, "draft_reply", {"message_id": app.mail["owner"], "text": "Ja, gern."})
+    assert not antwort["isError"], antwort
+    assert abgelegt[0].betreff == "AW: Frage"
+    assert "schrieb" in abgelegt[0].html and "wrote:" not in abgelegt[0].html
 
 # --- aendern -----------------------------------------------------------------------------------------------------------
 

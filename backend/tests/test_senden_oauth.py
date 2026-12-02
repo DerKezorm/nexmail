@@ -123,7 +123,8 @@ def test_eine_abgelaufene_zustimmung_setzt_beim_senden_den_banner(db, konto, zug
     db.refresh(konto)
     db.refresh(zeile)
     assert konto.stoerung == "anmeldung"
-    assert "neu verbinden" in zeile.letzter_fehler
+    # Im Hintergrund fragt keine Oberfläche: Der Satz steht englisch da (Issue #27).
+    assert "Reconnect it" in zeile.letzter_fehler
 
 
 # --- Umstellen ------------------------------------------------------------- #

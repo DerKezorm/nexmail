@@ -1098,7 +1098,7 @@ def test_abgewiesene_zugangsdaten_setzen_die_stoerungsmarke(klient, db, monkeypa
 
     def abgewiesen(*a, **k):
         raise imapdienst.Verbindungsfehler(
-            art=imapdienst.Fehlerart.ANMELDUNG, text="Anmeldung fehlgeschlagen.", roh="AUTHENTICATIONFAILED"
+            art=imapdienst.Fehlerart.ANMELDUNG, kennung="Anmeldung fehlgeschlagen.", roh="AUTHENTICATIONFAILED"
         )
 
     monkeypatch.setattr(imapdienst, "verbinden", abgewiesen)
@@ -1175,7 +1175,7 @@ def test_ein_toter_server_loescht_die_marke_nicht(klient, db, monkeypatch):
 
     def unerreichbar(*a, **k):
         raise imapdienst.Verbindungsfehler(
-            art=imapdienst.Fehlerart.NICHT_ERREICHBAR, text="Der Server antwortet nicht.", roh=""
+            art=imapdienst.Fehlerart.NICHT_ERREICHBAR, kennung="Der Server antwortet nicht.", roh=""
         )
 
     monkeypatch.setattr(imapdienst, "verbinden", unerreichbar)

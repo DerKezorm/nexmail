@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from imapclient import IMAPClient
 from imapclient.exceptions import IMAPClientError, LoginError
 
+from .. import anfragesprache
+
 logger = logging.getLogger("nexmail.imap")
 
 #: Kurz genug, dass niemand vor einem hängenden Formular sitzt.
@@ -62,11 +64,109 @@ class Fehlerart:
     INTERN = "intern"
 
 
+#: Die Sätze der Verbindungsfehler, je Kennung in jeder Sprache des Servers.
+#:
+#: ⚠️ **Bis 0.37.2 standen sie fest auf Deutsch** (Issue #27): Wer die
+#: Oberfläche auf Englisch hatte, las beim Verbindungstest „Benutzername oder
+#: Passwort wurde abgewiesen.“ Der Server baut sie selbst, weil die iPhone-App
+#: bei 502 einen ganzen Satz erwartet statt einer Kennung; die Sprache kommt aus
+#: der Anfrage (``anfragesprache``), ohne Anfrage Englisch. Werte stehen als
+#: ``{name}`` darin und kommen aus ``Verbindungsfehler.werte``.
+SAETZE: dict[str, dict[str, str]] = {
+    "server_unbekannt": {
+        "de": "Der Server „{server}“ wurde nicht gefunden. Stimmt die Adresse?",
+        "en": "The server “{server}” could not be found. Is the address right?",
+    },
+    "verschluesselung": {
+        "de": "Auf Port {port} antwortet etwas, aber nicht in der erwarteten "
+        "Verschlüsselung. Meist ist SSL/TLS und STARTTLS vertauscht.",
+        "en": "Something answers on port {port}, but not with the expected "
+        "encryption. Usually SSL/TLS and STARTTLS are swapped.",
+    },
+    "keine_antwort": {
+        "de": "„{server}“ antwortet auf Port {port} nicht. Blockiert eine "
+        "Firewall, oder ist der Port ein anderer?",
+        "en": "“{server}” does not answer on port {port}. Is a firewall "
+        "blocking it, or is it a different port?",
+    },
+    "verbindung_abgelehnt": {
+        "de": "„{server}“ nimmt auf Port {port} keine Verbindung an.",
+        "en": "“{server}” does not accept connections on port {port}.",
+    },
+    "intern": {
+        "de": "Fehler in nexmail selbst, nicht beim Server. Die Einzelheiten "
+        "stehen im Protokoll des Containers.",
+        "en": "An error in nexmail itself, not at the server. The details are "
+        "in the container log.",
+    },
+    "unerwartet": {
+        "de": "Unerwartete Antwort des Servers.",
+        "en": "Unexpected answer from the server.",
+    },
+    "anmeldung_abgewiesen": {
+        "de": "Benutzername oder Passwort wurde abgewiesen.",
+        "en": "The user name or password was rejected.",
+    },
+    "anmeldung_app_passwort": {
+        "de": "Benutzername oder Passwort wurde abgewiesen. Dieser Anbieter "
+        "lässt fremde Programme **nur mit einem app-spezifischen Passwort** "
+        "herein — ein normales Kontopasswort weist er mit genau dieser Meldung "
+        "ab. Erzeuge eines auf {wo} und trage es hier ein.",
+        "en": "The user name or password was rejected. This provider only lets "
+        "other apps in **with an app-specific password**; it rejects a normal "
+        "account password with exactly this message. Create one at {wo} and "
+        "enter it here.",
+    },
+    "ordnerliste_unlesbar": {
+        "de": "Die Ordnerliste ließ sich nicht lesen.",
+        "en": "The folder list could not be read.",
+    },
+    "zustimmung_fehlt": {
+        "de": "Die Zustimmung zu diesem Konto fehlt.",
+        "en": "Consent for this account is missing.",
+    },
+    "anmeldedienst_stumm": {
+        "de": "Der Anmeldedienst des Anbieters antwortet gerade nicht.",
+        "en": "The provider's sign-in service is not answering right now.",
+    },
+    "zustimmung_ungueltig": {
+        "de": "Die Zustimmung zu diesem Konto gilt nicht mehr. Unter "
+        "Mein Konto › Sicherheit neu verbinden.",
+        "en": "Consent for this account is no longer valid. Reconnect it under "
+        "My account › Security.",
+    },
+    "aenderung_abgelehnt": {
+        "de": "Der Mailserver hat die Änderung nicht angenommen. Versuch es noch einmal.",
+        "en": "The mail server did not accept the change. Please try again.",
+    },
+    "passwort_neu_eingeben": {
+        "de": "Für eine andere Serveradresse nimmt nexmail das gespeicherte "
+        "Passwort nicht mit. Bitte das Passwort neu eingeben.",
+        "en": "nexmail does not send the saved password to a different server "
+        "address. Please enter the password again.",
+    },
+}
+
+
+def satz(kennung: str, sprache: str | None = None, **werte: object) -> str:
+    """Der Satz zu einer Kennung in ``sprache`` (ohne: die der Anfrage).
+
+    Eine Kennung, die ``SAETZE`` nicht kennt, kommt unverändert zurück: So
+    bleiben Fehler lesbar, die Tests mit einem fertigen Satz bauen.
+    """
+    texte = SAETZE.get(kennung)
+    if texte is None:
+        return kennung
+    vorlage = texte.get(sprache or anfragesprache.aktuell()) or texte[anfragesprache.STANDARD]
+    return vorlage.format(**werte)
+
+
 @dataclass
 class Verbindungsfehler(Exception):
     art: str
-    #: Ein Satz, der sagt, was zu tun ist - nicht, was schiefging.
-    text: str
+    #: Welcher Satz aus ``SAETZE``: einer, der sagt, was zu tun ist - nicht,
+    #: was schiefging. Den Satz selbst gibt ``text`` in der Sprache der Anfrage.
+    kennung: str
     #: Die Meldung des Servers, falls es eine gab. Fuer das Protokoll.
     roh: str = ""
     #: ⚠️ **Wahr nur, wenn ein Neuversuch sicher nichts aendert**: eine
@@ -74,6 +174,16 @@ class Verbindungsfehler(Exception):
     #: (``anmeldewache``). Eine Absage des Mailservers selbst ist das nie: Am
     #: 01.12.2026 wies All-Inkl waehrend einer Stoerung richtige Passwoerter ab.
     endgueltig: bool = False
+    #: Was in den Satz gehört (``server``, ``port``, ``wo``).
+    werte: dict[str, object] = field(default_factory=dict)
+
+    def satz(self, sprache: str | None = None) -> str:
+        return satz(self.kennung, sprache, **self.werte)
+
+    @property
+    def text(self) -> str:
+        """Der Satz in der Sprache der laufenden Anfrage."""
+        return self.satz()
 
     def __str__(self) -> str:
         return self.text
@@ -84,30 +194,16 @@ def _deuten(fehler: Exception, server: str, port: int) -> Verbindungsfehler:
     roh = f"{type(fehler).__name__}: {fehler}"
 
     if isinstance(fehler, socket.gaierror):
-        return Verbindungsfehler(
-            Fehlerart.NICHT_ERREICHBAR,
-            f"Der Server „{server}“ wurde nicht gefunden. Stimmt die Adresse?",
-            roh,
-        )
+        return Verbindungsfehler(Fehlerart.NICHT_ERREICHBAR, "server_unbekannt", roh, werte={"server": server})
     if isinstance(fehler, ssl.SSLError):
-        return Verbindungsfehler(
-            Fehlerart.VERSCHLUESSELUNG,
-            f"Auf Port {port} antwortet etwas, aber nicht in der erwarteten "
-            "Verschlüsselung. Meist ist SSL/TLS und STARTTLS vertauscht.",
-            roh,
-        )
+        return Verbindungsfehler(Fehlerart.VERSCHLUESSELUNG, "verschluesselung", roh, werte={"port": port})
     if isinstance(fehler, (socket.timeout, TimeoutError)):
         return Verbindungsfehler(
-            Fehlerart.KEINE_ANTWORT,
-            f"„{server}“ antwortet auf Port {port} nicht. Blockiert eine "
-            "Firewall, oder ist der Port ein anderer?",
-            roh,
+            Fehlerart.KEINE_ANTWORT, "keine_antwort", roh, werte={"server": server, "port": port}
         )
     if isinstance(fehler, (ConnectionRefusedError, OSError)):
         return Verbindungsfehler(
-            Fehlerart.KEINE_ANTWORT,
-            f"„{server}“ nimmt auf Port {port} keine Verbindung an.",
-            roh,
+            Fehlerart.KEINE_ANTWORT, "verbindung_abgelehnt", roh, werte={"server": server, "port": port}
         )
     # ⚠️ **Hier landet auch, was gar nichts mit dem Server zu tun hat** - etwa
     # eine Bibliothek, die zur laufenden Python-Fassung nicht passt. Genau das
@@ -117,26 +213,15 @@ def _deuten(fehler: Exception, server: str, port: int) -> Verbindungsfehler:
     # Haus liegt. Deshalb wird hier unterschieden.
     if not isinstance(fehler, (OSError, IMAPClientError, imaplib.IMAP4.error, smtplib.SMTPException)):
         logger.error("Internal error while connecting to %s:%s - %s", server, port, roh)
-        return Verbindungsfehler(
-            Fehlerart.INTERN,
-            "Fehler in nexmail selbst, nicht beim Server. Die Einzelheiten "
-            "stehen im Protokoll des Containers.",
-            roh,
-        )
-    return Verbindungsfehler(Fehlerart.UNERWARTET, "Unerwartete Antwort des Servers.", roh)
+        return Verbindungsfehler(Fehlerart.INTERN, "intern", roh)
+    return Verbindungsfehler(Fehlerart.UNERWARTET, "unerwartet", roh)
 
 
 def _anmeldefehler(app_passwort_wo: str) -> Verbindungsfehler:
     """⚠️ Der teuerste Fall, deshalb mit Wegbeschreibung."""
-    text = "Benutzername oder Passwort wurde abgewiesen."
     if app_passwort_wo:
-        text += (
-            f" Dieser Anbieter lässt fremde Programme **nur mit einem "
-            f"app-spezifischen Passwort** herein — ein normales Kontopasswort "
-            f"weist er mit genau dieser Meldung ab. Erzeuge eines auf "
-            f"{app_passwort_wo} und trage es hier ein."
-        )
-    return Verbindungsfehler(Fehlerart.ANMELDUNG, text)
+        return Verbindungsfehler(Fehlerart.ANMELDUNG, "anmeldung_app_passwort", werte={"wo": app_passwort_wo})
+    return Verbindungsfehler(Fehlerart.ANMELDUNG, "anmeldung_abgewiesen")
 
 
 def verbinden(
@@ -341,7 +426,7 @@ def ordner_lesen(klient: IMAPClient) -> list[Ordnerangabe]:
     except IMAPClientError as fehler:
         raise Verbindungsfehler(
             Fehlerart.UNERWARTET,
-            "Die Ordnerliste ließ sich nicht lesen.",
+            "ordnerliste_unlesbar",
             str(fehler),
         ) from fehler
     except OSError as fehler:
@@ -354,7 +439,7 @@ def ordner_lesen(klient: IMAPClient) -> list[Ordnerangabe]:
         # ``socket.timeout`` sind beide ``OSError``.
         raise Verbindungsfehler(
             Fehlerart.KEINE_ANTWORT,
-            "Die Ordnerliste ließ sich nicht lesen.",
+            "ordnerliste_unlesbar",
             f"{type(fehler).__name__}: {fehler}",
         ) from fehler
 
@@ -487,7 +572,7 @@ def zugriffstoken_fuer_konto(db, konto) -> str:
         zugang = db.get(OauthZugang, konto.oauth_zugang_id)
         if zugang is None:
             raise Verbindungsfehler(
-                Fehlerart.ANMELDUNG, "Die Zustimmung zu diesem Konto fehlt.", endgueltig=True
+                Fehlerart.ANMELDUNG, "zustimmung_fehlt", endgueltig=True
             )
         # ⚠️ **Eine abgelaufene Zustimmung ist eine abgewiesene Anmeldung,
         # kein Programmfehler.** Jeder Weg zum Postfach kennt als erwarteten
@@ -503,13 +588,12 @@ def zugriffstoken_fuer_konto(db, konto) -> str:
             if str(f) == "oauth_nicht_erreichbar":
                 raise Verbindungsfehler(
                     Fehlerart.NICHT_ERREICHBAR,
-                    "Der Anmeldedienst des Anbieters antwortet gerade nicht.",
+                    "anmeldedienst_stumm",
                     str(f),
                 ) from f
             raise Verbindungsfehler(
                 Fehlerart.ANMELDUNG,
-                "Die Zustimmung zu diesem Konto gilt nicht mehr. Unter "
-                "Mein Konto › Sicherheit neu verbinden.",
+                "zustimmung_ungueltig",
                 str(f),
                 endgueltig=True,
             ) from f

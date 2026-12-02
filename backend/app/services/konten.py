@@ -10,6 +10,7 @@ ist gut: Ein Zugang in einer compose-Datei steht im Klartext in
 
 from __future__ import annotations
 
+import contextvars
 import logging
 from dataclasses import dataclass
 
@@ -480,8 +481,11 @@ def pruefen(daten: Zugangsdaten, app_passwort_wo: str = "", token: str = "") -> 
     pool = cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="nexmail-pruefen")
     ende = time.monotonic() + PRUEF_ZEITGRENZE
     try:
-        imap_zukunft = pool.submit(_imap_teil, daten, app_passwort_wo, token)
-        smtp_zukunft = pool.submit(_smtp_teil, daten, app_passwort_wo, token)
+        # ⚠️ **Je Teil eine Kopie des Kontexts:** Ein Faden des Pools erbt ihn
+        # nicht, und ohne ihn sprächen die Sätze Englisch statt der Sprache der
+        # Oberfläche (``anfragesprache``, Issue #27).
+        imap_zukunft = pool.submit(contextvars.copy_context().run, _imap_teil, daten, app_passwort_wo, token)
+        smtp_zukunft = pool.submit(contextvars.copy_context().run, _smtp_teil, daten, app_passwort_wo, token)
         try:
             imap_befund, ordner, koennen = imap_zukunft.result(timeout=max(0.0, ende - time.monotonic()))
         except cf.TimeoutError:

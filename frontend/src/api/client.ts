@@ -35,7 +35,20 @@ export class ApiFehler extends Error {
   }
 }
 
+import i18next from 'i18next'
 import { BASIS } from '../lib/basis'
+
+/** Die Sprache, in der die Oberfläche gerade spricht, für den Server.
+ *
+ *  ⚠️ **Für Sätze, die der Server selbst baut** (Issue #27): die Fehler des
+ *  Verbindungstests und der Kopf über einer Antwort oder Weiterleitung, der an
+ *  Fremde hinausgeht. `Accept-Language` reicht dafür nicht: Es nennt die
+ *  Sprache des Browsers, nicht die im Konto eingestellte. Der Server liest
+ *  `X-Nex-Sprache` in `backend/app/anfragesprache.py`. */
+export function sprachkopf(): Record<string, string> {
+  const sprache = i18next.resolvedLanguage || i18next.language || ''
+  return sprache ? { 'x-nex-sprache': sprache } : {}
+}
 
 async function anfrage<T>(pfad: string, init?: RequestInit): Promise<T> {
   // ⚠️ **Bei FormData darf kein content-type gesetzt werden.** Der Browser
@@ -47,8 +60,8 @@ async function anfrage<T>(pfad: string, init?: RequestInit): Promise<T> {
     ...init,
     credentials: 'include',
     headers: istFormular
-      ? { ...(init?.headers ?? {}) }
-      : { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+      ? { ...sprachkopf(), ...(init?.headers ?? {}) }
+      : { 'content-type': 'application/json', ...sprachkopf(), ...(init?.headers ?? {}) },
   })
 
   if (antwort.status === 204) return undefined as T
@@ -375,7 +388,9 @@ export async function modulAnfrage<T>(pfad: string, init: ModulInit = {}): Promi
   const antwort = await fetch(`${BASIS}${ziel}`, {
     method: init.method ?? 'GET',
     credentials: 'include',
-    headers: roh ? { ...(init.headers ?? {}) } : { 'content-type': 'application/json', ...(init.headers ?? {}) },
+    headers: roh
+      ? { ...sprachkopf(), ...(init.headers ?? {}) }
+      : { 'content-type': 'application/json', ...sprachkopf(), ...(init.headers ?? {}) },
     body: init.body === undefined ? undefined : roh ? (init.body as BodyInit) : JSON.stringify(init.body),
   })
   if (antwort.status === 204) return undefined as T

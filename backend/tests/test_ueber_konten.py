@@ -291,7 +291,7 @@ def test_rueckgaengig_ohne_verbindung_ist_502(klient, db, welt, monkeypatch):
     weg = handeln.verschieben(db, nachrichten, ziel)
 
     def kein_netz(*a, **k):
-        raise imapdienst.Verbindungsfehler(art="netz", text="Server not reachable.")
+        raise imapdienst.Verbindungsfehler(art="netz", kennung="Server not reachable.")
 
     monkeypatch.setattr(imapdienst, "verbinden", kein_netz)
 

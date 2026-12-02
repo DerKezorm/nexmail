@@ -253,7 +253,7 @@ def test_anmeldefehler_nennt_das_app_passwort():
 
     assert ohne.art == imap.Fehlerart.ANMELDUNG
     assert "account.apple.com" in mit.text
-    assert "app-spezifischen" in mit.text
+    assert "app-spezifischen" in mit.satz("de")
     assert len(mit.text) > len(ohne.text)
 
 

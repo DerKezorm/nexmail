@@ -19,6 +19,7 @@ from email import message_from_bytes
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
+from .. import anfragesprache
 from . import bereinigen, mime
 
 logger = logging.getLogger("nexmail.verfassen")
@@ -220,14 +221,58 @@ def antwort_empfaenger(
     return an, kopie
 
 
-def antwort_betreff(betreff: str) -> str:
-    kern = mime.betreff_kern(betreff)
-    return f"AW: {kern}" if kern else "AW:"
+#: Was nexmail beim Antworten und Weiterleiten selbst schreibt, je Sprache.
+#:
+#: ⚠️ **Das geht an Fremde hinaus** und folgt der Sprache der Oberfläche
+#: (``anfragesprache``, Issue #27): Bis 0.37.2 stand hier immer Deutsch, auch
+#: wer nexmail auf Englisch benutzte. Eine dritte Sprache braucht hier einen
+#: Eintrag, sonst schreibt sie Englisch; die Trennzeile zusätzlich in
+#: ``frontend/src/lib/eigenerteil.ts`` (``ZITAT_MARKEN``).
+_KOEPFE: dict[str, dict[str, str]] = {
+    "de": {
+        "antwort": "AW:",
+        "weiter": "WG:",
+        "schrieb": "Am {datum:%d.%m.%Y um %H:%M} schrieb {wer}:",
+        "trennzeile": "---------- Weitergeleitete Nachricht ----------",
+        "datum": "%d.%m.%Y %H:%M",
+        "von": "Von",
+        "am": "Datum",
+        "betreff": "Betreff",
+        "an": "An",
+    },
+    "en": {
+        "antwort": "Re:",
+        "weiter": "Fwd:",
+        "schrieb": "On {datum:%Y-%m-%d %H:%M}, {wer} wrote:",
+        "trennzeile": "---------- Forwarded message ----------",
+        "datum": "%Y-%m-%d %H:%M",
+        "von": "From",
+        "am": "Date",
+        "betreff": "Subject",
+        "an": "To",
+    },
+}
+
+#: Jede Trennzeile über einer Weiterleitung, in allen Sprachen. Die Oberfläche
+#: schneidet den eigenen Text daran ab (``test_verfassen`` hält beide Seiten
+#: wörtlich aneinander).
+TRENNZEILEN = tuple(k["trennzeile"] for k in _KOEPFE.values())
 
 
-def weiterleitung_betreff(betreff: str) -> str:
+def _koepfe(sprache: str | None) -> dict[str, str]:
+    return _KOEPFE.get(sprache or anfragesprache.aktuell()) or _KOEPFE[anfragesprache.STANDARD]
+
+
+def antwort_betreff(betreff: str, sprache: str | None = None) -> str:
     kern = mime.betreff_kern(betreff)
-    return f"WG: {kern}" if kern else "WG:"
+    vorsatz = _koepfe(sprache)["antwort"]
+    return f"{vorsatz} {kern}" if kern else vorsatz
+
+
+def weiterleitung_betreff(betreff: str, sprache: str | None = None) -> str:
+    kern = mime.betreff_kern(betreff)
+    vorsatz = _koepfe(sprache)["weiter"]
+    return f"{vorsatz} {kern}" if kern else vorsatz
 
 
 def weiterleitung_anhang_betreff(betreff: str) -> str:
@@ -241,35 +286,29 @@ def weiterleitung_anhang_betreff(betreff: str) -> str:
     return f"Fwd: {kern}" if kern else "Fwd:"
 
 
-def zitat_text(zerlegt: mime.Zerlegt, sprache: str = "de") -> str:
+def _zitatkopf(zerlegt: mime.Zerlegt, sprache: str | None) -> str:
+    return _koepfe(sprache)["schrieb"].format(datum=zerlegt.datum, wer=zerlegt.von.name or zerlegt.von.adresse)
+
+
+def zitat_text(zerlegt: mime.Zerlegt, sprache: str | None = None) -> str:
     """Das eingerückte Zitat für die Textfassung.
 
     ⚠️ **Zweite Pflegestelle neben ``frontend/src/i18n/``** — wie
     ``_DRUCK_TEXTE`` in ``routers/nachrichten.py``: Eine dritte Sprache
-    braucht hier einen eigenen Zweig, sonst bekommt sie den englischen Kopf.
+    braucht in ``_KOEPFE`` einen Eintrag, sonst bekommt sie den englischen Kopf.
     """
-    kopf = (
-        f"Am {zerlegt.datum:%d.%m.%Y um %H:%M} schrieb "
-        f"{zerlegt.von.name or zerlegt.von.adresse}:"
-        if sprache == "de"
-        else f"On {zerlegt.datum:%Y-%m-%d %H:%M}, {zerlegt.von.name or zerlegt.von.adresse} wrote:"
-    )
+    kopf = _zitatkopf(zerlegt, sprache)
     zeilen = (zerlegt.text or bereinigen.text_aus_html(zerlegt.html, 100_000)).splitlines()
     return kopf + "\n" + "\n".join(f"> {z}" for z in zeilen)
 
 
-def zitat_html(zerlegt: mime.Zerlegt, sprache: str = "de") -> str:
+def zitat_html(zerlegt: mime.Zerlegt, sprache: str | None = None) -> str:
     """Dasselbe für die HTML-Fassung.
 
     ⚠️ Das Zitat wird **bereinigt**, bevor es in den Entwurf wandert. Es ist
     fremdes HTML, und daran ändert sich nichts dadurch, dass man es weiterreicht.
     """
-    kopf = (
-        f"Am {zerlegt.datum:%d.%m.%Y um %H:%M} schrieb "
-        f"{zerlegt.von.name or zerlegt.von.adresse}:"
-        if sprache == "de"
-        else f"On {zerlegt.datum:%Y-%m-%d %H:%M}, {zerlegt.von.name or zerlegt.von.adresse} wrote:"
-    )
+    kopf = _zitatkopf(zerlegt, sprache)
     rumpf = (
         bereinigen.saeubern(zerlegt.html)
         if zerlegt.html
@@ -282,21 +321,23 @@ def zitat_html(zerlegt: mime.Zerlegt, sprache: str = "de") -> str:
     )
 
 
-def weiterleitung_html(zerlegt: mime.Zerlegt) -> str:
+def weiterleitung_html(zerlegt: mime.Zerlegt, sprache: str | None = None) -> str:
     """Der Kopfblock, den weitergeleitete Mails tragen.
 
     ⚠️ **Die Trennzeile unten ist ein Vertrag mit der Oberfläche.**
     ``frontend/src/lib/anhang.ts`` (``ZITAT_MARKEN``) schneidet den eigenen
     Text genau an dieser Zeichenkette ab, bevor die Anhang-Erinnerung prüft.
-    Wer sie umformuliert oder übersetzt, macht die Erinnerung bei jeder
-    Weiterleitung zur Falschnachfrage — ``test_verfassen`` hält die beiden
-    Seiten deshalb wörtlich aneinander.
+    Wer sie umformuliert oder in eine neue Sprache übersetzt, ohne sie dort
+    nachzutragen, macht die Erinnerung bei jeder Weiterleitung zur
+    Falschnachfrage — ``test_verfassen`` hält die beiden Seiten deshalb
+    wörtlich aneinander.
     """
+    k = _koepfe(sprache)
     zeilen = [
-        ("Von", zerlegt.von.name and f"{zerlegt.von.name} <{zerlegt.von.adresse}>" or zerlegt.von.adresse),
-        ("Datum", f"{zerlegt.datum:%d.%m.%Y %H:%M}"),
-        ("Betreff", zerlegt.betreff),
-        ("An", ", ".join(p.adresse for p in zerlegt.an)),
+        (k["von"], zerlegt.von.name and f"{zerlegt.von.name} <{zerlegt.von.adresse}>" or zerlegt.von.adresse),
+        (k["am"], zerlegt.datum.strftime(k["datum"])),
+        (k["betreff"], zerlegt.betreff),
+        (k["an"], ", ".join(p.adresse for p in zerlegt.an)),
     ]
     kopf = "".join(f"<div><b>{n}:</b> {_maskieren(w)}</div>" for n, w in zeilen if w)
     rumpf = (
@@ -305,7 +346,7 @@ def weiterleitung_html(zerlegt: mime.Zerlegt) -> str:
         else "<pre>" + _maskieren(zerlegt.text) + "</pre>"
     )
     return (
-        "<p>---------- Weitergeleitete Nachricht ----------</p>"
+        f"<p>{k['trennzeile']}</p>"
         + kopf
         + "<br>"
         + rumpf

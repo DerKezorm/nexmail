@@ -24,6 +24,7 @@ from .config import get_settings
 from . import meldung as meldungsmodul
 from .db import SessionLocal, init_db
 from .deps import DbSession, angemeldet, nur_betreiber, nur_geraet
+from . import anfragesprache
 from .middleware import (
     AppFristMiddleware,
     BasisPfadMiddleware,
@@ -1096,6 +1097,8 @@ app.add_middleware(SicherheitskopfMiddleware)
 # die, die eine Ausnahme auslöst. Ohne das fehlte ausgerechnet beim Absturz
 # die Vorgangsnummer.
 app.add_middleware(AppFristMiddleware)
+# Die Sprache der Oberfläche für Sätze, die der Server selbst baut (Issue #27).
+app.add_middleware(anfragesprache.SprachMiddleware)
 app.add_middleware(VorgangMiddleware)
 
 # ⚠️ **Weiter außen als die Vorgangsnummer**, damit die fertige Antwort

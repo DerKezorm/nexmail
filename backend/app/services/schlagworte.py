@@ -447,7 +447,7 @@ def _als_verbindungsfehler(fehler: Exception) -> Exception:
         return fehler
     return imapdienst.Verbindungsfehler(
         imapdienst.Fehlerart.UNERWARTET,
-        "Der Mailserver hat die Änderung nicht angenommen. Versuch es noch einmal.",
+        "aenderung_abgelehnt",
         f"{type(fehler).__name__}: {fehler}",
     )
 

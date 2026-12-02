@@ -319,13 +319,18 @@ def draft_reply(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
         raise _abgelehnt(fehler) from fehler
     eigene = {k.adresse.lower() for k in kontendienst.meine(db, person)}
     an, kopie = verfassen.antwort_empfaenger(zerlegt, eigene, allen=bool(args.get("reply_all")))
+    # Hier fragt keine Oberfläche, deren Sprache gälte (Issue #27): die des Kontos, wie bei den Mails an es.
+    from .. import anfragesprache
+    from . import kontenpost
+
+    sprache = anfragesprache.aus_kopfzeilen(kontenpost.mail_sprache(db, person.id), "")
     entwurf = verfassen.Entwurf(
         von_name=kontendienst.absendername(konto),
         von_adresse=_antwortabsender(konto, nachricht),
         an=an,
         kopie=kopie,
-        betreff=verfassen.antwort_betreff(zerlegt.betreff),
-        html=_text_als_html(args["text"]) + verfassen.zitat_html(zerlegt),
+        betreff=verfassen.antwort_betreff(zerlegt.betreff, sprache),
+        html=_text_als_html(args["text"]) + verfassen.zitat_html(zerlegt, sprache),
         in_reply_to=zerlegt.message_id,
         references=verfassen.references_fuer_antwort(zerlegt),
     )

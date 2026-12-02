@@ -60,8 +60,8 @@ def test_ein_fehler_im_eigenen_haus_wird_nicht_dem_server_angelastet(monkeypatch
         verbinden("example.invalid", 993, "ssl", "wer", "auch immer")
 
     assert fehler.value.art == Fehlerart.INTERN
-    assert "Server" not in fehler.value.text.split("nicht beim Server")[0]
-    assert "nexmail selbst" in fehler.value.text
+    assert "Server" not in fehler.value.satz("de").split("nicht beim Server")[0]
+    assert "nexmail selbst" in fehler.value.satz("de")
 
 
 def test_die_zeitzonen_sind_da():

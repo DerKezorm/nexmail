@@ -13,8 +13,17 @@ import time
 
 import pytest
 
+from app import anfragesprache
 from app.services import imap as imapdienst
 from app.services import konten
+
+
+@pytest.fixture(autouse=True)
+def _deutsch():
+    """Die Sätze hier sind die deutschen; ohne Anfrage spricht der Server sonst Englisch (Issue #27)."""
+    marke = anfragesprache._SPRACHE.set("de")  # noqa: SLF001
+    yield
+    anfragesprache._SPRACHE.reset(marke)  # noqa: SLF001
 
 
 def _daten() -> konten.Zugangsdaten:
@@ -119,11 +128,45 @@ def test_die_adresse_antwortet_auch_bei_einem_abriss(klient, monkeypatch):
         raise ConnectionResetError(104, "Connection reset by peer")
 
     monkeypatch.setattr(imapdienst, "smtp_pruefen", smtp_weg)
-    antwort = klient.post("/api/konten/pruefen", json=_eingabe())
+    antwort = klient.post("/api/konten/pruefen", json=_eingabe(), headers={"X-Nex-Sprache": "de"})
     assert antwort.status_code == 200, antwort.text
     daten = antwort.json()
     assert "keine Verbindung an" in str(daten["imap"])
     assert "keine Verbindung an" in str(daten["smtp"])
+
+
+@pytest.mark.parametrize(
+    "koepfe,erwartet",
+    [
+        ({"X-Nex-Sprache": "en"}, "does not accept connections"),
+        ({"X-Nex-Sprache": "de"}, "keine Verbindung an"),
+        # Die Oberfläche geht vor dem Browser: Konto auf Englisch, Browser auf Deutsch.
+        ({"X-Nex-Sprache": "en", "Accept-Language": "de-DE,de;q=0.9"}, "does not accept connections"),
+        # Ohne Oberfläche (iPhone-App) gilt Accept-Language.
+        ({"Accept-Language": "de-DE,de;q=0.9,en;q=0.8"}, "keine Verbindung an"),
+        ({"Accept-Language": "fr-FR,en;q=0.5"}, "does not accept connections"),
+        ({}, "does not accept connections"),
+    ],
+)
+def test_der_verbindungstest_spricht_die_sprache_der_oberflaeche(klient, monkeypatch, koepfe, erwartet):
+    """Issue #27: Mit englischer Oberfläche kamen die Fehler des Verbindungstests auf Deutsch.
+
+    ⚠️ Beide Teile laufen in eigenen Fäden; die Sprache muss dort ankommen."""
+    from conftest import einrichten
+    from test_konten import _eingabe
+
+    einrichten(klient)
+
+    def weg(*_a, **_k):
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    monkeypatch.setattr(imapdienst, "verbinden", weg)
+    monkeypatch.setattr(imapdienst, "smtp_pruefen", weg)
+    antwort = klient.post("/api/konten/pruefen", json=_eingabe(), headers=koepfe)
+    assert antwort.status_code == 200, antwort.text
+    daten = antwort.json()
+    assert erwartet in daten["imap"]["text"], daten
+    assert erwartet in daten["smtp"]["text"], daten
 
 
 def test_ein_haengender_posteingang_haelt_den_postausgang_nicht_auf(monkeypatch):
@@ -196,7 +239,9 @@ def test_ein_neuer_server_bekommt_das_gespeicherte_passwort_nicht(klient, besteh
     """Sonst ließe es sich mit einer übernommenen Sitzung an einen fremden Server schicken."""
     konto_id, leer, gesehen = bestehend
     antwort = klient.post(
-        "/api/konten/pruefen", json=dict(leer, konto_id=konto_id, imap_server="imap.fremd.example")
+        "/api/konten/pruefen",
+        json=dict(leer, konto_id=konto_id, imap_server="imap.fremd.example"),
+        headers={"X-Nex-Sprache": "de"},
     )
     assert gesehen["imap"] == ""
     assert gesehen["smtp"], "Der unveränderte Postausgang bekam sein Passwort nicht."

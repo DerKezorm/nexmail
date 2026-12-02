@@ -15,8 +15,13 @@
  *
  *  Beide baut der Server (`services/verfassen.py`): das Zitat als
  *  ``<blockquote>`` hinter seiner „Am … schrieb …"-Zeile, die Weiterleitung
- *  mit dieser Trennzeile. Der eigene Text steht immer **davor**. */
-export const ZITAT_MARKEN = ['<blockquote', '---------- Weitergeleitete Nachricht ----------']
+ *  mit dieser Trennzeile, in der Sprache der Oberfläche (`_KOEPFE`, seit
+ *  Issue #27 auch englisch). Der eigene Text steht immer **davor**. */
+export const ZITAT_MARKEN = [
+  '<blockquote',
+  '---------- Weitergeleitete Nachricht ----------',
+  '---------- Forwarded message ----------',
+]
 
 /** Die „Am … schrieb …:"-Zeile, die der Server vor das Zitat setzt. */
 const ZITAT_KOPF = /^(Am .+ schrieb .+|On .+ wrote):$/

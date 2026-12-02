@@ -373,10 +373,7 @@ def pruefen(
         # Ohne Passwort weist der Server ab; der Grund ist dann hier bekannt.
         for teil, passwort in ((befund.imap, daten.imap_passwort), (befund.smtp, daten.smtp_passwort)):
             if not passwort and teil.art == imapdienst.Fehlerart.ANMELDUNG:
-                teil.text = (
-                    "Für eine andere Serveradresse nimmt nexmail das gespeicherte "
-                    "Passwort nicht mit. Bitte das Passwort neu eingeben."
-                )
+                teil.text = imapdienst.satz("passwort_neu_eingeben")
     return _befund_antwort(befund)
 
 
