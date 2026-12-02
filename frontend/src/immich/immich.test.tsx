@@ -16,8 +16,38 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-/* Der echte Editor (Tiptap) gehört nicht zu dieser Frage; ein Platzhalter hält das Fenster schlank. */
-vi.mock('../components/Editor', () => ({ Editor: () => null }))
+/* Der echte Editor (Tiptap) gehört nicht zu dieser Frage; ein Platzhalter hält das Fenster schlank. Er zeigt einen
+   Knopf für „Aus Immich“ am Bild-Knopf, wenn das Fenster ihn anbietet, und meldet, was eingefügt wird, als Text. */
+const eingefuegt: unknown[] = []
+vi.mock('../components/Editor', async () => {
+  const { useEffect } = await import('react')
+  return {
+    Editor: (p: { aufEditor?: (e: unknown) => void; aufAendern: (html: string) => void; aufImmich?: () => void }) => {
+      useEffect(() => {
+        const kette = {
+          focus: () => kette,
+          insertContent: (inhalt: { attrs: { src: string } }[]) => {
+            eingefuegt.push(inhalt)
+            p.aufAendern(`<p>${inhalt.map((b) => `<img src="${b.attrs.src}">`).join('')}</p>`)
+            return kette
+          },
+          run: () => true,
+        }
+        p.aufEditor?.({ isDestroyed: false, chain: () => kette })
+        // Einmal beim Einhängen, wie der echte Editor.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [])
+      return p.aufImmich ? (
+        <button type="button" onClick={p.aufImmich}>
+          bild-aus-immich
+        </button>
+      ) : null
+    },
+  }
+})
+let blobs = 0
+URL.createObjectURL = () => `blob:test/${++blobs}`
+URL.revokeObjectURL = () => undefined
 
 type Aufruf = { pfad: string; init?: { method?: string; body?: unknown } }
 const aufrufe: Aufruf[] = []
@@ -117,6 +147,7 @@ function knopf(text: string): HTMLElement | undefined {
 beforeEach(() => {
   aufrufe.length = 0
   gesendet.length = 0
+  eingefuegt.length = 0
   abweisen = false
   immichVergessen()
   ort = document.createElement('div')
@@ -136,6 +167,7 @@ describe('die Büroklammer im Verfassen-Fenster', () => {
     const wahl = document.querySelector('input[type="file"]')
     expect(wahl?.closest('label')?.textContent).toBe('verfassen.anhang')
     expect(knopf('verfassen.anhang')).toBeUndefined()
+    expect(knopf('bild-aus-immich')).toBeUndefined()
   })
 
   it('wird mit Verbindung ein Menü, und ein Foto aus Immich geht als Anlage mit dem Entwurf', async () => {
@@ -177,5 +209,31 @@ describe('die Büroklammer im Verfassen-Fenster', () => {
     expect(zeile?.textContent).toContain('immich.abgelehnt')
     expect(zeile?.textContent).toContain('IMG_1234.HEIC')
     expect(document.body.textContent).not.toContain('IMG_1234.jpg')
+  })
+
+  it('setzt Fotos über den Bild-Knopf an die Schreibmarke, nur „Für Mail“, und sie fahren im Text mit', async () => {
+    stand = verbunden()
+    await zeigen()
+    await klick(knopf('bild-aus-immich'))
+    const dialog = document.querySelector('[data-testid="immich-picker"]')!
+    expect(dialog.textContent).toContain('immich.kopien_text')
+    // Kein „Original statt verkleinert“: ein HEIC zeigt im Text kaum ein Programm an (B31).
+    expect(dialog.querySelector('input[type="checkbox"]')).toBeNull()
+    await klick(dialog.querySelector('[aria-pressed]'))
+    await klick([...dialog.querySelectorAll('button')].find((b) => /Übernehmen/.test(b.textContent ?? '')))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(aufrufe.find((a) => a.pfad.endsWith('/take'))?.init?.body).toEqual({ form: 'mail', target: { konto_id: 'k1' } })
+    expect(eingefuegt).toEqual([[{ type: 'image', attrs: { src: expect.stringMatching(/^blob:/) } }]])
+    // Nicht in der Liste der Anhänge: das Bild steht im Text.
+    expect([...document.querySelectorAll('li')].some((li) => li.textContent?.includes('IMG_1234.jpg'))).toBe(false)
+    await klick(document.querySelector('[aria-label="verfassen.schliessen_bewahrt"]'))
+    const entwurf = gesendet.find((g) => g.pfad === '/api/verfassen/entwurf')?.koerper as { html: string; anlagen: { cid: string; dateiname: string }[] }
+    expect(entwurf.anlagen).toHaveLength(1)
+    expect(entwurf.anlagen[0].dateiname).toBe('IMG_1234.jpg')
+    expect(entwurf.anlagen[0].cid).toMatch(/^bild/)
+    expect(entwurf.html).toContain(`cid:${entwurf.anlagen[0].cid}`)
+    expect(entwurf.html).not.toContain('blob:')
   })
 })

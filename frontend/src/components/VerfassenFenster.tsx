@@ -279,12 +279,7 @@ export function VerfassenFenster({
   const [anhangOffen, setAnhangOffen] = useState(false)
   const anhangRef = useRef<HTMLDivElement | null>(null)
   const dateiRef = useRef<HTMLInputElement | null>(null)
-  const immich = useImmichAuswahl(
-    offen,
-    kontoId,
-    (neu) => setAnlagen((alt) => [...alt, ...neu.map((a) => ({ ...a, cid: '' }))]),
-    setFehler,
-  )
+  const immich = useImmichAuswahl(offen, kontoId, (neu, ziel) => (ziel === 'text' ? immichInDenText(neu) : setAnlagen((alt) => [...alt, ...neu.map((a) => ({ ...a, cid: '' }))])), setFehler)
 
   /* „Senden rückholen" aus Einstellungen → Darstellung, in Sekunden. 0 heißt
      aus — dann verhält sich Senden exakt wie bisher. Eingestellt geht die
@@ -662,6 +657,28 @@ export function VerfassenFenster({
     return anzeige
   }
 
+  /** Fotos aus Immich an die Schreibmarke (Bild-Knopf der Leiste, Bauplan B31): wie ein eingefügtes Bild eine Anlage
+   *  mit `cid` und im Editor eine `blob:`-Adresse, die `nutzdaten` beim Senden tauscht. */
+  function immichInDenText(neu: { dateiname: string; mime_typ: string; inhalt_b64: string; groesse: number }[]) {
+    const editor = editorRef.current
+    if (!editor || editor.isDestroyed || neu.length === 0) return
+    const zeilen: Anlage[] = []
+    const quellen: Record<string, string> = {}
+    for (const a of neu) {
+      const kennung = `bild${Date.now()}${Math.floor(Math.random() * 100000)}`
+      const anzeige = URL.createObjectURL(b64ZuBlob(a.inhalt_b64, a.mime_typ))
+      zeilen.push({ ...a, cid: kennung })
+      quellen[anzeige] = kennung
+    }
+    setAnlagen((alt) => [...alt, ...zeilen])
+    setBildquellen((alt) => ({ ...alt, ...quellen }))
+    editor
+      .chain()
+      .focus()
+      .insertContent(Object.keys(quellen).map((src) => ({ type: 'image', attrs: { src } })))
+      .run()
+  }
+
   function anlageWeg(zeile: Anlage) {
     setAnlagen((alt) => alt.filter((a) => a !== zeile))
   }
@@ -1022,6 +1039,7 @@ export function VerfassenFenster({
               editorRef.current = e
             }}
             aufKi={kiAktiv ? kiOeffnen : undefined}
+            aufImmich={immich.verbunden ? () => immich.oeffnen('text') : undefined}
           />
         )}
 
@@ -1180,7 +1198,7 @@ export function VerfassenFenster({
                     role="menuitem"
                     onClick={() => {
                       setAnhangOffen(false)
-                      immich.oeffnen()
+                      immich.oeffnen('anhang')
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg-1 transition-colors duration-[var(--dur-fast)] hover:bg-surface-3"
                   >

@@ -1,6 +1,7 @@
 /**
  * „Aus Immich“ im Verfassen-Fenster (das gemeinsame Modul immich): der Eintrag im Menü der Büroklammer und der Dialog.
- * `useImmichAuswahl(fensterOffen, kontoId, anhaengen, sagen)` gibt, ob „Aus Immich“ angeboten wird (die Verbindung des Kontos ist
+ * `useImmichAuswahl(fensterOffen, kontoId, anhaengen, sagen)` gibt (`oeffnen('anhang')` an der Büroklammer,
+ * `oeffnen('text')` am Bild-Knopf der Leiste), ob „Aus Immich“ angeboten wird (die Verbindung des Kontos ist
  * `connected`), den Weg, den Dialog zu öffnen, und den Dialog selbst (irgendwo im Fenster einhängen).
  *
  * Der Dialog bleibt offen, solange der Server die gewählten Fotos aus Immich holt („Übernehmen“ arbeitet), eins nach
@@ -16,10 +17,13 @@ import { servermeldung } from '../lib/servermeldung'
 import { ImmichPicker, problemText, useImmichTexts, type ImmichAsset } from '../vendor/neximmich'
 import { ausImmichHolen, immichAnfrage, immichLaden, useImmich, type ImmichAnlage } from './api'
 
+/** Wohin die Fotos gehen: als Anlage (Büroklammer) oder an die Schreibmarke im Text (Bild-Knopf der Leiste). */
+export type ImmichZiel = 'anhang' | 'text'
+
 export type ImmichAuswahl = {
   /** „Aus Immich“ darf angeboten werden: das Immich des Kontos ist verbunden. */
   verbunden: boolean
-  oeffnen: () => void
+  oeffnen: (ziel?: ImmichZiel) => void
   /** Der Dialog, solange er offen ist, sonst null. */
   dialog: ReactNode
 }
@@ -36,7 +40,7 @@ function ablehnungstext(fehler: unknown, texte: ReturnType<typeof useImmichTexts
 export function useImmichAuswahl(
   fensterOffen: boolean,
   kontoId: string,
-  anhaengen: (anlagen: ImmichAnlage[]) => void,
+  anhaengen: (anlagen: ImmichAnlage[], ziel: ImmichZiel) => void,
   sagen: (fehler: string) => void,
 ): ImmichAuswahl {
   const { t, i18n } = useTranslation()
@@ -47,26 +51,31 @@ export function useImmichAuswahl(
     if (fensterOffen) void immichLaden(true)
   }, [fensterOffen])
   const texte = useImmichTexts(i18n.language)
-  const [offen, setOffen] = useState(false)
+  const [offen, setOffen] = useState<ImmichZiel | null>(null)
   const verbunden = immich?.state === 'connected' && Boolean(kontoId)
 
-  const oeffnen = useCallback(() => {
-    sagen('')
-    setOffen(true)
-  }, [sagen])
+  const oeffnen = useCallback(
+    (ziel: ImmichZiel = 'anhang') => {
+      sagen('')
+      setOffen(ziel)
+    },
+    [sagen],
+  )
 
   const dialog =
     offen && immich && verbunden ? (
       <ImmichPicker
         request={immichAnfrage}
-        info={immich.picker}
+        /* ⚠️ **In den Text nur „Für Mail“** (Bauplan B31): Ein Original ist vom iPhone meist HEIC, und das zeigen
+           weder Chrome noch Firefox noch die meisten Mailprogramme im Text an. Als Anlage bleibt die Wahl. */
+        info={offen === 'text' ? { ...immich.picker, forms: immich.picker.forms.filter((f) => f === 'mail') } : immich.picker}
         app="nexmail"
-        copies={t('immich.kopien')}
+        copies={t(offen === 'text' ? 'immich.kopien_text' : 'immich.kopien')}
         language={i18n.language}
         onPick={async (fotos, form) => {
           const abgelehnt: { foto: ImmichAsset; fehler: unknown }[] = []
           const fertig = await ausImmichHolen(fotos, form, kontoId, (fehler, foto) => abgelehnt.push({ foto, fehler }))
-          anhaengen(fertig.filter((a): a is ImmichAnlage => a !== null))
+          anhaengen(fertig.filter((a): a is ImmichAnlage => a !== null), offen ?? 'anhang')
           if (abgelehnt.length) {
             const [erstes] = abgelehnt
             const grund = ablehnungstext(erstes.fehler, texte)
@@ -77,7 +86,7 @@ export function useImmichAuswahl(
             )
           }
         }}
-        onClose={() => setOffen(false)}
+        onClose={() => setOffen(null)}
       />
     ) : null
 

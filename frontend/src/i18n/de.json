@@ -408,7 +408,8 @@
     "bild": "Bild einfügen",
     "entfernen": "Formatierung entfernen",
     "link_adresse": "Adresse",
-    "link_setzen": "Link setzen"
+    "link_setzen": "Link setzen",
+    "bild_geraet": "Bild von deinem Gerät …"
   },
   "griff": {
     "ordner": "Breite der Ordnerspalte",
@@ -2138,6 +2139,7 @@
     "kopien": "Wird an die Mail angehängt. Was in Immich passiert, ändert den Anhang nicht.",
     "abgelehnt": "„{{name}}“ kam nicht aus Immich: {{grund}}",
     "abgelehnt_mehr_one": "„{{name}}“ kam nicht aus Immich: {{grund}}",
-    "abgelehnt_mehr_other": "{{count}} Fotos kamen nicht aus Immich, darunter „{{name}}“: {{grund}}"
+    "abgelehnt_mehr_other": "{{count}} Fotos kamen nicht aus Immich, darunter „{{name}}“: {{grund}}",
+    "kopien_text": "Kommt an die Schreibmarke im Text, als JPEG für Mail. Die Größe stellst du an den Ecken des Bildes ein."
   }
 }

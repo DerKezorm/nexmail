@@ -312,3 +312,32 @@ select optgroup {
 .nt-farbe-pink { background-color: var(--nt-pink); }
 .nt-farbe-brown { background-color: var(--nt-brown); }
 .nt-farbe-gray { background-color: var(--nt-gray); }
+
+/* Die Größe eines Bildes im Text (Tiptap `resize`, Editor.tsx): vier Anfasser an den Ecken, sichtbar beim Darüberfahren,
+ * am gewählten Bild und während des Ziehens. Die Datei bleibt unverändert; es ändern sich `width`/`height` am Bild. */
+.prose-nexmail [data-resize-container] { max-width: 100%; vertical-align: bottom; }
+.prose-nexmail [data-resize-wrapper] { max-width: 100%; }
+.prose-nexmail [data-resize-handle] {
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  border: 2px solid var(--surface-1);
+  border-radius: 3px;
+  background: var(--accent);
+  opacity: 0;
+  z-index: 2;
+  transition: opacity var(--dur-fast);
+}
+.prose-nexmail [data-resize-handle='top-left'],
+.prose-nexmail [data-resize-handle='bottom-right'] { cursor: nwse-resize; }
+.prose-nexmail [data-resize-handle='top-right'],
+.prose-nexmail [data-resize-handle='bottom-left'] { cursor: nesw-resize; }
+.prose-nexmail [data-resize-container]:hover [data-resize-handle],
+.prose-nexmail .ProseMirror-selectednode [data-resize-handle],
+.prose-nexmail [data-resize-container].ProseMirror-selectednode [data-resize-handle],
+.prose-nexmail [data-resize-state='true'] [data-resize-handle] { opacity: 1; }
+.prose-nexmail .ProseMirror-selectednode img,
+.prose-nexmail [data-resize-state='true'] img { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (hover: none) {
+  .prose-nexmail [data-resize-handle] { width: 20px; height: 20px; margin: -10px; }
+}

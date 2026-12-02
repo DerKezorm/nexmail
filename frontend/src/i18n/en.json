@@ -408,7 +408,8 @@
     "bild": "Insert image",
     "entfernen": "Clear formatting",
     "link_adresse": "Address",
-    "link_setzen": "Set link"
+    "link_setzen": "Set link",
+    "bild_geraet": "Picture from your device …"
   },
   "griff": {
     "ordner": "Folder column width",
@@ -2138,6 +2139,7 @@
     "kopien": "Attached to the mail. What happens in Immich does not change the attachment.",
     "abgelehnt": "“{{name}}” did not come from Immich: {{grund}}",
     "abgelehnt_mehr_one": "“{{name}}” did not come from Immich: {{grund}}",
-    "abgelehnt_mehr_other": "{{count}} photos did not come from Immich, among them “{{name}}”: {{grund}}"
+    "abgelehnt_mehr_other": "{{count}} photos did not come from Immich, among them “{{name}}”: {{grund}}",
+    "kopien_text": "Goes to the cursor in the text, as a JPEG for mail. Set its size at the corners of the picture."
   }
 }

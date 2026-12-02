@@ -13,7 +13,7 @@
  * fremdes HTML in den eigenen Entwurf, und das geht denselben Weg wie beim
  * Anzeigen.
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor as TiptapEditor } from '@tiptap/react'
@@ -34,6 +34,7 @@ import {
   Bold,
   Highlighter,
   Image as BildSymbol,
+  Images,
   IndentDecrease,
   IndentIncrease,
   Italic,
@@ -66,6 +67,9 @@ interface Props {
    *  verweist. Das ist dieselbe Regel wie bei „eine Seite mit einem einzigen
    *  Knopf ist ein Klick, der nichts entscheidet". */
   aufKi?: () => void
+  /** „Aus Immich …“ am Bild-Knopf (Modul immich): Ist sie da, wird der Knopf ein Menü („Bild von deinem Gerät …“,
+   *  „Aus Immich …“), und die gewählten Fotos kommen an die Schreibmarke. Fehlt sie, bleibt der Knopf die Dateiwahl. */
+  aufImmich?: () => void
 }
 
 /** Was der Editor kann — eigene Funktion, damit ein Test genau diesen Editor baut. */
@@ -84,11 +88,24 @@ export function editorErweiterungen() {
        beim Laden weg. Das Logo einer Signatur stand frisch eingefügt da, war nach dem Speichern und im
        Verfassen-Fenster aber verschwunden, und sein leerer Absatz blieb bei jedem Absenderwechsel stehen. Der Server
        begrenzt solche Bilder (`bereinigen.daten_bilder`) und macht beim Senden Teile der Mail daraus. */
-    Image.configure({ inline: true, allowBase64: true }),
+    /* Die Größe eines Bildes im Text (gewünscht am 02.12.2026): Anfasser an den vier Ecken, das Seitenverhältnis bleibt.
+       Gespeichert wird sie als `width`/`height` am `<img>`; die Bereinigung lässt beide stehen
+       (`bereinigen.ERLAUBTE_ATTRIBUTE`), also sieht der Empfänger dieselbe Größe. Die Datei bleibt, wie sie ist. */
+    Image.configure({
+      inline: true,
+      allowBase64: true,
+      resize: {
+        enabled: true,
+        directions: ['top-left', 'top-right', 'bottom-left', 'bottom-right'],
+        minWidth: 24,
+        minHeight: 24,
+        alwaysPreserveAspectRatio: true,
+      },
+    }),
   ]
 }
 
-export function Editor({ inhalt, aufAendern, aufBild, aufEditor, aufKi }: Props) {
+export function Editor({ inhalt, aufAendern, aufBild, aufEditor, aufKi, aufImmich }: Props) {
   /** Was der Editor selbst gemeldet hat und noch nicht zurückkam. */
   const gemeldet = useRef<string[]>([])
   const editor = useEditor({
@@ -200,7 +217,7 @@ export function Editor({ inhalt, aufAendern, aufBild, aufEditor, aufKi }: Props)
 
   return (
     <>
-      <Leiste editor={editor} aufBild={aufBild} aufKi={aufKi} />
+      <Leiste editor={editor} aufBild={aufBild} aufKi={aufKi} aufImmich={aufImmich} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <EditorContent editor={editor} className="h-full" />
       </div>
@@ -212,13 +229,29 @@ function Leiste({
   editor,
   aufBild,
   aufKi,
+  aufImmich,
 }: {
   editor: TiptapEditor
   aufBild: Props['aufBild']
   aufKi: Props['aufKi']
+  aufImmich?: Props['aufImmich']
 }) {
   const { t } = useTranslation()
   const { fragen, fenster: nachfrage } = useNachfrage()
+  const [bildOffen, setBildOffen] = useState(false)
+  /* ⚠️ Der Bild-Knopf steht weit rechts in der Leiste; nach rechts aufgeklappt schnitt der Rand des Fensters das Menü
+     ab (im Browser gesehen). Es geht deshalb zu der Seite auf, auf der Platz ist. */
+  const [bildNachLinks, setBildNachLinks] = useState(false)
+  const bildRef = useRef<HTMLSpanElement | null>(null)
+
+  useEffect(() => {
+    if (!bildOffen) return
+    function beiKlick(e: MouseEvent) {
+      if (bildRef.current && !bildRef.current.contains(e.target as Node)) setBildOffen(false)
+    }
+    document.addEventListener('mousedown', beiKlick)
+    return () => document.removeEventListener('mousedown', beiKlick)
+  }, [bildOffen])
 
   function bildWaehlen() {
     const feld = document.createElement('input')
@@ -335,7 +368,54 @@ function Leiste({
       />
       <Knopf symbol={<Quote />} text={t('format.zitat')} an={editor.isActive('blockquote')}
         tun={() => editor.chain().focus().toggleBlockquote().run()} />
-      <Knopf symbol={<BildSymbol />} text={t('format.bild')} tun={bildWaehlen} />
+      {aufImmich ? (
+        /* Mit verbundenem Immich ein Menü wie die Büroklammer (Bauplan B31). */
+        <span ref={bildRef} className="relative inline-flex">
+          <Knopf symbol={<BildSymbol />} text={t('format.bild')} an={bildOffen} menue={bildOffen}
+            tun={() => {
+              const kasten = bildRef.current?.getBoundingClientRect()
+              const rand = bildRef.current?.closest('[role="dialog"]')?.getBoundingClientRect().right ?? window.innerWidth
+              setBildNachLinks(Boolean(kasten && kasten.left + 248 > rand))
+              setBildOffen((o) => !o)
+            }} />
+          {bildOffen && (
+            <span
+              role="menu"
+              aria-label={t('format.bild')}
+              className={`absolute ${bildNachLinks ? 'right-0' : 'left-0'} top-full z-20 mt-1 flex w-60 flex-col rounded-lg border border-line bg-surface-1 p-1 shadow-[var(--shadow-3)]`}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setBildOffen(false)
+                  bildWaehlen()
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg-1 hover:bg-surface-3"
+              >
+                <BildSymbol className="size-4 shrink-0 text-fg-3" aria-hidden />
+                {t('format.bild_geraet')}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setBildOffen(false)
+                  aufImmich()
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-fg-1 hover:bg-surface-3"
+              >
+                <Images className="size-4 shrink-0 text-fg-3" aria-hidden />
+                {t('verfassen.aus_immich')}
+              </button>
+            </span>
+          )}
+        </span>
+      ) : (
+        <Knopf symbol={<BildSymbol />} text={t('format.bild')} tun={bildWaehlen} />
+      )}
       <Knopf symbol={<RemoveFormatting />} text={t('format.entfernen')}
         tun={() => editor.chain().focus().unsetAllMarks().clearNodes().run()} />
 
@@ -361,11 +441,14 @@ function Knopf({
   symbol,
   text,
   an = false,
+  menue,
   tun,
 }: {
   symbol: ReactNode
   text: string
   an?: boolean
+  /** Öffnet ein Menü (der Bild-Knopf mit Immich): dann `aria-expanded` statt `aria-pressed`. */
+  menue?: boolean
   tun: () => void
 }) {
   return (
@@ -373,7 +456,7 @@ function Knopf({
       type="button"
       title={text}
       aria-label={text}
-      aria-pressed={an}
+      {...(menue === undefined ? { 'aria-pressed': an } : { 'aria-haspopup': 'menu' as const, 'aria-expanded': menue })}
       onClick={tun}
       className={
         'flex size-7 shrink-0 items-center justify-center rounded-sm ' +

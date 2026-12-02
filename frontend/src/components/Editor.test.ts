@@ -65,3 +65,29 @@ describe('Wechsel zu einem Absender ohne Signatur und zurück', () => {
     }
   }
 })
+
+describe('Größe eines Bildes im Text (02.12.2026)', () => {
+  it('steht als width/height am Bild und übersteht Speichern und erneutes Öffnen', () => {
+    const editor = geladen(`<p>Hallo <img src="${BILD}" width="320" height="240"></p>`)
+    const html = editor.getHTML()
+    expect(html).toMatch(/<img[^>]*width="320"/)
+    expect(html).toMatch(/<img[^>]*height="240"/)
+    expect(geladen(html).getHTML()).toBe(html)
+  })
+
+  it('lässt sich ändern, und ein Bild ohne Größe bekommt keine', () => {
+    const editor = geladen(`<p><img src="${BILD}"></p>`)
+    expect(editor.getHTML()).not.toMatch(/width=/)
+    editor.commands.setNodeSelection(1)
+    editor.commands.updateAttributes('image', { width: 150, height: 100 })
+    expect(editor.getHTML()).toMatch(/<img[^>]*width="150"[^>]*height="100"|<img[^>]*height="100"[^>]*width="150"/)
+  })
+
+  it('bringt Anfasser an den vier Ecken mit', () => {
+    const erweiterung = editorErweiterungen().find((e) => e.name === 'image')!
+    const optionen = erweiterung.options as { resize: { enabled: boolean; directions: string[]; alwaysPreserveAspectRatio: boolean } }
+    expect(optionen.resize.enabled).toBe(true)
+    expect(optionen.resize.directions).toEqual(['top-left', 'top-right', 'bottom-left', 'bottom-right'])
+    expect(optionen.resize.alwaysPreserveAspectRatio).toBe(true)
+  })
+})

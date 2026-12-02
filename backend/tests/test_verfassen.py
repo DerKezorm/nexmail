@@ -925,3 +925,21 @@ def test_ohne_treffer_bleibt_der_absender_leer(klient, db, original_im_posteinga
     konto, _, nachricht = original_im_posteingang
     vorlage = klient.get(f"/api/verfassen/vorlage/{nachricht.id}?art=antwort").json()
     assert vorlage["von_adresse"] == ""
+
+
+def test_die_groesse_eines_bildes_im_text_geht_mit_hinaus():
+    """Gewünscht am 02.12.2026: Ein Bild im Text lässt sich an den Ecken größer und kleiner ziehen (Editor, Tiptap
+    ``resize``); der Editor schreibt die Größe als ``width``/``height`` ans Bild. Die Bereinigung beim Senden muss
+    beides stehen lassen, sonst sieht der Empfänger das Bild in voller Größe."""
+    entwurf = verfassen.Entwurf(
+        von_name="Anna",
+        von_adresse="anna@example.com",
+        an=["bert@example.com"],
+        betreff="Foto",
+        html='<p>Schau mal: <img src="cid:bild1" width="320" height="240"></p>',
+        anlagen=[verfassen.Anlage(dateiname="IMG_1234.jpg", mime_typ="image/jpeg", inhalt=b"\xff\xd8\xff\xe0jpeg", cid="bild1")],
+    )
+    roh, _kennung = verfassen.bauen(entwurf)
+    mail = message_from_bytes(roh)
+    html = next(t.get_payload(decode=True).decode() for t in mail.walk() if t.get_content_type() == "text/html")
+    assert 'width="320"' in html and 'height="240"' in html and 'src="cid:bild1"' in html
