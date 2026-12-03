@@ -1465,6 +1465,29 @@ def test_alte_vorschauen_werden_geheilt(db, person):
     assert echt.anreisser.startswith("Der Preis"), "Echter Text bleibt."
 
 
+def test_als_anhang_abgelegter_text_wird_neu_geholt(db, person):
+    """Issue #28: Mails von vor 0.38.1 mit „Anhang-1.txt" statt Text holen
+    ihren Körper beim nächsten Öffnen neu; echte Anhänge bleiben unberührt."""
+    from app.models import Anhang
+
+    konto, eingang, _ = postfach(db, person)
+    kaputt = mail(db, person, konto, eingang, 1)
+    kaputt.anhaenge.append(Anhang(teil_id="1.1", dateiname="Anhang-1.1.txt", mime="text/plain", cid="t@li"))
+    kaputt.anhaenge.append(Anhang(teil_id="1.2", dateiname="Anhang-1.2.html", mime="text/html", cid="h@li"))
+    bild = mail(db, person, konto, eingang, 2)
+    bild.anhaenge.append(Anhang(teil_id="2", dateiname="Anhang-2.png", mime="image/png", cid="b@x"))
+    notiz = mail(db, person, konto, eingang, 3)
+    notiz.anhaenge.append(Anhang(teil_id="2", dateiname="notiz.txt", mime="text/plain", cid="n@x"))
+    db.commit()
+
+    assert abgleich.textteile_heilen(db) == 1
+    db.expire_all()
+
+    assert kaputt.koerper_geholt is None
+    assert bild.koerper_geholt is not None
+    assert notiz.koerper_geholt is not None
+
+
 def test_jede_adresse_kommt_ueber_die_wache(person):
     """⚠️ Die Zusage und die Routen laufen nicht auseinander."""
     assert len(ZUGESAGT) == len(set(ZUGESAGT))

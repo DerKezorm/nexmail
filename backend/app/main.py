@@ -477,6 +477,13 @@ async def lebenslauf(_: FastAPI):
             abgleichdienst.anrisse_heilen(db)
             einstellung_schreiben(db, "anrisse_geheilt", "1")
 
+        # Text und HTML, die als Anhang abgelegt sind (Issue #28). Einmal, wie oben.
+        if einstellung_lesen(db, "textteile_geheilt") != "1":
+            from .services import abgleich as abgleichdienst
+
+            abgleichdienst.textteile_heilen(db)
+            einstellung_schreiben(db, "textteile_geheilt", "1")
+
         # Stränge, die das Öffnen einer Mail zerrissen hat. Einmal, wie oben.
         if einstellung_lesen(db, "straenge_geheilt") != "1":
             straengedienst.betreff_schluessel_heilen(db)

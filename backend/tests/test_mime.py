@@ -251,3 +251,58 @@ def test_die_aeussere_mail_selbst_ist_kein_anhang():
     ergebnis = mime.zerlegen(schlicht.as_bytes())
     assert "Nur Text." in ergebnis.text
     assert ergebnis.anhaenge == []
+
+
+def _wie_linkedin(mit_anhang: bool = False) -> bytes:
+    """Aufgebaut wie die Mails von LinkedIn (Issue #28): beide Fassungen des
+    ``multipart/alternative`` tragen eine Content-ID, aber keinen Namen."""
+    anhang = (
+        b"--aussen\r\n"
+        b"Content-Type: text/plain; charset=utf-8\r\n"
+        b"Content-Disposition: attachment; filename=\"notiz.txt\"\r\n"
+        b"Content-ID: <notiz@example.com>\r\n"
+        b"\r\n"
+        b"Ein echter Anhang\r\n"
+        if mit_anhang
+        else b""
+    )
+    return (
+        b"Subject: Neue Jobs fuer Sie\r\n"
+        b"From: LinkedIn Job Alerts <jobalerts-noreply@example.com>\r\n"
+        b"Date: Wed, 02 Dec 2026 18:00:00 +0000\r\n"
+        b"MIME-Version: 1.0\r\n"
+        b"Content-Type: multipart/mixed; boundary=\"aussen\"\r\n"
+        b"\r\n"
+        b"--aussen\r\n"
+        b"Content-Type: multipart/alternative; boundary=\"innen\"\r\n"
+        b"\r\n"
+        b"--innen\r\n"
+        b"Content-Type: text/plain; charset=UTF-8\r\n"
+        b"Content-Transfer-Encoding: quoted-printable\r\n"
+        b"Content-ID: <text-body@example.com>\r\n"
+        b"\r\n"
+        b"Drei neue Stellen passen zu Ihnen.\r\n"
+        b"--innen\r\n"
+        b"Content-Type: text/html; charset=UTF-8\r\n"
+        b"Content-Transfer-Encoding: quoted-printable\r\n"
+        b"Content-ID: <html-body@example.com>\r\n"
+        b"\r\n"
+        b"<p>Drei neue Stellen passen zu Ihnen.</p>\r\n"
+        b"--innen--\r\n"
+        + anhang
+        + b"--aussen--\r\n"
+    )
+
+
+def test_text_und_html_mit_content_id_sind_der_text():
+    """⚠️ Issue #28: Bis 0.38.0 waren beide Teile Anhänge, der Lesebereich leer."""
+    z = mime.zerlegen(_wie_linkedin())
+    assert "Drei neue Stellen" in z.text
+    assert "<p>Drei neue Stellen" in z.html
+    assert z.anhaenge == []
+
+
+def test_ein_benannter_textanhang_bleibt_anhang():
+    z = mime.zerlegen(_wie_linkedin(mit_anhang=True))
+    assert "Ein echter Anhang" not in z.text
+    assert [a.dateiname for a in z.anhaenge] == ["notiz.txt"]

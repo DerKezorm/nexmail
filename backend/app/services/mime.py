@@ -243,7 +243,17 @@ def zerlegen(roh: bytes) -> Zerlegt:
         except Exception:  # noqa: BLE001 - kaputte Kodierung ist kein Absturzgrund
             inhalt = b""
 
-        ist_anhang = "attachment" in verfuegung or bool(teil.get_filename()) or bool(cid)
+        # ⚠️ **Eine Content-ID macht einen Text- oder HTML-Teil nicht zum
+        # Anhang.** LinkedIn gibt beiden Fassungen seines ``multipart/
+        # alternative`` eine; bis 0.38.0 war der Lesebereich dann leer und die
+        # Leiste zeigte „Anhang-1.txt" und „Anhang-2.html" (Issue #28). Bei
+        # Bildern bleibt die Content-ID ein Grund: Sie stehen im Text.
+        ist_textteil = typ in ("text/plain", "text/html")
+        ist_anhang = (
+            "attachment" in verfuegung
+            or bool(teil.get_filename())
+            or (bool(cid) and not ist_textteil)
+        )
 
         if not ist_anhang and typ == "text/plain":
             text_teile.append(text_entziffern(inhalt, teil.get_content_charset()))

@@ -1054,6 +1054,32 @@ def anrisse_heilen(db: Session) -> int:
     return geheilt
 
 
+def textteile_heilen(db: Session) -> int:
+    """Mails neu holen lassen, deren Text als Anhang abgelegt ist. Einmal, beim Start.
+
+    Bis 0.38.0 machte eine Content-ID auch Text- und HTML-Teile zum Anhang
+    (Issue #28, LinkedIn): Der Lesebereich war leer, die Leiste zeigte
+    „Anhang-1.txt" und „Anhang-2.html". Der Körper ist gespeichert und würde
+    nie wieder geholt. ⚠️ **Nur zurücksetzen, nicht holen:** Beim Start ist kein
+    Postfach offen; die Mail holt ihren Körper beim nächsten Öffnen selbst,
+    die Zeilen räumt ``koerper_holen`` dann ab.
+    """
+    betroffen = select(Anhang.nachricht_id).where(
+        Anhang.mime.in_(("text/plain", "text/html")),
+        Anhang.cid != "",
+        Anhang.dateiname.like("Anhang-%"),
+    )
+    geheilt = db.execute(
+        update(Nachricht)
+        .where(Nachricht.id.in_(betroffen), Nachricht.koerper_geholt.is_not(None))
+        .values(koerper_geholt=None)
+    ).rowcount
+    if geheilt:
+        db.commit()
+        logger.info("Message text stored as attachments, fetched again when opened: %s message(s).", geheilt)
+    return geheilt
+
+
 def blobs_aufraeumen(db: Session) -> int:
     """Anhangsdateien wegwerfen, auf die keine Zeile mehr zeigt. Einmal beim Start.
 
