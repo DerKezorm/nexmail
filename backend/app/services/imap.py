@@ -25,6 +25,7 @@ import re
 import smtplib
 import socket
 import ssl
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from imapclient import IMAPClient
@@ -35,7 +36,43 @@ from .. import anfragesprache
 logger = logging.getLogger("nexmail.imap")
 
 #: Kurz genug, dass niemand vor einem hängenden Formular sitzt.
+#:
+#: ⚠️ **Das ist eine Frist je Lesevorgang, nicht für die ganze Verbindung.**
+#: Ein Server, der alle paar Sekunden ein Byte schickt, hält einen Abgleich
+#: damit beliebig lange fest. Für den Takt wacht deshalb ``takt`` zusätzlich
+#: über die ganze Dauer (Issue #30) und kappt die Leitung über
+#: ``VERBINDUNGEN_MERKEN``.
 ZEITGRENZE = 15
+
+#: Wer die IMAP-Verbindungen seines Fadens kennen will, legt hier eine Liste
+#: hinein; ``verbinden`` trägt jede neue Verbindung ein, gleich nach dem
+#: Aufbau und noch vor der Anmeldung. Der Takt nutzt das, um eine hängende
+#: Verbindung von außen zu kappen (Issue #30).
+VERBINDUNGEN_MERKEN: ContextVar[list | None] = ContextVar("verbindungen_merken", default=None)
+
+
+def leitung_kappen(klient) -> bool:
+    """Die Leitung einer Verbindung aus einem anderen Faden hart schließen.
+
+    ⚠️ **``shutdown`` am rohen Socket, nicht ``close`` und nicht das
+    ``shutdown`` von ``SSLSocket``.** ``close`` weckt einen Faden, der in
+    ``recv`` wartet, unter Linux nicht auf; ``SSLSocket.shutdown`` räumt das
+    TLS-Objekt weg, während der andere Faden noch damit liest. Das rohe
+    ``shutdown(SHUT_RDWR)`` lässt dessen ``recv`` sofort mit dem Dateiende
+    zurückkehren; ``imaplib`` meldet das als Abbruch, und der Abgleich geht
+    seinen gewöhnlichen Fehlerweg.
+    """
+    try:
+        sock = klient.socket()
+    except Exception:  # noqa: BLE001 - noch nicht oder nicht mehr verbunden
+        return False
+    if not isinstance(sock, socket.socket):
+        return False
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:
+        return False
+    return True
 
 #: ⚠️ **Eine IMAP-Zeile darf viel länger sein als 1 MB.** ``imaplib`` bricht ab
 #: Werk bei 1.000.000 Byte ab, und ``SEARCH ALL`` kommt als EINE Zeile: Bei
@@ -251,6 +288,9 @@ def verbinden(
         klient = IMAPClient(
             host=server, port=port, ssl=(sicherheit == "ssl"), timeout=ZEITGRENZE
         )
+        merker = VERBINDUNGEN_MERKEN.get()
+        if merker is not None:
+            merker.append(klient)
         # ⚠️ **Als Attribut, nicht als Konstruktor-Argument.** Der Konstruktor
         # kennt den Namen nicht - als Schluesselwort uebergeben hiess
         # TypeError bei JEDEM Verbindungsaufbau, und der Umgebungs-Waechter

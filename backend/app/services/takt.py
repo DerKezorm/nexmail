@@ -20,7 +20,10 @@ falsch eingetragener Server alle anderen zum Stillstand.
 from __future__ import annotations
 
 import logging
+import sys
 import threading
+import time
+import traceback
 
 from sqlalchemy import select
 
@@ -63,6 +66,139 @@ VERSANDPLAN_NACHSEHEN_SEKUNDEN = 60
 #: Kalender waere trotzdem dauernde Last fuer nichts.
 KALENDER_TAKT_SEKUNDEN = 600
 
+# --- Wache über den Takt (Issue #30) ---------------------------------------- #
+#
+# ⚠️ **Ein Takt, der hängt, wirft keine Ausnahme.** Gemeldet aus dem Betrieb
+# (0.29.1, drei Postfächer bei einem Anbieter): Nach einer kurzen Störung beim
+# Anbieter brauchte jedes Postfach eine halbe Stunde, danach kam acht Tage
+# lang keine Runde mehr, ohne eine Zeile im Protokoll, und der Healthcheck
+# blieb grün. ``_schleife`` fängt Ausnahmen; ein Aufruf, der nie zurückkehrt,
+# hält jede weitere Runde auf, und niemand erfährt es. Drei Riegel dagegen:
+#
+# * Der Takt wartet höchstens ``TAKT_SCHLOSS_FRIST`` auf das Schloss eines
+#   Postfachs (sonst wartet er ewig auf eine Anfrage, die selbst hängt).
+# * Die Wache sieht jede Minute nach. Hängt ein Postfach länger als
+#   ``HAENGT_NACH``, schreibt sie einmal, wo der Takt steht, und kappt seine
+#   IMAP-Leitung; der Lesevorgang scheitert dann, und die Runde läuft weiter.
+# * ``zustand`` sagt ``/api/health``, ob der Takt lebt. Ohne Lebenszeichen seit
+#   ``STILL_NACH`` plus einem Takt meldet der Healthcheck 503, und Docker zeigt
+#   den Container als „unhealthy".
+
+#: So lange wartet der Takt auf das Schloss eines Postfachs, das gerade jemand
+#: anderes hält. Danach lässt er es für diese Runde aus.
+TAKT_SCHLOSS_FRIST = 300.0
+
+#: Ab dieser Dauer an einem Postfach gilt der Takt als hängend. Eine Runde über
+#: den Posteingang braucht gewöhnlich Sekunden; auch das erste Nachholen eines
+#: großen Posteingangs verliert nichts, wenn es hier abreißt: Jeder Block ist
+#: schon festgeschrieben, die nächste Runde macht dort weiter.
+HAENGT_NACH = 1800.0
+
+#: Wie oft die Wache nachsieht.
+WACHE_SEKUNDEN = 60
+
+#: Ohne Lebenszeichen so lange (plus ein Takt) heißt: der Takt steht.
+#: ⚠️ Größer als ``HAENGT_NACH`` plus ``TAKT_SCHLOSS_FRIST``: Ein Postfach, das
+#: die Wache gerade kappt, darf den Healthcheck nicht schon rot machen.
+STILL_NACH = 3600.0
+
+_wachfaden: threading.Thread | None = None
+
+#: Letztes Lebenszeichen des Takts (Beginn einer Runde, jedes fertige Postfach,
+#: Ende einer Runde), auf der Uhr ``uhr``.
+_lebenszeichen: float | None = None
+#: Das Postfach, an dem der Takt gerade arbeitet: (Adresse gekürzt, seit, Faden).
+_postfach: tuple[str, float, int] | None = None
+#: Die IMAP-Verbindungen, die der Takt für dieses Postfach geöffnet hat.
+_offen: list = []
+#: Wofür die Wache schon gemeldet hat, damit eine Stelle nur einmal im
+#: Protokoll steht: ``seit`` des Postfachs bzw. das Lebenszeichen.
+_gemeldet_postfach: float | None = None
+_gemeldet_still: float | None = None
+
+
+def uhr() -> float:
+    return time.monotonic()
+
+
+def _leben() -> None:
+    global _lebenszeichen
+    _lebenszeichen = uhr()
+
+
+def _stapel(faden_id: int | None) -> str:
+    """Wo ein Faden gerade steht — der Abzug, den es im Fall von Issue #30 nicht gab."""
+    if faden_id is None:
+        return "  (thread unknown)"
+    rahmen = sys._current_frames().get(faden_id)  # noqa: SLF001
+    if rahmen is None:
+        return "  (thread not running)"
+    return "".join(traceback.format_stack(rahmen)).rstrip()
+
+
+def zustand() -> dict:
+    """Für ``/api/health``: ``aus``, ``ok`` oder ``steht``, dazu das Alter des letzten Lebenszeichens.
+
+    Ohne Datenbank, nur aus dem Arbeitsspeicher: Der Healthcheck soll auch bei
+    einer langsamen Platte antworten.
+    """
+    takt = get_settings().takt_sekunden
+    if takt <= 0:
+        return {"abgleich": "aus", "letztes_lebenszeichen_vor": None}
+    zeichen = _lebenszeichen
+    vor = None if zeichen is None else max(0, int(uhr() - zeichen))
+    if not laeuft():
+        return {"abgleich": "steht", "letztes_lebenszeichen_vor": vor}
+    if vor is not None and vor > STILL_NACH + takt:
+        return {"abgleich": "steht", "letztes_lebenszeichen_vor": vor}
+    return {"abgleich": "ok", "letztes_lebenszeichen_vor": vor}
+
+
+def wache_runde() -> None:
+    """Einmal nachsehen, ob der Takt hängt. Läuft im Faden der Wache, jede Minute."""
+    global _gemeldet_postfach, _gemeldet_still
+
+    from . import imap as imapdienst
+
+    jetzt = uhr()
+    postfach = _postfach
+    if postfach is not None:
+        adresse, seit, faden_id = postfach
+        if jetzt - seit >= HAENGT_NACH:
+            if _gemeldet_postfach != seit:
+                _gemeldet_postfach = seit
+                logger.warning(
+                    "Background sync has been on %s for %.0f min without finishing; "
+                    "its IMAP connection is cut now. Where it stands:\n%s",
+                    adresse,
+                    (jetzt - seit) / 60,
+                    _stapel(faden_id),
+                )
+            for klient in list(_offen):
+                imapdienst.leitung_kappen(klient)
+
+    stand = zustand()
+    if stand["abgleich"] == "steht":
+        if _gemeldet_still != _lebenszeichen:
+            _gemeldet_still = _lebenszeichen
+            faden = _faden
+            logger.error(
+                "Background sync has stopped: no sign of life for %s s (thread %s). "
+                "The healthcheck now reports it. Where it stands:\n%s",
+                stand["letztes_lebenszeichen_vor"],
+                "alive" if laeuft() else "gone",
+                _stapel(faden.ident if faden is not None else None),
+            )
+
+
+def _wachschleife() -> None:
+    while not _halt.wait(WACHE_SEKUNDEN):
+        try:
+            wache_runde()
+        except Exception as fehler:  # noqa: BLE001
+            # Die Wache darf nie sterben - sonst wacht niemand mehr.
+            logger.warning("The background sync watch failed a round: %s", fehler)
+
 
 def laeuft() -> bool:
     return _faden is not None and _faden.is_alive()
@@ -79,9 +215,16 @@ def starten() -> None:
     if laeuft():
         return
 
+    global _wachfaden
+
     _halt.clear()
+    _leben()
     _faden = threading.Thread(target=_schleife, args=(takt,), name="nexmail-takt", daemon=True)
     _faden.start()
+    # Die Wache hängt am Takt: Wer ihn abschaltet, braucht sie nicht.
+    if _wachfaden is None or not _wachfaden.is_alive():
+        _wachfaden = threading.Thread(target=_wachschleife, name="nexmail-takt-wache", daemon=True)
+        _wachfaden.start()
     logger.info("Background sync every %s seconds.", takt)
 
 
@@ -360,10 +503,32 @@ def _schleife(takt: int) -> None:
             # Der Faden darf nie sterben - sonst hört nexmail still auf,
             # nach Post zu sehen, und niemand merkt es.
             logger.warning("A background sync round failed: %s", fehler)
+        # Auch nach einer gescheiterten Runde: Der Faden lebt, nur die Runde
+        # ging schief. Steht er, kommt diese Zeile nie (Issue #30).
+        _leben()
 
 
 def einmal() -> dict[str, int]:
     """Eine Runde: jedes Postfach einmal, nur der Posteingang."""
+    from . import abgleich
+    from . import imap as imapdienst
+
+    # ⚠️ **Frist und Verbindungsliste nur für die Dauer der Runde.** ``einmal``
+    # läuft auch im Haupt-Faden (Tests, „Aktualisieren"); stehen gelassen,
+    # wartete danach jede Anfrage dort nur noch fünf Minuten auf ein Schloss.
+    frist = abgleich.SCHLOSS_FRIST.set(TAKT_SCHLOSS_FRIST)
+    merker = imapdienst.VERBINDUNGEN_MERKEN.set(_offen)
+    _leben()
+    try:
+        return _runde()
+    finally:
+        imapdienst.VERBINDUNGEN_MERKEN.reset(merker)
+        abgleich.SCHLOSS_FRIST.reset(frist)
+
+
+def _runde() -> dict[str, int]:
+    global _postfach
+
     from . import abgleich
 
     from . import protokoll
@@ -409,9 +574,17 @@ def einmal() -> dict[str, int]:
             # mit, samt aller uebrigen Postfaecher. Am 03.09.2026 aus dem
             # Betrieb gemeldet.
             adresse = konto.adresse
+            _offen.clear()
+            _postfach = (kurz(adresse), uhr(), threading.get_ident())
             try:
                 runden = abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
                 stand["neu"] += sum(r.neu for r in runden.values())
+            except abgleich.WartenFehler:
+                # Das Schloss hielt jemand anderes länger als die Frist; wer,
+                # steht schon in der Zeile von ``Kontoschloss``. Nächste Runde.
+                stand["gescheitert"] += 1
+                db.rollback()
+                logger.info("Background sync skipped %s: the mailbox stayed busy.", kurz(adresse))
             except Exception as fehler:  # noqa: BLE001
                 stand["gescheitert"] += 1
                 # Erst zurueckrollen, dann berichten: Sonst laeuft schon die
@@ -438,6 +611,10 @@ def einmal() -> dict[str, int]:
                     logger.exception(
                         "Background sync hit an unexpected error on %s.", kurz(adresse)
                     )
+            finally:
+                _postfach = None
+                _offen.clear()
+                _leben()
     if stand["neu"]:
         logger.info("Background sync brought %s new message(s).", stand["neu"])
     return stand
@@ -451,5 +628,7 @@ __all__ = [
     "push_starten",
     "starten",
     "versandplan_starten",
+    "wache_runde",
     "wiedervorlage_starten",
+    "zustand",
 ]
