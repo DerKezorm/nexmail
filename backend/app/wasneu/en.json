@@ -511,5 +511,29 @@
     "small": [
       "The iPhone and iPad app already finds the ways to Immich on the server; the dialog comes there in a round of its own."
     ]
+  },
+  "0.39.0": {
+    "lead": "If you have many folders, you now fold subfolders away and see only what you need. And an event over several days stands in the month as one bar instead of a row on every day.",
+    "sections": [
+      {
+        "title": "Fold subfolders",
+        "where": "Folder column, the arrow in front of a folder",
+        "body": "Folders with subfolders start folded, with an arrow in front. A click opens the subfolders, with Alt held down every level below at once. While folded, the folder counts the unread mail of its subfolders, so nothing gets lost. In a folder's menu (right-click), “Collapse all subfolders” and “Expand all subfolders” do a whole mailbox at once. Drag a mail onto a folded folder and pause, and it opens. This browser remembers what is open, also after signing out."
+      },
+      {
+        "title": "Rather everything open?",
+        "where": "My account › Appearance › Collapse subfolders",
+        "body": "Switch “Collapse subfolders” off and every folder stands open as before, without an arrow. The setting applies to this browser."
+      },
+      {
+        "title": "Events over several days as bars",
+        "where": "Calendar › Month",
+        "body": "An event over several days, a holiday or a trade fair, now runs through the week as one bar in the colour of its calendar. If it reaches into the next week, it carries on there. An evening that ends after midnight stays an ordinary row. Dragging moves the whole event, wherever you grab it."
+      }
+    ],
+    "smallTitle": "Also",
+    "small": [
+      "The built-in address book is called “My contacts” in the English interface (since 0.38.3)."
+    ]
   }
 }

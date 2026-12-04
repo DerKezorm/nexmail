@@ -26,7 +26,7 @@ Roundcube is webmail bolted onto one mailbox. Thunderbird does not run in a
 browser. Commercial clients want to pull your mail onto their servers. nexmail
 is the third option — and if you can use Outlook, you should feel at home.
 
-> **Version 0.38.3.** It reads, writes, searches, sorts, labels, sends,
+> **Version 0.39.0.** It reads, writes, searches, sorts, labels, sends,
 > schedules, prints, answers for you while you are away, keeps a calendar and
 > your address books in sync with iCloud or Google, invites people to your own
 > appointments, rephrases a draft with an AI service of your choice, connects
@@ -98,6 +98,12 @@ original, and they become attachments like files from your device. The picture
 button in the toolbar puts them into the text instead. Every picture in the text
 can be sized by its corners, and the recipient sees it at that size. Immich is
 off until the operator switches it on (*Server › Connections › Immich*).
+
+**Folders and subfolders.** Folders with subfolders start folded; the arrow in
+front opens them, Alt-click opens every level below, and a folded folder counts
+the unread mail beneath it. A folder's menu folds or unfolds a whole mailbox at
+once. Prefer everything open? Switch off *Collapse subfolders* under *My account
+› Appearance*.
 
 **Conversations.** Related messages fold into one row — matched by the reply
 chain first, subject only as a fallback and only when sender, subject and a

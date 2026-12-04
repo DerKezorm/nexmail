@@ -511,5 +511,29 @@
     "small": [
       "Die iPhone- und iPad-App findet die Wege für Immich schon auf dem Server; der Dialog kommt dort in einer eigenen Runde."
     ]
+  },
+  "0.39.0": {
+    "lead": "Wer viele Ordner hat, klappt Unterordner jetzt zu und sieht nur, was er gerade braucht. Und ein Termin über mehrere Tage steht im Monat als ein Balken da, nicht mehr als lauter einzelne Zeilen.",
+    "sections": [
+      {
+        "title": "Unterordner zuklappen",
+        "where": "Ordnerspalte, der Pfeil vor einem Ordner",
+        "body": "Ordner mit Unterordnern starten zugeklappt; davor steht ein Pfeil. Ein Klick klappt die Unterordner auf, mit gedrückter Alt-Taste gleich alle Ebenen darunter. Zugeklappt zählt der Ordner die Ungelesenen seiner Unterordner mit, es geht also nichts verloren. Im Menü eines Ordners (Rechtsklick) klappen „Alle Unterordner zuklappen“ und „Alle Unterordner aufklappen“ ein ganzes Postfach auf einmal. Ziehst du eine Mail auf einen zugeklappten Ordner und hältst kurz an, geht er auf. Dieser Browser merkt sich, was offen ist, auch über das Abmelden hinaus."
+      },
+      {
+        "title": "Lieber alles offen?",
+        "where": "Mein Konto › Darstellung › Unterordner einklappen",
+        "body": "Schaltest du „Unterordner einklappen“ aus, stehen alle Ordner offen da wie bisher, ohne Pfeil. Die Einstellung gilt für diesen Browser."
+      },
+      {
+        "title": "Mehrtägige Termine als Balken",
+        "where": "Kalender › Monat",
+        "body": "Ein Termin über mehrere Tage, etwa ein Urlaub oder eine Messe, läuft im Monat jetzt als ein Balken in der Farbe seines Kalenders durch die Woche. Reicht er in die nächste Woche, geht er dort weiter. Ein Abend, der nach Mitternacht endet, bleibt eine gewöhnliche Zeile. Ziehen verschiebt den ganzen Termin, egal an welchem Tag du ihn fasst."
+      }
+    ],
+    "smallTitle": "Außerdem",
+    "small": [
+      "Das eingebaute Adressbuch heißt in der englischen Oberfläche „My contacts“ (seit 0.38.3)."
+    ]
   }
 }
