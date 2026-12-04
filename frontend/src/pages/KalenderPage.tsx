@@ -64,6 +64,7 @@ import { kalenderPunkt } from '../lib/farben'
 import { servermeldung } from '../lib/servermeldung'
 import { useSchmal } from '../lib/haken'
 import { alsDatum, imTag } from '../lib/kalendertage'
+import { balkenDerWoche, mehrtaegig } from '../lib/kalenderbalken'
 import { farbpunkte, monatsraster, nachTagen, tagesliste } from '../lib/kalenderschmal'
 import type { Wiederholung } from '../components/Wiederholungsfeld'
 import {
@@ -167,6 +168,9 @@ function useZiehen(aufFertig: (t: TerminZeile, z: Zeitraum) => void) {
       termin: TerminZeile,
       art: 'ganz' | 'kante',
       stundeHoehe: number | null,
+      /** Der Tag, an dem gegriffen wurde, wenn es nicht der erste ist: Ein
+       *  Balken über mehrere Tage wird irgendwo in der Mitte gefasst. */
+      ursprungTag?: Date,
     ) => {
       // Nur die linke Taste; ein Rechtsklick gehört dem Kontextmenü.
       if (ereignis.button !== 0) return
@@ -182,7 +186,7 @@ function useZiehen(aufFertig: (t: TerminZeile, z: Zeitraum) => void) {
       ereignis.stopPropagation()
       const startX = ereignis.clientX
       const startY = ereignis.clientY
-      const ursprung = tagVon(termin)
+      const ursprung = ursprungTag ?? tagVon(termin)
       gezogen.current = false
       let letzter: Zug | null = null
 
@@ -1691,6 +1695,41 @@ function Monat({
     .slice(0, 7)
     .map((d) => d.toLocaleDateString(i18n.language, { weekday: 'short' }))
 
+  const alle = mitVorschau(termine)
+  const wochen = Array.from({ length: 6 }, (_, w) => tage.slice(w * 7, w * 7 + 7))
+
+  function zeile(e: TerminZeile) {
+    const fest = (kalender.get(e.kalenderId)?.nurLesen ?? false) || Boolean(e.fern && !e.fern.beschreibbar)
+    const wandert = Boolean(zug) && zug?.ur.id === e.id
+    return (
+      <button
+        key={`${e.id}-${e.beginn}`}
+        type="button"
+        onPointerDown={fest ? undefined : (p) => starten(p, e, 'ganz', null)}
+        onClick={() => {
+          if (warEinZug()) return
+          aufTermin(e)
+        }}
+        /* ⚠️ **Während des Zuges darf der Block nicht selbst unter
+           dem Zeiger liegen** — sonst findet `tagUnterZeiger` immer
+           ihn statt der Tageszelle darunter. */
+        style={wandert ? { pointerEvents: 'none' } : undefined}
+        className={
+          'flex h-[18px] shrink-0 items-center gap-1.5 rounded-sm px-1 text-left hover:bg-surface-3 ' +
+          (fest ? '' : 'cursor-grab ') +
+          (e.fern?.hintergrund ? 'opacity-60 ' : '') +
+          (wandert ? 'opacity-70' : '')
+        }
+      >
+        <span aria-hidden className={`size-1.5 shrink-0 rounded-pill ${kalenderPunkt(kalender.get(e.kalenderId))}`} />
+        <span className="min-w-0 flex-1 truncate text-[11px] text-fg-2">
+          {!e.ganztaegig && <span className="text-fg-4">{uhrzeit(e.beginn, i18n.language)} </span>}
+          {e.titel}
+        </span>
+      </button>
+    )
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="grid grid-cols-7 border-b border-line-subtle">
@@ -1700,76 +1739,113 @@ function Monat({
           </div>
         ))}
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6">
-        {tage.map((d) => {
-          const fremderMonat = d.getMonth() !== anker.getMonth()
-          const istHeute = d.toDateString() === heute.toDateString()
-          const drin = mitVorschau(termine).filter((e) => imTag(e, d))
+      <div className="grid min-h-0 flex-1 grid-rows-6">
+        {wochen.map((woche) => {
+          const daten = woche.map(alsDatum)
+          /* Mehrtägige Termine als ein Balken über ihre Tage (Issue #33,
+             lib/kalenderbalken.ts). Die Tageszellen halten oben so viele
+             Bahnen frei, wie an diesem Tag Balken liegen. */
+          const balken = balkenDerWoche(alle, daten)
+          const gezeigt = balken.filter((b) => b.bahn < MONAT_BAHNEN)
           return (
-            <div
-              key={d.toISOString()}
-              data-tag={alsDatum(d)}
-              onDoubleClick={() => aufLeer(mitTag(d, 0))}
-              className={
-                'flex min-h-0 flex-col gap-0.5 overflow-hidden border-r border-b border-line-subtle p-1 ' +
-                (fremderMonat ? 'bg-surface-2' : '')
-              }
-            >
-              <div
-                className={
-                  'flex size-5 shrink-0 items-center justify-center rounded-pill text-[11px] ' +
-                  (istHeute
-                    ? 'bg-accent font-semibold text-on-accent'
-                    : fremderMonat
-                      ? 'text-fg-4'
-                      : 'text-fg-3')
-                }
-              >
-                {d.getDate()}
-              </div>
-              {drin.slice(0, 3).map((e) => {
-                const fest = (kalender.get(e.kalenderId)?.nurLesen ?? false) || Boolean(e.fern && !e.fern.beschreibbar)
-                const wandert = Boolean(zug) && zug?.ur.id === e.id
+            <div key={daten[0]} className="relative grid min-h-0 grid-cols-7">
+              {woche.map((d, spalte) => {
+                const fremderMonat = d.getMonth() !== anker.getMonth()
+                const istHeute = d.toDateString() === heute.toDateString()
+                const hier = balken.filter((b) => b.von <= spalte && spalte <= b.bis)
+                const bahnen = hier.reduce((m, b) => (b.bahn < MONAT_BAHNEN ? Math.max(m, b.bahn + 1) : m), 0)
+                const einzeln = alle.filter((e) => !mehrtaegig(e) && imTag(e, d))
+                const platz = Math.max(0, 3 - bahnen)
+                const versteckt = hier.filter((b) => b.bahn >= MONAT_BAHNEN).length + Math.max(0, einzeln.length - platz)
                 return (
-                <button
-                  key={`${e.id}-${e.beginn}`}
-                  type="button"
-                  onPointerDown={fest ? undefined : (p) => starten(p, e, 'ganz', null)}
-                  onClick={() => {
-                    if (warEinZug()) return
-                    aufTermin(e)
-                  }}
-                  /* ⚠️ **Während des Zuges darf der Block nicht selbst unter
-                     dem Zeiger liegen** — sonst findet `tagUnterZeiger` immer
-                     ihn statt der Tageszelle darunter. */
-                  style={wandert ? { pointerEvents: 'none' } : undefined}
-                  className={
-                    'flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-left hover:bg-surface-3 ' +
-                    (fest ? '' : 'cursor-grab ') +
-                    (e.fern?.hintergrund ? 'opacity-60 ' : '') +
-                    (wandert ? 'opacity-70' : '')
-                  }
-                >
-                  <span
-                    aria-hidden
-                    className={`size-1.5 shrink-0 rounded-pill ${
-                      kalenderPunkt(kalender.get(e.kalenderId))
-                    }`}
-                  />
-                  <span className="min-w-0 flex-1 truncate text-[11px] text-fg-2">
-                    {!e.ganztaegig && (
-                      <span className="text-fg-4">{uhrzeit(e.beginn, i18n.language)} </span>
+                  <div
+                    key={daten[spalte]}
+                    data-tag={daten[spalte]}
+                    onDoubleClick={() => aufLeer(mitTag(d, 0))}
+                    className={
+                      'flex min-h-0 flex-col gap-0.5 overflow-hidden border-r border-b border-line-subtle p-1 ' +
+                      (fremderMonat ? 'bg-surface-2' : '')
+                    }
+                  >
+                    <div
+                      className={
+                        'flex size-5 shrink-0 items-center justify-center rounded-pill text-[11px] ' +
+                        (istHeute
+                          ? 'bg-accent font-semibold text-on-accent'
+                          : fremderMonat
+                            ? 'text-fg-4'
+                            : 'text-fg-3')
+                      }
+                    >
+                      {d.getDate()}
+                    </div>
+                    {bahnen > 0 && <div aria-hidden className="shrink-0" style={{ height: bahnen * 20 - 2 }} />}
+                    {einzeln.slice(0, platz).map(zeile)}
+                    {versteckt > 0 && (
+                      <span className="px-1 text-[11px] text-fg-4">{t('kalender.weitere', { count: versteckt })}</span>
                     )}
-                    {e.titel}
-                  </span>
-                </button>
+                  </div>
                 )
               })}
-              {drin.length > 3 && (
-                <span className="px-1 text-[11px] text-fg-4">
-                  {t('kalender.weitere', { count: drin.length - 3 })}
-                </span>
-              )}
+              {/* ⚠️ Die Balken liegen über den Zellen, nicht in ihnen: Eine
+                  Zelle kann nicht über ihre Nachbarin hinaus zeichnen. Die
+                  Ebene selbst lässt Klicks durch (Doppelklick legt an). */}
+              <div
+                className="pointer-events-none absolute inset-x-0 top-[26px] grid grid-cols-7 gap-y-0.5"
+                style={{ gridAutoRows: '18px' }}
+              >
+                {gezeigt.map((b) => {
+                  const e = b.termin
+                  const fest = (kalender.get(e.kalenderId)?.nurLesen ?? false) || Boolean(e.fern && !e.fern.beschreibbar)
+                  const wandert = Boolean(zug) && zug?.ur.id === e.id
+                  const farbe = kalenderPunkt(kalender.get(e.kalenderId))
+                  return (
+                    <button
+                      key={`${e.id}-${e.beginn}`}
+                      type="button"
+                      data-balken
+                      title={e.titel}
+                      onPointerDown={
+                        fest
+                          ? undefined
+                          : (p) => {
+                              // Der gefasste Tag aus der Stelle im Balken.
+                              const r = p.currentTarget.getBoundingClientRect()
+                              const tage = b.bis - b.von + 1
+                              const schritt = Math.min(tage - 1, Math.max(0, Math.floor(((p.clientX - r.left) / r.width) * tage)))
+                              starten(p, e, 'ganz', null, woche[b.von + schritt])
+                            }
+                      }
+                      onClick={() => {
+                        if (warEinZug()) return
+                        aufTermin(e)
+                      }}
+                      style={{
+                        gridColumn: `${b.von + 1} / ${b.bis + 2}`,
+                        gridRow: b.bahn + 1,
+                        ...(wandert ? { pointerEvents: 'none' } : {}),
+                      }}
+                      className={
+                        'pointer-events-auto relative flex min-w-0 items-center gap-1.5 overflow-hidden px-1.5 text-left hover:brightness-95 ' +
+                        (b.offenVorn ? '' : 'ml-1 rounded-l-sm ') +
+                        (b.offenHinten ? '' : 'mr-1 rounded-r-sm ') +
+                        (fest ? '' : 'cursor-grab ') +
+                        (e.fern?.hintergrund ? 'opacity-60 ' : '') +
+                        (wandert ? 'opacity-70' : '')
+                      }
+                    >
+                      <span aria-hidden className={`absolute inset-0 opacity-25 ${farbe}`} />
+                      {!b.offenVorn && <span aria-hidden className={`relative size-1.5 shrink-0 rounded-pill ${farbe}`} />}
+                      <span className="relative min-w-0 flex-1 truncate text-[11px] font-medium text-fg-1">
+                        {!e.ganztaegig && !b.offenVorn && (
+                          <span className="font-normal text-fg-3">{uhrzeit(e.beginn, i18n.language)} </span>
+                        )}
+                        {e.titel}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           )
         })}
@@ -1777,6 +1853,9 @@ function Monat({
     </div>
   )
 }
+
+/** Wie viele Balken-Bahnen eine Monatszelle zeigt, der Rest zählt zu „+ n“. */
+const MONAT_BAHNEN = 2
 
 /* --- Woche und Tag ------------------------------------------------------ */
 

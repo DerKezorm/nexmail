@@ -20,7 +20,7 @@
  * Gmail legen welche an, die niemand sehen will.
  */
 import { Postfachzeichen, type Postfachmerkmale } from './Postfachzeichen'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Archive,
@@ -41,6 +41,16 @@ import type { ReactNode } from 'react'
 import type { Konto, Ordner, OrdnerRolle } from '../daten/typen'
 import { gruppenVon } from './Postfachgruppen'
 import { elternVon, istWiedervorlage, ordnerName } from '../lib/ordnername'
+import { useGemerkt } from '../lib/haken'
+import {
+  elternKarte,
+  istSichtbar,
+  mitKindern,
+  nachkommen,
+  OFFEN_SCHLUESSEL,
+  SCHALTER_SCHLUESSEL,
+  umschalten,
+} from '../lib/ordnerklappen'
 
 /* ⚠️ **„Markierte" ist ein Ziel, kein Ordner.**
  *
@@ -137,6 +147,10 @@ export function Ordnerspalte({
   // gelandet ist.
   const [ueber, setUeber] = useState<string | null>(null)
   const { t } = useTranslation()
+  // Unterordner auf- und zuklappen (Issue #32), siehe lib/ordnerklappen.ts.
+  const [klappbar] = useGemerkt<boolean>(SCHALTER_SCHLUESSEL, true)
+  const [offen, setOffen] = useGemerkt<string[]>(OFFEN_SCHLUESSEL, [])
+  const offenMenge = new Set(offen)
 
   // ⚠️ Die Zahl an „Alle Posteingänge" folgt demselben Schlagwort wie die
   // Liste dahinter. Eine Zahl, die mehr verspricht als der Klick zeigt, ist
@@ -253,7 +267,15 @@ export function Ordnerspalte({
 
         {sichtbareKonten.map((k) => {
           const zu = eingeklappt.includes(k.id)
-          const meine = baumBilden(ordner.filter((o) => o.kontoId === k.id))
+          const eigene = ordner.filter((o) => o.kontoId === k.id)
+          const meine = baumBilden(eigene)
+          const eltern = elternKarte(eigene)
+          const mitK = klappbar ? mitKindern(eltern) : new Set<string>()
+          // ⚠️ Die Rinne für den Pfeil nur in Postfächern mit Unterordnern:
+          // Sonst rückt eine flache Liste ohne Grund nach rechts.
+          const rinne = mitK.size > 0
+          const zahlVon = (o: Ordner) => (o.rolle === 'papierkorb' || o.rolle === 'junk' ? 0 : o.ungelesen)
+          const sichtbar = klappbar ? meine.filter(({ ordner: o }) => istSichtbar(o.id, eltern, offenMenge)) : meine
           const ungelesenHier = meine.reduce(
             (s, { ordner: o }) => s + (o.rolle === 'papierkorb' ? 0 : o.ungelesen),
             0,
@@ -286,13 +308,30 @@ export function Ordnerspalte({
               </button>
 
               {!zu &&
-                meine.map(({ ordner: o, tiefe }) => (
+                sichtbar.map(({ ordner: o, tiefe }) => {
+                  const hatKinder = mitK.has(o.id)
+                  const ordnerZu = hatKinder && !offenMenge.has(o.id)
+                  /* Zugeklappt zählt der Ordner mit, was in ihm liegt, wie
+                     der Kopf eines zugeklappten Postfachs. */
+                  const ungelesen = ordnerZu
+                    ? nachkommen(o.id, eltern).reduce(
+                        (s, id) => s + zahlVon(eigene.find((x) => x.id === id) ?? o),
+                        o.ungelesen,
+                      )
+                    : o.ungelesen
+                  return (
                   <Zeile
                     key={o.id}
                     tiefe={tiefe}
+                    rinne={rinne}
+                    klappe={
+                      hatKinder
+                        ? { zu: ordnerZu, umschalten: (zweig) => setOffen(umschalten(offen, o.id, eltern, zweig)) }
+                        : undefined
+                    }
                     symbol={SYMBOL[o.rolle]}
                     name={anzeigename(o, t)}
-                    ungelesen={o.ungelesen}
+                    ungelesen={ungelesen}
                     wartend={istWiedervorlage(o) ? (wiedervorlageZahlen[o.kontoId] ?? 0) : 0}
                     stern={favoriten.includes(o.id)}
                     aktiv={ziel.typ === 'ordner' && ziel.id === o.id}
@@ -304,7 +343,8 @@ export function Ordnerspalte({
                     aufUeber={(an) => setUeber(an ? o.id : null)}
                     aufAblegen={(ids) => aufAblegen?.(o.id, ids)}
                   />
-                ))}
+                  )
+                })}
             </section>
           )
         })}
@@ -339,7 +379,16 @@ interface ZeileProps {
   ueber?: boolean
   aufUeber?: (an: boolean) => void
   aufAblegen?: (ids: string[]) => void
+  /** Platz links für den Pfeil, auch an Zeilen ohne: So stehen die Symbole
+   *  eines Postfachs untereinander. */
+  rinne?: boolean
+  /** Gesetzt an Ordnern mit Unterordnern, wenn der Schalter an ist. */
+  klappe?: { zu: boolean; umschalten: (zweig: boolean) => void }
 }
+
+/** Wie lange ein Ziehen über einem zugeklappten Ordner verweilt, bis er
+ *  aufgeht: Sonst käme man nie in einen Unterordner. */
+const AUFKLAPPEN_BEIM_ZIEHEN_MS = 700
 
 /* ⚠️ **Ein Unterordner gehört unter seinen Ordner, nicht ans Ende der Liste.**
  *
@@ -415,8 +464,17 @@ function Zeile({
   ueber = false,
   aufUeber,
   aufAblegen,
+  rinne = false,
+  klappe,
 }: ZeileProps) {
   const { t } = useTranslation()
+  const ziehUhr = useRef<number | null>(null)
+  const uhrWeg = () => {
+    if (ziehUhr.current !== null) window.clearTimeout(ziehUhr.current)
+    ziehUhr.current = null
+  }
+  useEffect(() => uhrWeg, [])
+  const einzug = 8 + tiefe * 14 + (rinne ? 16 : 0)
   const knopf = (
     <button
       type="button"
@@ -430,14 +488,28 @@ function Zeile({
               e.preventDefault()
               e.dataTransfer.dropEffect = 'move'
               if (!ueber) aufUeber?.(true)
+              if (klappe?.zu && ziehUhr.current === null) {
+                ziehUhr.current = window.setTimeout(() => {
+                  ziehUhr.current = null
+                  klappe.umschalten(false)
+                }, AUFKLAPPEN_BEIM_ZIEHEN_MS)
+              }
             }
           : undefined
       }
-      onDragLeave={ablegbar ? () => aufUeber?.(false) : undefined}
+      onDragLeave={
+        ablegbar
+          ? () => {
+              uhrWeg()
+              aufUeber?.(false)
+            }
+          : undefined
+      }
       onDrop={
         ablegbar
           ? (e) => {
               e.preventDefault()
+              uhrWeg()
               aufUeber?.(false)
               try {
                 const ids = JSON.parse(e.dataTransfer.getData('text/nexmail-nachrichten') || '[]')
@@ -452,7 +524,7 @@ function Zeile({
       aria-current={aktiv ? 'true' : undefined}
       // Einrücken über Polster, nicht über einen Rand: So bleibt die ganze
       // Zeile anklickbar und als Ablageziel erreichbar.
-      style={tiefe > 0 ? { paddingLeft: 8 + tiefe * 14 } : undefined}
+      style={einzug > 8 ? { paddingLeft: einzug } : undefined}
       className={
         'flex w-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ' +
         'transition-colors duration-[var(--dur-fast)] [&>svg]:size-4 [&>svg]:shrink-0 ' +
@@ -485,14 +557,36 @@ function Zeile({
       )}
     </button>
   )
-  if (!aufMenue) return knopf
+  /* ⚠️ **Der Pfeil liegt über der Zeile, nicht in ihr**: ein Knopf in einem
+     Knopf ist kein gültiges Dokument. Er sitzt im Einzug, die Zeile bleibt
+     bis an den Rand anklickbar und Ablageziel. Alt-Klick klappt den ganzen
+     Zweig. */
+  const zeile = klappe ? (
+    <div className="relative flex min-w-0 flex-1">
+      {knopf}
+      <button
+        type="button"
+        aria-expanded={!klappe.zu}
+        aria-label={klappe.zu ? t('ordner.unterordner_zeigen', { name }) : t('ordner.unterordner_ausblenden', { name })}
+        title={t('ordner.klappen_hinweis')}
+        onClick={(e) => klappe.umschalten(e.altKey)}
+        style={{ left: einzug - 18 }}
+        className="absolute top-1/2 flex size-4 -translate-y-1/2 items-center justify-center rounded-sm text-fg-4 hover:bg-surface-3 hover:text-fg-1"
+      >
+        {klappe.zu ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+      </button>
+    </div>
+  ) : (
+    knopf
+  )
+  if (!aufMenue) return zeile
 
   /* ⚠️ **Neben der Zeile, nicht in ihr.** Die Zeile ist selbst ein Knopf, und
      ein Knopf in einem Knopf ist kein gültiges Dokument: Der innere wäre für
      die Tastatur und für Vorlesehilfen nicht erreichbar. */
   return (
     <div className="flex items-center gap-0.5">
-      {knopf}
+      {zeile}
       <button
         type="button"
         aria-label={t('ordner.mehr_zu', { name })}

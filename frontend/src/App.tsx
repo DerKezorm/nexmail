@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Archive,
   ChevronsDownUp,
+  ChevronsUpDown,
   Download,
   Clock,
   CornerUpLeft,
@@ -159,6 +160,7 @@ import type { Listenfilter } from './api/laden'
 import { zeitzoneSetzen } from './lib/format'
 import { servermeldung } from './lib/servermeldung'
 import { namensraumWurzel, ordnerName } from './lib/ordnername'
+import { allesUmschalten, elternKarte, mitKindern, OFFEN_SCHLUESSEL, SCHALTER_SCHLUESSEL } from './lib/ordnerklappen'
 import { ausMenue } from './lib/befehle'
 import type { Befehl } from './lib/befehle'
 import { Befehlspalette } from './components/Befehlspalette'
@@ -520,6 +522,9 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
     [favoriten, t],
   )
   const [eingeklappt, setEingeklappt] = useGemerkt<string[]>('nexmail.eingeklappt', [])
+  // Unterordner klappen (Issue #32): dieselben Schlüssel wie die Ordnerspalte.
+  const [unterordnerKlappbar] = useGemerkt<boolean>(SCHALTER_SCHLUESSEL, true)
+  const [offeneUnterordner, setOffeneUnterordner] = useGemerkt<string[]>(OFFEN_SCHLUESSEL, [])
 
   const [verfassen, setVerfassen] = useState<{
     offen: boolean
@@ -2099,6 +2104,26 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
       symbol: <ChevronsDownUp />,
       tun: () => einklappenUmschalten(o.kontoId),
     },
+    /* Alle Unterordner des Postfachs auf einmal (Issue #32): Wer 80 Ordner
+       hat, soll nicht 80-mal klicken. Nur, wenn es welche gibt. */
+    ...(unterordnerKlappbar && mitKindern(elternKarte(ordner.filter((x) => x.kontoId === o.kontoId))).size > 0
+      ? [
+          {
+            id: 'alle_zuklappen',
+            text: t('ordner.alle_zuklappen'),
+            symbol: <ChevronsDownUp />,
+            tun: () =>
+              setOffeneUnterordner(allesUmschalten(offeneUnterordner, ordner.filter((x) => x.kontoId === o.kontoId), false)),
+          },
+          {
+            id: 'alle_aufklappen',
+            text: t('ordner.alle_aufklappen'),
+            symbol: <ChevronsUpDown />,
+            tun: () =>
+              setOffeneUnterordner(allesUmschalten(offeneUnterordner, ordner.filter((x) => x.kontoId === o.kontoId), true)),
+          },
+        ]
+      : []),
     {
       id: 'alles_gelesen',
       trennerDavor: true,

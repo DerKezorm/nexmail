@@ -19,6 +19,7 @@ import { AppearanceCard } from '../vendor/nexkonten/AccountCards'
 import { Box, Button, Card, CheckboxRow, Notice, Row, Rows, SelectField } from '../vendor/nexui'
 import { api } from '../api/client'
 import { useGemerkt } from '../lib/haken'
+import { SCHALTER_SCHLUESSEL } from '../lib/ordnerklappen'
 import { WISCH_LINKS_VORGABE, WISCH_RECHTS_VORGABE } from '../lib/wischen'
 import type { WischAktion } from '../lib/wischen'
 import { DANACH_REIHE, danachAus } from '../lib/danach'
@@ -69,6 +70,7 @@ export function Darstellung({ ichNeuLaden, modus, aufModus }: Props = {}) {
   const [dichte, setDichte] = useGemerkt<Dichte>('nexmail.dichte', 'normal')
   const [anreisser, setAnreisser] = useGemerkt<boolean>('nexmail.anreisser', true)
   const [punkte, setPunkte] = useGemerkt<boolean>('nexmail.punkte', true)
+  const [unterordner, setUnterordner] = useGemerkt<boolean>(SCHALTER_SCHLUESSEL, true)
   /* Der Kreis vor jedem Absender. Im Browser: ob die Liste dafür Platz
      hergibt, ist eine Frage des Bildschirms. Was darin steht und ob dafür
      etwas geholt wird, steht unten bei den Bildern und liegt im Server. */
@@ -266,6 +268,12 @@ export function Darstellung({ ichNeuLaden, modus, aufModus }: Props = {}) {
           onChange={setAbsenderbilder}
         />
         <CheckboxRow checked={punkte} label={t('darstellung.punkte')} hint={t('darstellung.punkte_hinweis')} onChange={setPunkte} />
+        <CheckboxRow
+          checked={unterordner}
+          label={t('darstellung.unterordner')}
+          hint={t('darstellung.unterordner_hinweis')}
+          onChange={setUnterordner}
+        />
         <CheckboxRow
           checked={eindunkeln}
           label={t('darstellung.eindunkeln')}
