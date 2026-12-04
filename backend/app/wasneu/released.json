@@ -66,5 +66,9 @@
   "0.38.0": {
     "de": "sha256-dn6EIKMeFfQh7XO36q/ijDZopSUcDcM69aYKA2lA9tM=",
     "en": "sha256-tAuIV8ogff0V7m5AU9uRlqukqYs+27jfq6ipkaQPU+0="
+  },
+  "0.39.0": {
+    "de": "sha256-4n07TS/BjCOae5AHqXYG6I0cRoSqYp19bFcxOKpdlYw=",
+    "en": "sha256-w+kKk1VchDNvgiClY0pDeqxvUK9p+Q+9+Q6cWMiGRaU="
   }
 }
