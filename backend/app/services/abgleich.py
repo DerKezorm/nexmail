@@ -84,6 +84,14 @@ KOERPER_FRIST: ContextVar[float | None] = ContextVar("koerper_frist", default=No
 #: So lange läuft ein Vorgang im Hintergrund, den keine Anfrage mehr abwartet.
 HINTERGRUND_FRIST = 60.0
 
+#: ⚠️ **Wie lange ein Abgleich, den niemand abwartet, das Schloss eines
+#: Postfachs am Stück hält** (Issue #35). Der Takt holt seit 0.39.1 auch die
+#: übrigen Ordner; beim ersten Mal sind das bei einem großen Postfach
+#: Zehntausende Mails. Am Stück hielte das jedes Verschieben und Löschen
+#: stundenlang auf. Nach dieser Zeit hört die Runde nach dem laufenden Block
+#: auf, und die nächste macht weiter: Jeder Block ist schon festgeschrieben.
+HINTERGRUND_RUNDE_SEKUNDEN = 30.0
+
 
 class WartenFehler(Meldung):
     """Gerade geht es nicht, gleich wieder. Wird zu 503 samt ``Retry-After``.
@@ -192,6 +200,46 @@ class Runde:
     #: über den ganzen Ordner - sonst schiebt eine Regel Post zurück, die
     #: jemand von Hand woandershin geräumt hat.
     neue_ids: list[int] = field(default_factory=list)
+    #: Die Runde hörte an ihrer Zeitgrenze auf; es fehlt noch Post (Issue #35).
+    unfertig: bool = False
+
+
+#: Was ``STATUS`` je Ordner gefragt wird (Issue #35).
+STATUS_FELDER = [b"MESSAGES", b"UIDNEXT", b"UIDVALIDITY", b"UNSEEN"]
+
+
+def status_lesen(klient, pfad: str) -> dict[bytes, int] | None:
+    """``STATUS`` eines Ordners, ohne ihn zu öffnen. ``None``: nicht zu erfahren."""
+    try:
+        roh = klient.folder_status(pfad, STATUS_FELDER)
+    except Exception as fehler:  # noqa: BLE001 - dann eben kein Vorab-Blick
+        logger.debug("STATUS of %s failed: %s", pfad, fehler)
+        return None
+    try:
+        return {bytes(k): int(v) for k, v in roh.items()}
+    except (TypeError, ValueError):
+        return None
+
+
+def hat_sich_getan(ordner: Ordner, status: dict[bytes, int] | None) -> bool:
+    """Ob ein Ordner laut ``STATUS`` anders aussieht als hier (Issue #35).
+
+    ⚠️ **Ohne ``STATUS`` heißt nein.** Ein Server, der die Frage nicht
+    beantwortet, bekäme sonst bei jedem Blick einen vollen Abgleich jedes
+    Ordners, und genau das sollte der Blick sparen. Der Klick auf
+    „Aktualisieren“ und das Öffnen des Ordners holen ihn trotzdem.
+    """
+    if not status:
+        return False
+    if not ordner.uidvalidity:
+        return True
+    if status.get(b"UIDVALIDITY", ordner.uidvalidity) != ordner.uidvalidity:
+        return True
+    if status.get(b"MESSAGES", ordner.anzahl) != ordner.anzahl:
+        return True
+    if status.get(b"UIDNEXT", 0) - 1 > ordner.hoechste_uid:
+        return True
+    return status.get(b"UNSEEN", ordner.ungelesen) != ordner.ungelesen
 
 
 def _personen_json(leute) -> str:
@@ -373,10 +421,32 @@ def _alle_uids(klient, vorhanden: int, pfad: str) -> tuple[set[int], bool]:
     return alle, vollstaendig
 
 
-def ordner_abgleichen(klient, db: Session, konto: Konto, ordner: Ordner) -> Runde:
-    """Einen Ordner auf Stand bringen."""
+def ordner_abgleichen(
+    klient,
+    db: Session,
+    konto: Konto,
+    ordner: Ordner,
+    *,
+    bis: float | None = None,
+    status: dict[bytes, int] | None = None,
+) -> Runde:
+    """Einen Ordner auf Stand bringen.
+
+    ``bis`` ist ein Zeitpunkt auf ``time.monotonic()``: Danach hört das Holen
+    nach dem laufenden Block auf (``Runde.unfertig``), mindestens ein Block
+    kommt aber immer. ``status`` ist, was ``STATUS`` vorher sagte; damit
+    berichtigt der Abgleich die Ungelesenen auch jenseits von ``FLAGS_FENSTER``.
+    """
     runde = Runde()
     beginn = time.monotonic()
+    # ⚠️ **Ein Ordner, der hier noch nie stand, bringt keine neue Post**
+    # (Issue #35). Bis 0.39.0 holte nur „Aktualisieren“ die übrigen Ordner, der
+    # Takt nur den Posteingang. Holt der Takt jetzt ein Archiv mit 8.000 Mails
+    # zum ersten Mal, wäre jede davon „neu“: Regeln liefen über den ganzen
+    # Bestand und schöben bewusst Abgelegtes herum, und mit „Alle Ordner
+    # melden“ käme eine Mitteilung je Mail. Der Posteingang bleibt, wie er war:
+    # Sein erster Abgleich ist der des Postfachs, und den fängt ``_melden``.
+    erstmals = not ordner.uidvalidity and ordner.rolle != "posteingang"
 
     zustand = klient.select_folder(ordner.pfad, readonly=True)
     gueltigkeit = int(zustand.get(b"UIDVALIDITY", 0))
@@ -436,6 +506,10 @@ def ordner_abgleichen(klient, db: Session, konto: Konto, ordner: Ordner) -> Rund
     # oben, und die ältere Post kam nie. Nachgeholtes ist aber keine neue
     # Post: Regeln, Abwesenheitsnotiz und Web Push sehen nur, was über der
     # Marke ankam.
+    if erstmals and alle_uids:
+        # Die Marke gleich ganz oben: Was darunter fehlt, ist nachgeholt, auch
+        # in späteren Runden, falls diese an ihrer Zeitgrenze aufhört.
+        ordner.hoechste_uid = max(ordner.hoechste_uid, max(alle_uids))
     grenze = ordner.hoechste_uid
     neue = sorted(u for u in alle_uids if u not in bekannt)
     melden = len(neue) >= FORTSCHRITT_AB
@@ -443,6 +517,15 @@ def ordner_abgleichen(klient, db: Session, konto: Konto, ordner: Ordner) -> Rund
     if melden:
         logger.info("%s: fetching %d messages.", ordner.pfad, len(neue))
     for start in range(0, len(neue), BLOCK):
+        if bis is not None and start and time.monotonic() >= bis:
+            runde.unfertig = True
+            logger.info(
+                "%s: %d of %d messages fetched, the rest follows in the next round.",
+                ordner.pfad,
+                start,
+                len(neue),
+            )
+            break
         if melden and start >= naechste_meldung:
             naechste_meldung += FORTSCHRITT_JE
             logger.info(
@@ -546,6 +629,9 @@ def ordner_abgleichen(klient, db: Session, konto: Konto, ordner: Ordner) -> Rund
             flags = klient.fetch(juengste, ["FLAGS"])
             runde.geaendert = _flags_uebernehmen(db, ordner, flags)
 
+    if status and not runde.unfertig and b"UNSEEN" in status:
+        runde.geaendert += _ungelesene_berichtigen(klient, db, ordner, status[b"UNSEEN"])
+
     # Die Zähler kommen aus den Nachrichten, nicht aus dem, was der Server
     # gemeldet hat: Sonst stimmen sie nach einem lokalen Verschieben nicht mehr.
     ordner.anzahl = db.query(Nachricht).filter(Nachricht.ordner_id == ordner.id).count()
@@ -566,6 +652,47 @@ def ordner_abgleichen(klient, db: Session, konto: Konto, ordner: Ordner) -> Rund
             runde.entfernt,
         )
     return runde
+
+
+def _ungelesene_berichtigen(klient, db: Session, ordner: Ordner, soll: int) -> int:
+    """Gelesen/ungelesen jenseits von ``FLAGS_FENSTER`` nachziehen (Issue #35).
+
+    Der Abgleich liest die Flags nur der jüngsten ``FLAGS_FENSTER`` Mails.
+    Wer im Spam-Ordner mit 10.000 Mails ältere anderswo liest, sah hier
+    dauerhaft eine falsche Zahl, und der Takt hielte den Ordner bei jedem
+    Blick für geändert. ``SEARCH UNSEEN`` nennt die ungelesenen UIDs auf
+    einmal.
+
+    ⚠️ **Nur wenn die Antwort zu ``STATUS`` passt.** Ein Server mit
+    Mengengrenze kappt die Suche ohne Fehler (Issue #9); eine gekappte Liste
+    machte ungelesene Mails hier zu gelesenen. Kam zwischen ``STATUS`` und
+    der Suche etwas dazu, passt es nicht, und die nächste Runde versucht es.
+    """
+    hier = (
+        db.query(Nachricht)
+        .filter(Nachricht.ordner_id == ordner.id, Nachricht.gelesen.is_(False))
+        .count()
+    )
+    if hier == soll:
+        return 0
+    try:
+        ungelesen = set(klient.search(["UNSEEN"]))
+    except Exception as fehler:  # noqa: BLE001 - dann bleibt die Zahl, wie sie war
+        logger.debug("SEARCH UNSEEN in %s failed: %s", ordner.pfad, fehler)
+        return 0
+    if len(ungelesen) != soll:
+        return 0
+    geaendert = 0
+    for zeile in db.query(Nachricht).filter(Nachricht.ordner_id == ordner.id):
+        gelesen = zeile.uid not in ungelesen
+        if zeile.gelesen != gelesen:
+            zeile.gelesen = gelesen
+            geaendert += 1
+    if geaendert:
+        # Die Zähler darunter fragen die Datenbank, nicht diese Objekte.
+        db.flush()
+        logger.info("%s: read state of %d older message(s) corrected.", ordner.pfad, geaendert)
+    return geaendert
 
 
 #: Welche unlesbaren Mails schon mit Rückverfolg gemeldet wurden, als
@@ -992,12 +1119,19 @@ def koerper_mit_frist(nachricht_id: int, frist: float) -> None:
 _laufende_abgleiche: set[str] = set()
 
 
-def im_hintergrund(konto_id: str, nur_posteingang: bool = True) -> bool:
+def im_hintergrund(
+    konto_id: str,
+    nur_posteingang: bool = True,
+    *,
+    nur_geaenderte: bool = False,
+    begrenzt: bool = False,
+) -> bool:
     """Einen Abgleich anstoßen und nicht auf ihn warten. Falsch: läuft schon.
 
-    ⚠️ **Für das Ziehen in der App.** Ein voller Abgleich dauert beim ersten
-    Mal Stunden, und mehr als einer je Postfach hilft nichts. Das Ergebnis
-    kommt über den Änderungs-Feed.
+    ⚠️ **Für das Ziehen in der App und ein neues Postfach.** Ein voller
+    Abgleich dauert beim ersten Mal Stunden, und mehr als einer je Postfach
+    hilft nichts. Das Ergebnis kommt über den Änderungs-Feed. ``begrenzt``
+    hört nach ``HINTERGRUND_RUNDE_SEKUNDEN`` auf (Issue #35).
     """
     from ..db import SessionLocal
 
@@ -1012,7 +1146,13 @@ def im_hintergrund(konto_id: str, nur_posteingang: bool = True) -> bool:
             with SessionLocal() as db:
                 konto = db.get(Konto, konto_id)
                 if konto is not None:
-                    konto_abgleichen(db, konto, nur_posteingang=nur_posteingang)
+                    konto_abgleichen(
+                        db,
+                        konto,
+                        nur_posteingang=nur_posteingang,
+                        nur_geaenderte=nur_geaenderte,
+                        bis=time.monotonic() + HINTERGRUND_RUNDE_SEKUNDEN if begrenzt else None,
+                    )
         except Exception as fehler:  # noqa: BLE001 - niemand wartet darauf
             logger.info("A background sync did not finish: %s", type(fehler).__name__)
         finally:
@@ -1021,6 +1161,105 @@ def im_hintergrund(konto_id: str, nur_posteingang: bool = True) -> bool:
 
     threading.Thread(target=lauf, name="nexmail-app-abgleich", daemon=True).start()
     return True
+
+
+#: Ob ``ordner_nachziehen`` und ``neues_postfach`` im eigenen Faden laufen.
+#: Die Tests stellen es ab (``conftest.py``): Dann läuft es gleich, und kein
+#: Faden fasst die Datenbank nach dem Test noch an.
+IM_FADEN = True
+
+#: So lange fragt das Öffnen desselben Ordners nicht noch einmal (Issue #35).
+ORDNER_OEFFNEN_ABSTAND = 30.0
+#: Höchstens so viele begrenzte Runden nacheinander, wenn ein Ordner beim
+#: Öffnen zum ersten Mal kommt; den Rest holt der Takt.
+ORDNER_OEFFNEN_RUNDEN = 120
+
+_ordner_zuletzt: dict[int, float] = {}
+_ordner_unterwegs: set[int] = set()
+
+
+def _starten(ziel, name: str) -> None:
+    if IM_FADEN:
+        threading.Thread(target=ziel, name=name, daemon=True).start()
+    else:
+        ziel()
+
+
+def ordner_nachziehen(konto_id: str, ordner_id: int) -> bool:
+    """Einen Ordner beim Öffnen im Hintergrund nachziehen (Issue #35).
+
+    Der Kommentar im Takt versprach das seit 0.1.0 („alles andere holt der
+    Abgleich beim Öffnen des Ordners“), gebaut war es nie. Falsch heißt: läuft
+    schon, oder gerade erst gefragt.
+
+    ⚠️ **In begrenzten Runden mit Pause dazwischen.** Ein Ordner, der zum
+    ersten Mal kommt, kann Zehntausende Mails haben. Am Stück hielte das
+    Schloss jedes Verschieben und Löschen auf; zwischen zwei Runden kommt eine
+    wartende Handlung dran. Nach jeder Runde mit Bewegung lädt die Liste nach
+    (``ereignisse``), so wächst sie, während geholt wird.
+    """
+    with _unterwegs_schloss:
+        jetzt = time.monotonic()
+        zuletzt = _ordner_zuletzt.get(ordner_id)
+        if ordner_id in _ordner_unterwegs or (
+            zuletzt is not None and jetzt - zuletzt < ORDNER_OEFFNEN_ABSTAND
+        ):
+            return False
+        _ordner_unterwegs.add(ordner_id)
+        _ordner_zuletzt[ordner_id] = jetzt
+
+    def lauf() -> None:
+        from ..db import SessionLocal
+
+        token = SCHLOSS_FRIST.set(HINTERGRUND_FRIST)
+        try:
+            for _ in range(ORDNER_OEFFNEN_RUNDEN):
+                with SessionLocal() as db:
+                    konto = db.get(Konto, konto_id)
+                    ordner = db.get(Ordner, ordner_id)
+                    if konto is None or ordner is None or not konto.aktiv:
+                        return
+                    with HALTER.schloss(konto.id):
+                        klient = imapdienst.fuer_konto(db, konto)
+                        try:
+                            runde = ordner_abgleichen(
+                                klient,
+                                db,
+                                konto,
+                                ordner,
+                                bis=time.monotonic() + HINTERGRUND_RUNDE_SEKUNDEN,
+                            )
+                        finally:
+                            try:
+                                klient.logout()
+                            except Exception:  # noqa: BLE001
+                                pass
+                    db.commit()
+                    if runde.neu or runde.nachgeholt or runde.entfernt or runde.geaendert:
+                        ereignisse.melden(konto.benutzer_id)
+                if not runde.unfertig:
+                    return
+                time.sleep(1.0 if IM_FADEN else 0)
+        except Exception as fehler:  # noqa: BLE001 - niemand wartet darauf
+            logger.info("Bringing folder %s up to date did not finish: %s", ordner_id, fehler)
+        finally:
+            SCHLOSS_FRIST.reset(token)
+            with _unterwegs_schloss:
+                _ordner_unterwegs.discard(ordner_id)
+
+    _starten(lauf, "nexmail-ordner-nachziehen")
+    return True
+
+
+def neues_postfach(konto_id: str) -> None:
+    """Ein frisch angelegtes Postfach gleich abgleichen, alle Ordner (Issue #35).
+
+    Bis 0.39.0 kam danach nur der Posteingang, und die übrigen Ordner blieben
+    leer, bis jemand „Aktualisieren“ klickte. Begrenzt wie im Takt: Der
+    nächste Takt macht weiter, solange etwas fehlt.
+    """
+    if IM_FADEN:
+        im_hintergrund(konto_id, nur_posteingang=False, nur_geaenderte=True, begrenzt=True)
 
 
 #: So beginnt ein Anreißer, der aus einem ``<style>``-Block entstand.
@@ -1233,8 +1472,22 @@ def _verbindung_heilen(db: Session, konto: Konto, klient):
     return imapdienst.fuer_konto(db, konto)
 
 
-def konto_abgleichen(db: Session, konto: Konto, nur_posteingang: bool = False) -> dict[str, Runde]:
-    """Alle (oder nur den wichtigsten) Ordner eines Kontos abgleichen."""
+def konto_abgleichen(
+    db: Session,
+    konto: Konto,
+    nur_posteingang: bool = False,
+    *,
+    nur_geaenderte: bool = False,
+    bis: float | None = None,
+) -> dict[str, Runde]:
+    """Alle (oder nur den wichtigsten) Ordner eines Kontos abgleichen.
+
+    ``nur_geaenderte`` (Issue #35): der Posteingang immer, die übrigen
+    abonnierten Ordner nur, wenn ``STATUS`` sagt, dass sich dort etwas getan
+    hat. So bleiben auch Ordner aktuell, in die der Mailserver selbst
+    einsortiert, ohne dass jede Runde jeden Ordner öffnet. ``bis`` begrenzt
+    die Runde (``HINTERGRUND_RUNDE_SEKUNDEN``); was fehlt, holt die nächste.
+    """
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     ergebnis: dict[str, Runde] = {}
@@ -1249,14 +1502,29 @@ def konto_abgleichen(db: Session, konto: Konto, nur_posteingang: bool = False) -
         try:
             _ordnerliste_nachziehen(klient, db, konto)
             ordner = [o for o in konto.ordner if o.waehlbar and o.abonniert]
+            # Der Posteingang zuerst: Hört eine begrenzte Runde auf, dann
+            # nicht ausgerechnet vor ihm.
+            ordner.sort(key=lambda o: o.rolle != "posteingang")
             if nur_posteingang:
                 ordner = [o for o in ordner if o.rolle == "posteingang"]
             for eintrag in ordner:
                 # Vorher gemerkt: Nach dem Zurückrollen ist die Zeile abgelaufen.
                 pfad = eintrag.pfad
+                if bis is not None and ergebnis and time.monotonic() >= bis:
+                    logger.info("A sync round stopped at its time limit before %s.", pfad)
+                    # Die letzte Runde trägt es; der Takt fragt danach.
+                    next(reversed(ergebnis.values())).unfertig = True
+                    break
+                status = None
+                if nur_geaenderte and eintrag.rolle != "posteingang":
+                    status = status_lesen(klient, pfad)
+                    if not hat_sich_getan(eintrag, status):
+                        continue
                 ordner_seit = time.monotonic()
                 try:
-                    ergebnis[pfad] = ordner_abgleichen(klient, db, konto, eintrag)
+                    ergebnis[pfad] = ordner_abgleichen(
+                        klient, db, konto, eintrag, bis=bis, status=status
+                    )
                 except Exception as fehler:  # noqa: BLE001
                     # ⚠️ Ein Ordner, der klemmt, darf nicht den ganzen Abgleich
                     # abbrechen. Sonst hält ein einziger kaputter Ordner das

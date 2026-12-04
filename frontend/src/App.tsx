@@ -109,6 +109,7 @@ import { api, ApiFehler } from './api/client'
 import {
   abbestellen,
   abgleichen,
+  ordnerNachziehen,
   ereignisWarten,
   SEITE,
   merkpunkt,
@@ -360,6 +361,18 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
 
   const [konten, setKonten] = useState<Konto[]>([])
   const [ordner, setOrdner] = useState<Ordner[]>([])
+
+  /* ⚠️ **Ein geöffneter Ordner wird im Hintergrund nachgezogen** (Issue #35).
+     Bis 0.39.0 holte der Takt nur den Posteingang; andere Ordner blieben leer,
+     bis jemand „Aktualisieren“ klickte. Anstoßen, nicht abwarten: Was kommt,
+     meldet der Ereigniszähler, und die Liste lädt von selbst nach. */
+  const offenerOrdnerId = ziel.typ === 'ordner' ? ziel.id : null
+  const offenesPostfach = offenerOrdnerId
+    ? (ordner.find((o) => o.id === offenerOrdnerId)?.kontoId ?? null)
+    : null
+  useEffect(() => {
+    if (offenerOrdnerId && offenesPostfach) void ordnerNachziehen(offenesPostfach, offenerOrdnerId)
+  }, [offenerOrdnerId, offenesPostfach])
   /* Die Schlagwort-Definitionen — Marken, Menü und Filterzeile hängen daran.
      Geladen mit dem Stamm: Der Abgleich kann fremde Atome mitbringen, und
      die sollen ohne F5 erscheinen. */

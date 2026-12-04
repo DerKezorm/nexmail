@@ -1516,6 +1516,7 @@
     "eintrag_fremd": "At least one selected entry is not in your address book.",
     "eintrag_unbekannt": "There is no such entry.",
     "eintrag_zurueckgenommen": "That entry has been withdrawn in the meantime.",
+    "ordner_unbekannt": "That folder does not exist in this mailbox.",
     "elternordner_unbekannt": "That parent folder does not exist in this mailbox.",
     "empfaenger_abgelehnt": "The outgoing server refused the recipient {{an}}: {{grund}}",
     "empfaenger_fehlt": "A recipient is required.",

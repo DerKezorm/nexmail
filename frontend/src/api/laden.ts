@@ -367,6 +367,17 @@ export async function absenderVergessen(adresse: string): Promise<void> {
   await api.senden('/api/einstellungen/bilder/absender/entfernen', { adresse })
 }
 
+/** Einen Ordner beim Öffnen im Hintergrund nachziehen lassen (Issue #35).
+ *  Anstoßen, nicht abwarten: Was kommt, meldet der Ereigniszähler, und die
+ *  Liste lädt von selbst nach. Ein Fehler hier ist keiner für den Menschen. */
+export async function ordnerNachziehen(kontoId: string, ordnerId: string): Promise<void> {
+  try {
+    await api.senden(`/api/konten/${kontoId}/ordner/${ordnerId}/nachziehen`, {})
+  } catch {
+    // Der Takt holt den Ordner ohnehin; hier nur schneller.
+  }
+}
+
 export async function abgleichen(): Promise<{ neu: number; entfernt: number; ordner: number }> {
   return api.senden('/api/nachrichten/abgleichen', {})
 }

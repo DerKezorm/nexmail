@@ -8,10 +8,15 @@ wieder auf; dieselbe Verbindung, die auch ein Klick auf „Aktualisieren"
 benutzt, und dasselbe Schloss. Wer den Preis zahlen will, schaltet IDLE je
 Postfach ein (``postfachwache.py``); der Takt läuft trotzdem als Netz darunter.
 
-⚠️ **Nur der Posteingang.** Ein voller Durchlauf über alle Ordner kostet bei
-einem großen Postfach Sekunden — alle zwei Minuten wäre das eine dauerhafte
-Last für nichts. Neue Post kommt in den Posteingang; alles andere holt der
-Abgleich von Hand oder beim Öffnen des Ordners.
+⚠️ **Jede Runde der Posteingang, alle ``ORDNER_BLICK_SEKUNDEN`` auch der Rest**
+(Issue #35). Bis 0.39.0 holte der Takt nur den Posteingang, und der Kommentar
+hier versprach, dass „alles andere“ beim Öffnen des Ordners kommt. Das war nie
+gebaut: Ordner blieben leer, bis jemand „Aktualisieren“ klickte, und was der
+Mailserver selbst in Unterordner sortierte, kam nie an. Jetzt fragt der Takt
+die übrigen abonnierten Ordner mit ``STATUS`` (ohne sie zu öffnen) und gleicht
+nur die ab, an denen sich etwas getan hat, begrenzt auf
+``abgleich.HINTERGRUND_RUNDE_SEKUNDEN`` je Postfach. Hört eine Runde an der
+Grenze auf, schaut die nächste gleich wieder hin.
 
 ⚠️ **Ein Postfach, das klemmt, hält den Takt nicht auf.** Sonst bringt ein
 falsch eingetragener Server alle anderen zum Stillstand.
@@ -492,6 +497,14 @@ def anhalten() -> None:
     _halt.set()
 
 
+#: Wie oft der Takt auch die übrigen Ordner eines Postfachs ansieht (Issue #35).
+ORDNER_BLICK_SEKUNDEN = 300.0
+
+#: Je Postfach: ab wann (``time.monotonic()``) der nächste Blick fällig ist.
+#: Nach einem Neustart sofort, ein Neustart kostet so einen Blick mehr.
+_ordnerblick_faellig: dict[str, float] = {}
+
+
 def _schleife(takt: int) -> None:
     # ⚠️ **Erst warten, dann arbeiten.** Beim Start läuft ohnehin schon genug
     # (Schemapflege, Warteschlange); ein Abgleich obendrauf verzögert die
@@ -509,7 +522,7 @@ def _schleife(takt: int) -> None:
 
 
 def einmal() -> dict[str, int]:
-    """Eine Runde: jedes Postfach einmal, nur der Posteingang."""
+    """Eine Runde: jedes Postfach einmal, der Posteingang und, wenn fällig, der Rest."""
     from . import abgleich
     from . import imap as imapdienst
 
@@ -577,7 +590,20 @@ def _runde() -> dict[str, int]:
             _offen.clear()
             _postfach = (kurz(adresse), uhr(), threading.get_ident())
             try:
-                runden = abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+                blick = time.monotonic() >= _ordnerblick_faellig.get(konto.id, 0.0)
+                if blick:
+                    runden = abgleich.konto_abgleichen(
+                        db,
+                        konto,
+                        nur_geaenderte=True,
+                        bis=time.monotonic() + abgleich.HINTERGRUND_RUNDE_SEKUNDEN,
+                    )
+                    unfertig = any(r.unfertig for r in runden.values())
+                    _ordnerblick_faellig[konto.id] = (
+                        0.0 if unfertig else time.monotonic() + ORDNER_BLICK_SEKUNDEN
+                    )
+                else:
+                    runden = abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
                 stand["neu"] += sum(r.neu for r in runden.values())
             except abgleich.WartenFehler:
                 # Das Schloss hielt jemand anderes länger als die Frist; wer,

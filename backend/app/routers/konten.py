@@ -22,6 +22,7 @@ from sqlalchemy import case, func, select
 from ..deps import AngemeldeterBenutzer, DbSession
 from ..models import Nachricht
 from ..services import (
+    abgleich,
     imap as imapdienst,
     konten as kontendienst,
     ordner as ordnerdienst,
@@ -457,6 +458,8 @@ def anlegen(eingabe: Eingabe, person: AngemeldeterBenutzer, db: DbSession) -> Ko
 
     kontendienst.ordner_uebernehmen(db, konto, befund.ordner)
     db.refresh(konto)
+    # Gleich alle Ordner holen, nicht nur den Posteingang (Issue #35).
+    abgleich.neues_postfach(konto.id)
     return _antwort(konto)
 
 
@@ -555,6 +558,36 @@ class NeuerOrdner(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     #: Unter welchem Ordner er entstehen soll. Leer heißt: oberste Ebene.
     eltern_id: int | None = None
+
+
+class Nachziehstand(BaseModel):
+    #: Falsch: Der Ordner wird schon geholt oder wurde gerade erst gefragt.
+    gestartet: bool
+
+
+@router.post(
+    "/{konto_id}/ordner/{ordner_id}/nachziehen",
+    response_model=Nachziehstand,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def ordner_nachziehen(
+    konto_id: str, ordner_id: int, person: AngemeldeterBenutzer, db: DbSession
+) -> Nachziehstand:
+    """Einen Ordner beim Öffnen im Hintergrund nachziehen (Issue #35).
+
+    Anstoßen, nicht abwarten: Was kommt, meldet ``/api/nachrichten/ereignisse``,
+    und die Liste lädt von selbst nach. Fremde und unbekannte Ordner sind 404.
+    """
+    try:
+        konto = kontendienst.eines(db, person, konto_id)
+    except (kontendienst.KontoFehler, aliasdienst.AliasFehler) as fehler:
+        raise MeldungHttp.aus(fehler, status.HTTP_404_NOT_FOUND) from fehler
+    ordner = next((o for o in konto.ordner if o.id == ordner_id), None)
+    if ordner is None or not ordner.waehlbar:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ordner_unbekannt")
+    if not konto.aktiv:
+        return Nachziehstand(gestartet=False)
+    return Nachziehstand(gestartet=abgleich.ordner_nachziehen(konto.id, ordner.id))
 
 
 @router.post("/{konto_id}/ordner", response_model=OrdnerAntwort, status_code=status.HTTP_201_CREATED)

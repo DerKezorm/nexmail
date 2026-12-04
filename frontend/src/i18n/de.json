@@ -1516,6 +1516,7 @@
     "eintrag_fremd": "Mindestens ein gewählter Eintrag steht nicht in deinem Adressbuch.",
     "eintrag_unbekannt": "Diesen Eintrag gibt es nicht.",
     "eintrag_zurueckgenommen": "Der Eintrag wurde inzwischen zurückgenommen.",
+    "ordner_unbekannt": "Diesen Ordner gibt es in diesem Postfach nicht.",
     "elternordner_unbekannt": "Den übergeordneten Ordner gibt es in diesem Postfach nicht.",
     "empfaenger_abgelehnt": "Der Postausgang hat den Empfänger {{an}} abgelehnt: {{grund}}",
     "empfaenger_fehlt": "Ohne Empfänger geht es nicht.",

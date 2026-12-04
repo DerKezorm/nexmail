@@ -1014,17 +1014,21 @@ def test_wiedervorlage(api, stand, monkeypatch):
 
 def test_abgleich_wird_angestossen_nicht_abgewartet(api, stand, monkeypatch):
     gestartet = []
-    monkeypatch.setattr(abgleich, "im_hintergrund", lambda k: gestartet.append(k) or True)
+    monkeypatch.setattr(abgleich, "im_hintergrund", lambda k, **kw: gestartet.append((k, kw)) or True)
 
     antwort = api("POST", "/sync", json={})
 
     assert antwort.status_code == 202
     assert antwort.json() == {"gestartet": 1, "laufen_schon": 0}
-    assert gestartet == [stand["konto"].id]
+    # Issue #35: nicht mehr nur der Posteingang, sondern auch die Ordner, an
+    # denen sich laut STATUS etwas getan hat, begrenzt wie im Takt.
+    assert gestartet == [
+        (stand["konto"].id, {"nur_posteingang": False, "nur_geaenderte": True, "begrenzt": True})
+    ]
 
 
 def test_ein_laufender_abgleich_wird_gemeldet(api, stand, monkeypatch):
-    monkeypatch.setattr(abgleich, "im_hintergrund", lambda _k: False)
+    monkeypatch.setattr(abgleich, "im_hintergrund", lambda _k, **_kw: False)
     assert api("POST", "/sync").json() == {"gestartet": 0, "laufen_schon": 1}
 
 
@@ -1388,7 +1392,7 @@ def test_ein_abgleich_im_hintergrund_laeuft_einmal_je_postfach(db, person, monke
     frei = threading.Event()
     gerufen = []
 
-    def langsam(_db, k, nur_posteingang=False):
+    def langsam(_db, k, nur_posteingang=False, **_kw):
         gerufen.append(k.id)
         frei.wait(5)
         return {}

@@ -100,6 +100,14 @@ def ziel_sofort_nachziehen(monkeypatch):
 
     monkeypatch.setattr(handeln, "NACHZIEHEN_IM_FADEN", False)
 
+    # Dasselbe für das Nachziehen beim Öffnen und ein neues Postfach (Issue #35):
+    # Kein Faden, der nach dem Test noch die Datenbank anfasst.
+    from app.services import abgleich
+
+    monkeypatch.setattr(abgleich, "IM_FADEN", False)
+    monkeypatch.setattr(abgleich, "_ordner_zuletzt", {})
+    monkeypatch.setattr(abgleich, "_ordner_unterwegs", set())
+
 
 @pytest.fixture(autouse=True)
 def anmeldewache_frisch():

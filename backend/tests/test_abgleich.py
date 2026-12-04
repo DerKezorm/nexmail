@@ -698,13 +698,13 @@ def test_eine_gesperrte_sitzung_reisst_die_folgenden_ordner_nicht_mit(db, konto,
     echt = abgleich.ordner_abgleichen
     aufrufe: list[str] = []
 
-    def erster_platzt(klient, db_, konto_, ordner):
+    def erster_platzt(klient, db_, konto_, ordner, **kw):
         aufrufe.append(ordner.pfad)
         if len(aufrufe) == 1:
             # Ein Doppel auf ``uq_ordner_pfad``: scheitert beim Festschreiben.
             db_.add(Ordner(konto_id=konto_.id, pfad=ordner.pfad, name="x", rolle="eigen"))
             db_.commit()
-        return echt(klient, db_, konto_, ordner)
+        return echt(klient, db_, konto_, ordner, **kw)
 
     monkeypatch.setattr(abgleich, "ordner_abgleichen", erster_platzt)
 

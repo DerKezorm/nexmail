@@ -668,17 +668,24 @@ class Abgleichstand(BaseModel):
 def abgleichen(
     person: AngemeldeterBenutzer, db: DbSession, wunsch: Abgleichwunsch | None = None
 ) -> Abgleichstand:
-    """Anstoßen, nicht abwarten: Der Posteingang jedes Postfachs im Hintergrund.
+    """Anstoßen, nicht abwarten: Jedes Postfach im Hintergrund.
 
     ⚠️ **Anders als im Browser.** Dort läuft der Abgleich in der Anfrage und über
     alle Ordner; ein erster Abgleich dauert Stunden, und ein Telefon wartet
     nicht so lange. Das Ergebnis steht danach unter ``/changes``.
+
+    Seit Issue #35 der Posteingang und die Ordner, an denen sich laut
+    ``STATUS`` etwas getan hat, begrenzt wie im Takt. Bis 0.39.0 nur der
+    Posteingang: Was der Mailserver in Unterordner sortierte, kam so nie an.
     """
     ziel = wunsch.konto_id if wunsch else ""
     konten_ = [k for k in kontendienst.meine(db, person) if k.aktiv and (not ziel or k.id == ziel)]
     if ziel and not konten_:
         raise MeldungHttp(status.HTTP_404_NOT_FOUND, "postfach_unbekannt")
-    gestartet = sum(abgleich.im_hintergrund(k.id) for k in konten_)
+    gestartet = sum(
+        abgleich.im_hintergrund(k.id, nur_posteingang=False, nur_geaenderte=True, begrenzt=True)
+        for k in konten_
+    )
     return Abgleichstand(gestartet=gestartet, laufen_schon=len(konten_) - gestartet)
 
 
