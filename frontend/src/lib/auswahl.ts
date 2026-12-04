@@ -85,3 +85,74 @@ export function fuersMehrBlatt<T extends { id: string; deaktiviert?: boolean }>(
     (e) => !IN_DER_LEISTE.includes(e.id) && !NUR_EINZELN.includes(e.id) && e.id !== 'regel',
   )
 }
+
+/** Was ein Strg-Klick (am Mac Cmd-Klick) aus der Mehrfachauswahl macht.
+ *
+ *  ⚠️ **Die offene Mail gehört dazu, sobald das Sammeln beginnt** (Issue #36).
+ *  Bis 0.39.2 nahm der erste Strg-Klick nur die geklickte Zeile auf; die Mail,
+ *  die vorher mit einem einfachen Klick gewählt war, blieb hervorgehoben, aber
+ *  draußen. Der Zähler zählte eine weniger, und Entf ließ sie stehen. So
+ *  sammeln Outlook und der Explorer: A klicken, B und C mit Strg dazu, gewählt
+ *  sind A, B und C.
+ *
+ *  Im Auswahlmodus der schmalen Ansicht nicht: Dort ist ein Tipp ein
+ *  Strg-Klick, und die zuletzt gelesene Mail soll nicht still mitkommen. */
+export function mitStrgUmschalten(
+  mehrfach: readonly string[],
+  offen: string | null,
+  id: string,
+  auswahlmodus = false,
+): string[] {
+  const basis = mehrfach.length === 0 && offen !== null && !auswahlmodus ? [offen] : [...mehrfach]
+  return basis.includes(id) ? basis.filter((x) => x !== id) : [...basis, id]
+}
+
+/** Wie eine Zeile der Liste aussieht. ⚠️ **Was wie gewählt aussieht, ist
+ *  gewählt** (Issue #36): Läuft eine Mehrfachauswahl und die offene Mail ist
+ *  nicht darin, trägt sie nur noch die leise Marke „offen“, nicht die Farbe
+ *  der Auswahl. Sonst sähe man eine Mail markiert, auf die Entf nicht wirkt. */
+export type Zeilenart = 'gewaehlt' | 'mit' | 'offen' | 'frei'
+
+export function zeilenart(istOffen: boolean, istMit: boolean, sammelt: boolean): Zeilenart {
+  if (istOffen && (!sammelt || istMit)) return 'gewaehlt'
+  if (istMit) return 'mit'
+  if (istOffen) return 'offen'
+  return 'frei'
+}
+
+/** Gewählte (offene) Mail und Mehrfachauswahl der Liste. */
+export interface Wahlstand {
+  gewaehlt: string | null
+  mehrfach: string[]
+}
+
+/** Was ein Klick in der Liste aus der Auswahl macht: einfach, mit Strg (Cmd)
+ *  oder mit Umschalt. `reihe` sind die Kennungen in der Reihenfolge der Liste.
+ *  Die Regel steht hier und nicht in `App`, damit ein Test sie mit der echten
+ *  Liste und echten Klicks prüfen kann (`auswahl.liste.test.tsx`). */
+export function wahlNach(
+  stand: Wahlstand,
+  id: string | null,
+  strg: boolean,
+  umschalt: boolean,
+  reihe: readonly string[],
+  auswahlmodus = false,
+): Wahlstand {
+  if (id === null) return { gewaehlt: null, mehrfach: [] }
+  if (strg) {
+    // Zur Auswahl hinzu oder heraus. Der Lesebereich bleibt, wo er ist: Wer
+    // sammelt, will nicht bei jedem Klick eine andere Mail sehen.
+    return {
+      gewaehlt: stand.gewaehlt,
+      mehrfach: mitStrgUmschalten(stand.mehrfach, stand.gewaehlt, id, auswahlmodus),
+    }
+  }
+  if (umschalt && stand.gewaehlt) {
+    const a = reihe.indexOf(stand.gewaehlt)
+    const b = reihe.indexOf(id)
+    if (a >= 0 && b >= 0) {
+      return { gewaehlt: stand.gewaehlt, mehrfach: reihe.slice(Math.min(a, b), Math.max(a, b) + 1) }
+    }
+  }
+  return { gewaehlt: id, mehrfach: [] }
+}

@@ -33,7 +33,7 @@ import type { Konto, Nachricht, Postfachfarbe, Schlagwort } from '../daten/typen
 import { Absenderbild } from './Absenderbild'
 import { EmptyState, Select } from '../ds'
 import { Check, Inbox } from 'lucide-react'
-import { LANGDRUCK_MS, zuWeitGewandert } from '../lib/auswahl'
+import { LANGDRUCK_MS, zeilenart, zuWeitGewandert } from '../lib/auswahl'
 
 const GRUPPEN: Datumsgruppe[] = ['heute', 'gestern', 'diese_woche', 'aelter']
 
@@ -360,6 +360,7 @@ export function Nachrichtenliste({
                         postfachZeigen={postfachZeigen}
                         gewaehlt={n.id === gewaehlt}
                         mitausgewaehlt={mehrfach.includes(n.id)}
+                        sammelt={mehrfach.length > 0}
                         onClick={(strg, umschalt) => aufWahl(n.id, strg, umschalt)}
                         aufOeffnen={aufOeffnen ? () => aufOeffnen(n.id) : undefined}
                         aufKontext={aufKontext}
@@ -419,6 +420,7 @@ export function Nachrichtenliste({
                                 postfachZeigen={postfachZeigen}
                                 gewaehlt={m.id === gewaehlt}
                                 mitausgewaehlt={mehrfach.includes(m.id)}
+                                sammelt={mehrfach.length > 0}
                                 onClick={(strg, umschalt) => aufWahl(m.id, strg, umschalt)}
                                 aufOeffnen={aufOeffnen ? () => aufOeffnen(m.id) : undefined}
                                 aufKontext={aufKontext}
@@ -542,6 +544,9 @@ interface ZeileProps {
   postfachZeigen: boolean
   gewaehlt: boolean
   mitausgewaehlt: boolean
+  /** Läuft eine Mehrfachauswahl? Dann sieht die offene Mail nur gewählt aus,
+   *  wenn sie dazugehört (Issue #36, `zeilenart`). */
+  sammelt?: boolean
   onClick: (strg: boolean, umschalt: boolean) => void
   /** Doppelklick und Eingabetaste — nur ohne Lesebereich gesetzt. */
   aufOeffnen?: () => void
@@ -599,6 +604,7 @@ function Zeile({
   postfachZeigen,
   gewaehlt,
   mitausgewaehlt,
+  sammelt = false,
   onClick,
   aufOeffnen,
   aufKontext,
@@ -863,11 +869,12 @@ function Zeile({
         'relative flex w-full gap-2.5 border-b border-line-subtle px-3 text-left ' +
         (kompakt ? 'py-1 ' : 'py-2 ') +
         'transition-colors duration-[var(--dur-fast)] ' +
-        (gewaehlt
-          ? 'bg-accent-soft'
-          : mitausgewaehlt
-            ? 'bg-surface-3 ring-1 ring-inset ring-accent-line'
-            : 'hover:bg-surface-3')
+        {
+          gewaehlt: 'bg-accent-soft',
+          mit: 'bg-surface-3 ring-1 ring-inset ring-accent-line',
+          offen: 'bg-surface-2 hover:bg-surface-3',
+          frei: 'hover:bg-surface-3',
+        }[zeilenart(gewaehlt, mitausgewaehlt, sammelt)]
       }
     >
       {/* Der Balken links sagt "ungelesen". Er sitzt am Rand und nicht in der

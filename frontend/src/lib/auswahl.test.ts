@@ -7,7 +7,9 @@ import {
   gelesenZiel,
   LANGDRUCK_MS,
   LANGDRUCK_TOLERANZ_PX,
+  mitStrgUmschalten,
   sindAlleGewaehlt,
+  zeilenart,
   zuWeitGewandert,
 } from './auswahl'
 
@@ -122,5 +124,50 @@ describe('Strg+A', () => {
     expect(istAllesWaehlen(taste('a', { ctrlKey: true, altKey: true }))).toBe(false)
     expect(istAllesWaehlen(taste('a', { ctrlKey: true, shiftKey: true }))).toBe(false)
     expect(istAllesWaehlen(taste('s', { ctrlKey: true }))).toBe(false)
+  })
+})
+
+describe('mitStrgUmschalten (Issue #36)', () => {
+  it('nimmt die offene Mail mit, sobald das Sammeln beginnt', () => {
+    /* Der gemeldete Fall: A geklickt, B und C mit Strg dazu. */
+    const nachB = mitStrgUmschalten([], 'a', 'b')
+    expect(nachB).toEqual(['a', 'b'])
+    expect(mitStrgUmschalten(nachB, 'a', 'c')).toEqual(['a', 'b', 'c'])
+  })
+
+  it('nimmt sie danach nicht noch einmal auf, wenn sie herausgenommen wurde', () => {
+    const ohneA = mitStrgUmschalten(['a', 'b'], 'a', 'a')
+    expect(ohneA).toEqual(['b'])
+    expect(mitStrgUmschalten(ohneA, 'a', 'c')).toEqual(['b', 'c'])
+  })
+
+  it('ohne offene Mail beginnt die Auswahl mit der geklickten Zeile', () => {
+    expect(mitStrgUmschalten([], null, 'b')).toEqual(['b'])
+  })
+
+  it('Strg-Klick auf die offene Mail allein lässt nichts gesammelt', () => {
+    expect(mitStrgUmschalten([], 'a', 'a')).toEqual([])
+  })
+
+  it('nimmt eine gewählte Zeile wieder heraus', () => {
+    expect(mitStrgUmschalten(['a', 'b', 'c'], 'a', 'b')).toEqual(['a', 'c'])
+  })
+
+  it('im Auswahlmodus der schmalen Ansicht kommt die gelesene Mail nicht mit', () => {
+    expect(mitStrgUmschalten([], 'a', 'b', true)).toEqual(['b'])
+  })
+})
+
+describe('zeilenart (Issue #36)', () => {
+  it('ohne Sammeln ist die offene Mail die gewählte', () => {
+    expect(zeilenart(true, false, false)).toBe('gewaehlt')
+    expect(zeilenart(false, false, false)).toBe('frei')
+  })
+
+  it('in einer laufenden Auswahl sieht die offene Mail nur gewählt aus, wenn sie dazugehört', () => {
+    expect(zeilenart(true, true, true)).toBe('gewaehlt')
+    expect(zeilenart(true, false, true)).toBe('offen')
+    expect(zeilenart(false, true, true)).toBe('mit')
+    expect(zeilenart(false, false, true)).toBe('frei')
   })
 })

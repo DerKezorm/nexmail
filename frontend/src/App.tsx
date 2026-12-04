@@ -65,7 +65,7 @@ import { useNachfrage } from './components/Nachfrage'
 import type { MenueEintrag } from './components/Kontextmenue'
 import { Aktionsblatt } from './components/Aktionsblatt'
 import { Auswahlleiste } from './components/Auswahlleiste'
-import { alleUmschalten, fuersMehrBlatt, gelesenZiel, istAllesWaehlen, sindAlleGewaehlt } from './lib/auswahl'
+import { alleUmschalten, fuersMehrBlatt, gelesenZiel, istAllesWaehlen, sindAlleGewaehlt, wahlNach } from './lib/auswahl'
 /* ⚠️ **Editor und Kalenderseite kommen erst auf Klick.** Zusammen wiegen sie
    439 kB, also gut ein Drittel des JavaScript, und beide hingen fest am
    Einstieg — auch bei jemandem, der nur Post liest. Am 04.09.2026 nachgeholt,
@@ -892,30 +892,20 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
 
   const waehlen = useCallback(
     (id: string | null, strg = false, umschalt = false) => {
-      if (id === null) {
-        setGewaehlt(null)
-        setMehrfach([])
-        return
-      }
-      if (strg) {
-        // Zur Auswahl hinzu oder heraus. Der Lesebereich bleibt, wo er ist -
-        // wer sammelt, will nicht bei jedem Klick eine andere Mail sehen.
-        setMehrfach((alt) => (alt.includes(id) ? alt.filter((x) => x !== id) : [...alt, id]))
-        return
-      }
-      if (umschalt && gewaehlt) {
-        const reihe = nachrichten.map((n) => n.id)
-        const a = reihe.indexOf(gewaehlt)
-        const b = reihe.indexOf(id)
-        if (a >= 0 && b >= 0) {
-          setMehrfach(reihe.slice(Math.min(a, b), Math.max(a, b) + 1))
-          return
-        }
-      }
-      setGewaehlt(id)
-      setMehrfach([])
+      // Die Regel steht in `lib/auswahl.ts` (`wahlNach`). ⚠️ Mit Strg kommt
+      // die offene Mail beim ersten Klick mit (Issue #36).
+      const neu = wahlNach(
+        { gewaehlt, mehrfach },
+        id,
+        strg,
+        umschalt,
+        nachrichten.map((n) => n.id),
+        auswahlmodus,
+      )
+      setGewaehlt(neu.gewaehlt)
+      setMehrfach(neu.mehrfach)
     },
-    [gewaehlt, nachrichten],
+    [gewaehlt, mehrfach, nachrichten, auswahlmodus],
   )
 
   /** Worauf eine Aktion wirkt: die Mehrfachauswahl, sonst die offene Mail. */
