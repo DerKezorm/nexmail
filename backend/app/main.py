@@ -55,6 +55,7 @@ from .routers import (
     einstellungen,
     erinnerungen as erinnerungen_router,
     favoriten as favoriten_router,
+    ordnerklappen as ordnerklappen_router,
     adressbuecher as adressbuecher_router,
     kalender as kalender_router,
     health,
@@ -658,6 +659,7 @@ app.include_router(passkeys_router.router)
 app.include_router(sitzungen.router, dependencies=NUR_ANGEMELDET)
 app.include_router(einstellungen.router, dependencies=NUR_ANGEMELDET)
 app.include_router(favoriten_router.router, dependencies=NUR_ANGEMELDET)
+app.include_router(ordnerklappen_router.router, dependencies=NUR_ANGEMELDET)
 app.include_router(ki_router.router, dependencies=NUR_ANGEMELDET)
 app.include_router(abwesenheit_router.router, dependencies=NUR_ANGEMELDET)
 app.include_router(konten.router, dependencies=NUR_ANGEMELDET)

@@ -102,8 +102,9 @@ off until the operator switches it on (*Server › Connections › Immich*).
 **Folders and subfolders.** Folders with subfolders start folded; the arrow in
 front opens them, Alt-click opens every level below, and a folded folder counts
 the unread mail beneath it. A folder's menu folds or unfolds a whole mailbox at
-once. Prefer everything open? Switch off *Collapse subfolders* under *My account
-› Appearance*.
+once. What is open and which mailboxes are folded is saved with your account, so
+it stays after signing out and in every browser. Prefer everything open? Switch
+off *Collapse subfolders* under *My account › Appearance*.
 
 **Conversations.** Related messages fold into one row — matched by the reply
 chain first, subject only as a fallback and only when sender, subject and a

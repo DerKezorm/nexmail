@@ -162,6 +162,7 @@ import { zeitzoneSetzen } from './lib/format'
 import { servermeldung } from './lib/servermeldung'
 import { namensraumWurzel, ordnerName } from './lib/ordnername'
 import { allesUmschalten, elternKarte, mitKindern, OFFEN_SCHLUESSEL, SCHALTER_SCHLUESSEL } from './lib/ordnerklappen'
+import { useKlappzustandAmKonto, type Klappweg } from './lib/klappzustand'
 import { ausMenue } from './lib/befehle'
 import type { Befehl } from './lib/befehle'
 import { Befehlspalette } from './components/Befehlspalette'
@@ -202,6 +203,12 @@ const START_SUCHE =
 
 /** Ordner gibt es Dutzende; sie erscheinen in der Palette erst beim Suchen. */
 const NUR_GESUCHT = new Set(['ordner'])
+
+/** Der Klapp-Zustand der Ordnerspalte am Konto (`lib/klappzustand.ts`). Fest, damit der Haken ihn nicht neu sieht. */
+const KLAPPWEG: Klappweg = {
+  holen: () => api.holen('/api/ordnerklappen'),
+  schreiben: (stand) => api.aendern('/api/ordnerklappen', stand),
+}
 
 /* Die festen Zeitpunkte der Wiedervorlage — Ortszeit rein, ISO-UTC raus,
  * dasselbe Muster wie „Später senden" im Verfassen-Fenster. */
@@ -538,6 +545,8 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
   // Unterordner klappen (Issue #32): dieselben Schlüssel wie die Ordnerspalte.
   const [unterordnerKlappbar] = useGemerkt<boolean>(SCHALTER_SCHLUESSEL, true)
   const [offeneUnterordner, setOffeneUnterordner] = useGemerkt<string[]>(OFFEN_SCHLUESSEL, [])
+  // Beides am Konto, nicht nur im Browser (Issue #32 Runde 2): übersteht einen Browser, der beim Schließen aufräumt.
+  useKlappzustandAmKonto(KLAPPWEG, offeneUnterordner, setOffeneUnterordner, eingeklappt, setEingeklappt)
 
   const [verfassen, setVerfassen] = useState<{
     offen: boolean

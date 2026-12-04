@@ -10,7 +10,8 @@
  * Anders als auf iPhone und iPad (dort startet alles offen, der Pfeil steht
  * rechts): Im Web hat man eine Maus, und Alt-Klick klappt einen ganzen Zweig.
  *
- * Gemerkt in diesem Browser wie die eingeklappten Postfächer, nicht im Server.
+ * Gemerkt zuerst im Browser (`useGemerkt`), darüber am Konto (`lib/klappzustand.ts`, `/api/ordnerklappen`), seit
+ * Issue #32 Runde 2: Ein Browser, der beim Schließen seine Daten löscht, verlor sonst bei jeder Anmeldung den Baum.
  */
 import { elternVon } from './ordnername'
 

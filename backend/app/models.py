@@ -324,6 +324,11 @@ class Benutzer(Base):
     #: ⚠️ **Am Konto, nicht im Browser** (bis 0.35.3 in ``localStorage``),
     #: damit Browser und iPhone-App dieselben zeigen (29.11.2026).
     favoriten: Mapped[str] = mapped_column(Text, default="", server_default="")
+    #: Was in der Ordnerspalte auf- und zugeklappt ist (``routers/ordnerklappen``), als JSON
+    #: ``{"offen": [Ordnerkennungen], "zu": [Postfachkennungen]}``; leer heißt „noch nie gespeichert“.
+    #: ⚠️ **Am Konto, nicht im Browser** (bis 0.39.1 in ``localStorage``): Ein Browser, der beim Schließen
+    #: seine Website-Daten löscht, verlor sonst bei jeder Anmeldung den ganzen Baum (Issue #32, 04.12.2026).
+    ordnerklappen: Mapped[str] = mapped_column(Text, default="", server_default="")
 
     #: Welcher Kalender zuletzt für Termine aus einem Postfach gewählt wurde,
     #: als JSON ``{"<konto_id>": "<kalender>"}`` (``nt:<id>`` für nextime).
