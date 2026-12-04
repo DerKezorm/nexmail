@@ -55,6 +55,7 @@ import {
   zeileHinzufuegen,
 } from '../lib/kontaktfelder'
 import type { Adresse, Anschrift, Kontaktfelder, Nummer, Weiteres } from '../lib/kontaktfelder'
+import { buchName } from '../lib/buchname'
 import { servermeldung } from '../lib/servermeldung'
 import type { Postfachfarbe } from '../daten/typen'
 
@@ -480,7 +481,7 @@ export function KontaktePage({ rahmen }: SeitenProps) {
         text: t('kontakte.einlesen_wohin', { datei: datei.name }),
         auswahl: {
           beschriftung: t('kontakte.buch_feld'),
-          werte: buecher.map((b) => ({ wert: b.id, text: b.art ? `${b.name} · ${b.herkunft}` : b.name })),
+          werte: buecher.map((b) => ({ wert: b.id, text: b.art ? `${b.name} · ${b.herkunft}` : buchName(b, t) })),
           vorgabe: lokal?.id,
         },
         knopf: t('kontakte.einlesen_knopf'),
@@ -631,7 +632,7 @@ export function KontaktePage({ rahmen }: SeitenProps) {
                 />
                 <span className="min-w-0 flex-1 truncate text-[13px]">
                   <Checkbox
-                    label={b.name}
+                    label={buchName(b, t)}
                     checked={b.sichtbar}
                     onCheckedChange={(an) => void buchUmschalten(b, an)}
                   />
@@ -1156,7 +1157,7 @@ function Formular({
           >
             {buecher.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.art ? `${b.name} · ${b.herkunft}` : b.name}
+                {b.art ? `${b.name} · ${b.herkunft}` : buchName(b, t)}
               </option>
             ))}
           </Select>

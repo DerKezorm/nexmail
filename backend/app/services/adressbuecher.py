@@ -33,7 +33,9 @@ class BuchFehler(Meldung):
 #: ⚠️ **Ein fester Name, keine Übersetzung.** Er steht als Datenbankzeile und
 #: wird vom Benutzer umbenannt, wenn er will — eine Zeile, die sich mit der
 #: Spracheinstellung ändert, wäre in einer Sicherung nicht wiederzuerkennen.
-#: Dieselbe Entscheidung wie bei den Ordnerrollen.
+#: Dieselbe Entscheidung wie bei den Ordnerrollen. Die Oberfläche übersetzt
+#: ihn, solange er so heißt (frontend lib/buchname.ts, Issue #31): Der Wert
+#: hier und dort muss derselbe bleiben.
 LOKAL_NAME = "Meine Kontakte"
 
 #: Dieselbe geprüfte Palette wie bei Postfächern, Kalendern und Schlagworten.

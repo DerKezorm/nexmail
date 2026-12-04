@@ -19,6 +19,7 @@ import { useNachfrage } from '../../components/Nachfrage'
 import { PUNKT_KLASSE } from '../../lib/farben'
 import { servermeldung } from '../../lib/servermeldung'
 import type { Postfachfarbe } from '../../daten/typen'
+import { buchName } from '../../lib/buchname'
 import type { Buch } from '../KontaktePage'
 import { Karte } from './Karte'
 
@@ -135,7 +136,7 @@ export function KalenderUndBuecher() {
           <div key={b.id} className={zeile}>
             <span aria-hidden className={`size-2.5 shrink-0 rounded-sm ${PUNKT_KLASSE[b.farbe as Postfachfarbe]}`} />
             <div className="min-w-0 flex-1">
-              <p className="mb-0 truncate text-[14px] text-fg-1">{b.name}</p>
+              <p className="mb-0 truncate text-[14px] text-fg-1">{buchName(b, t)}</p>
               <p className="mb-0 truncate text-[12px] text-fg-4">
                 {(b.art ? b.herkunft : t('einstellungen.nur_hier')) + ` · ${t('einstellungen.kontakte_zahl', { count: b.kontakte })}`}
               </p>

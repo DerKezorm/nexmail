@@ -857,6 +857,7 @@
     "apple_school": "School",
     "apple_homepage": "Homepage",
     "buch_feld": "Address book",
+    "buch_lokal_name": "My contacts",
     "verschieben_frage": "Move to “{{name}}”?",
     "verschieben_text": "The contact is deleted at {{wo}}. Whatever nexmail knows of its card comes along.",
     "verschieben_knopf": "Move",
