@@ -211,6 +211,9 @@ class NeuerPasskey(BaseModel):
 def passkey_neu(
     eingabe: NeuerPasskey, person: AngemeldeterBenutzer, request: Request, response: Response, db: DbSession
 ) -> dict[str, Any]:
+    """Der neue Passkey, dazu ``recovery_codes`` (einmal zu zeigen), wo das Konto keine Codes hatte: Der erste zweite
+    Faktor bringt seine Codes mit, ein Passkey auch (konten 1.4.0, in allen Apps gleich); sonst ``None``, die alten
+    bleiben. Bestaetigt ist schon: ``/passkeys/start`` fragte das Passwort (oder die frische Anmeldung)."""
     store = kontenstore.store_fuer(db)
     token = request.cookies.get(COOKIE_NEU, "")
     _weg(response, COOKIE_NEU)
@@ -218,7 +221,11 @@ def passkey_neu(
         neu = passkeys.finish_register(store, person.id, token, eingabe.credential, _ort(db, request), name=eingabe.name)
     except nexkonten.AccountError as fehler:
         raise kontenstore.http(fehler) from fehler
-    return passkeys.view(neu)
+    codes = None
+    if not store.recovery_hashes(person.id):
+        codes = factor.new_codes(store, person.id, actor_confirmed=True)
+        logger.info("A first passkey brought recovery codes.")
+    return {**passkeys.view(neu), "recovery_codes": codes}
 
 
 @router.post("/passkeys/{uid}/entfernen", status_code=status.HTTP_204_NO_CONTENT)

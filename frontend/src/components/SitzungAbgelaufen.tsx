@@ -21,18 +21,23 @@ import { CodesZeigen } from './CodesZeigen'
 /** Das Ereignis, mit dem `api/client.ts` sagt: Die Sitzung ist weg. */
 export const SITZUNG_WEG = 'nexmail:sitzung-weg'
 
-/** nexmails Antwort auf einen Anmeldeschritt als Schritt des Moduls (`NEXT_STEPS`). */
+/** nexmails Antwort auf einen Anmeldeschritt als Schritt des Moduls (`NEXT_STEPS`). Ein Passkey als zweiter Schritt
+ * mit übrigen Wiederherstellungscodes bekommt das Codefeld (`second_factor`, der Passkey-Knopf steht dabei); nur ohne
+ * Codes (`code: false`) bleibt allein der Passkey (konten 1.4.0, in allen Apps gleich). */
 export function naechster(antwort: Schritt): string {
   if (antwort.schritt === 'fertig') return antwort.weiter === 'show_codes' && antwort.codes?.length ? 'show_codes' : 'session'
   if (antwort.schritt === 'code') return 'second_factor'
   if (antwort.schritt === 'einrichten') return 'second_factor_setup'
-  return antwort.schritt === 'passkey' ? 'passkey' : 'sign_in'
+  if (antwort.schritt === 'passkey') return antwort.code === false ? 'passkey' : 'second_factor'
+  return 'sign_in'
 }
 
 export function SitzungAbgelaufen({ ich, aufFertig }: { ich: Ich | null; aufFertig: () => void }) {
   const { t } = useTranslation()
   const [offen, setOffen] = useState(false)
   const [next, setNext] = useState('sign_in')
+  // Ein Passkey ist der zweite Schritt, Wiederherstellungscodes sind übrig: Codefeld und Passkey-Knopf (konten 1.4.0).
+  const [passkeyDabei, setPasskeyDabei] = useState(false)
   const [passwort, setPasswort] = useState('')
   const [code, setCode] = useState('')
   const [codes, setCodes] = useState<string[]>([])
@@ -45,6 +50,7 @@ export function SitzungAbgelaufen({ ich, aufFertig }: { ich: Ich | null; aufFert
       setOffen((schon) => {
         if (!schon) {
           setNext('sign_in')
+          setPasskeyDabei(false)
           setPasswort('')
           setCode('')
           setFehler('')
@@ -79,6 +85,7 @@ export function SitzungAbgelaufen({ ich, aufFertig }: { ich: Ich | null; aufFert
       const weiter = naechster(antwort)
       if (weiter === 'session') return fertig()
       if (weiter === 'show_codes') setCodes(antwort.codes ?? [])
+      setPasskeyDabei(antwort.schritt === 'passkey' && weiter === 'second_factor')
       setNext(weiter)
     } catch (f) {
       setFehler(servermeldung(f, t('anmeldung.fehler_allgemein')))
@@ -123,7 +130,7 @@ export function SitzungAbgelaufen({ ich, aufFertig }: { ich: Ich | null; aufFert
         label={t('account.code')}
         value={code}
         mono
-        inputMode="numeric"
+        inputMode={passkeyDabei ? 'text' : 'numeric'}
         autoComplete="one-time-code"
         maxLength={20}
         onChange={(e) => setCode(e.target.value)}
@@ -204,7 +211,7 @@ export function SitzungAbgelaufen({ ich, aufFertig }: { ich: Ich | null; aufFert
           wiederAnmelden()
         }}
       >
-        {sessionExpiredParts(next).map((teil) => (
+        {[...sessionExpiredParts(next), ...(passkeyDabei ? ['passkeySignIn'] : [])].map((teil) => (
           <div key={teil} className="contents">
             {teile[teil]?.()}
           </div>

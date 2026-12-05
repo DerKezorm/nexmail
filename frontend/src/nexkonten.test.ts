@@ -38,8 +38,9 @@ import {
   suggestUsername,
 } from './vendor/nexkonten/konten'
 import type { AccountCaps, AccountField, ListedAccount, OwnAction } from './vendor/nexkonten/konten'
-import type { Ich } from './api/client'
+import type { Ich, PasskeyStand } from './api/client'
 import { naechster } from './components/SitzungAbgelaufen'
+import { sicherheitskonto } from './pages/Sicherheit'
 // nexmail: the order the pages really use (pages/einstellungen/Profil, pages/Sicherheit).
 import { Profil, PROFIL_TEILE } from './pages/einstellungen/Profil'
 import { Sicherheit, SICHERHEIT_TEILE } from './pages/Sicherheit'
@@ -436,9 +437,26 @@ describe('the dialog "Session expired" (since 0.3.5)', () => {
     expect(naechster({ schritt: 'fertig', weiter: 'show_codes', codes: ['A'] })).toBe('show_codes')
     expect(naechster({ schritt: 'code' })).toBe('second_factor')
     expect(naechster({ schritt: 'einrichten' })).toBe('second_factor_setup')
-    expect(naechster({ schritt: 'passkey' })).toBe('passkey')
-    expect(sessionExpiredParts(naechster({ schritt: 'passkey' }))).toContain('passkeySignIn')
+    // konten 1.4.0: only without recovery codes left (`code: false`) is the passkey alone; else the code field takes one.
+    expect(naechster({ schritt: 'passkey', code: false })).toBe('passkey')
+    expect(sessionExpiredParts(naechster({ schritt: 'passkey', code: false }))).toContain('passkeySignIn')
+    expect(naechster({ schritt: 'passkey', code: true })).toBe('second_factor')
+    expect(naechster({ schritt: 'passkey' })).toBe('second_factor')
     expect(sessionExpiredParts('sign_in')).toEqual(['sessionExpiredHint', 'password', 'signInAgain', 'or'])
+  })
+})
+
+describe("nexmail's account for the security boxes (konten 1.4.0)", () => {
+  it('counts the passkeys from `ich` until the box has its list, and has no switches of its own', () => {
+    const ich = { benutzername: 'kim', hat_kennwort: false, offene_codes: 7, passkeys: 2 } as Ich
+    const konto = sicherheitskonto(ich, null)
+    expect(konto.passkeys).toBe(2)
+    expect(konto.withPassword).toBe(false)
+    expect(Object.keys(konto)).not.toContain('totpWithoutPassword')
+    expect(Object.keys(konto)).not.toContain('codesWithoutApp')
+    const stand: PasskeyStand = { erlaubt: true, grund: '', passkeys: [] }
+    expect(sicherheitskonto(ich, stand).passkeys).toBe(0)
+    expect(sicherheitskonto(null, null).passkeys).toBe(0)
   })
 })
 

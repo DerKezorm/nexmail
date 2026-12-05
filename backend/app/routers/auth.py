@@ -63,6 +63,10 @@ class Schritt(BaseModel):
     #: Was die Seite danach tut, mit dem Wort des Moduls (``Confirmed.next``): ``show_codes`` (erst die Codes, dann
     #: hinein) oder ``session``.
     weiter: str = "session"
+    #: Ob der Code-Schritt einen Code annimmt. ``False`` nur, wo ein Passkey der zweite Schritt ist und kein
+    #: Wiederherstellungscode mehr uebrig ist (konten 1.4.0, in allen Apps gleich); sonst nimmt ``/code`` (und
+    #: ``/wiederherstellung``) einen Wiederherstellungscode auch bei einem Konto, dessen zweiter Faktor ein Passkey ist.
+    code: bool = True
 
 
 class Einrichtung(BaseModel):
@@ -92,6 +96,9 @@ class Ich(BaseModel):
     #: Der Zustand des zweiten Faktors im Modul (``factor.state``): ``none``, ``required``, ``active``, ``passkey``;
     #: daran haengt „An“/„Aus“ unter Sicherheit (``SECOND_FACTOR_STATE``, konten 0.3.6).
     zweiter_faktor: str = "none"
+    #: Wie viele Passkeys das Konto hat (``SecurityAccount.passkeys``, konten 1.4.0): Der Kasten der
+    #: Wiederherstellungscodes steht auch bei einem Passkey allein.
+    passkeys: int = 0
     #: Wann das Passwort zuletzt gesetzt wurde (konten 0.3.10, „Zuletzt geändert am …“ unter Sicherheit); ``None``
     #: unbekannt (Konten von vorher) oder kein Passwort.
     passwort_geaendert: datetime | None = None
@@ -238,7 +245,7 @@ def anmelden(
     if sitzungsdienst.passkey_als_zweiter_schritt(db, person):
         sitzungsdienst.anlegen(db, person, request, response, bestaetigt=False, merken=merken)
         sitzungsdienst.passkey_warten(request, response, person, merken=merken)
-        return Schritt(schritt="passkey")
+        return Schritt(schritt="passkey", code=sitzungsdienst.codes_uebrig(db, person))
 
     if not person.totp_bestaetigt:
         sitzungsdienst.anlegen(db, person, request, response, bestaetigt=True, merken=merken)
@@ -290,12 +297,13 @@ def code_pruefen(
 
     Beim Einrichten waehrend der Anmeldung („fuer alle verlangen“) bestaetigt der Code den neuen Faktor
     (``factor.confirm_totp``; die halbe Sitzung kann nur das, ``actor_confirmed``), die Codes kommen gleich hier.
+    Ist ein Passkey der zweite Schritt, nimmt der Code-Schritt einen Wiederherstellungscode (konten 1.4.0).
     """
     person = sitzung.benutzer
     store = kontenstore.store_fuer(db)
     codes: list[str] = []
     try:
-        if person.totp_bestaetigt:
+        if person.totp_bestaetigt or sitzungsdienst.passkey_als_zweiter_schritt(db, person):
             nexkonten.factor.check_code(store, person.id, eingabe.code.strip())
         else:
             codes = nexkonten.factor.confirm_totp(store, person.id, eingabe.code.strip(), actor_confirmed=True).codes
@@ -563,7 +571,11 @@ def zwei_faktor_starten(person: AngemeldeterBenutzer, db: DbSession) -> Anschalt
     der Anmeldung erzwingen: Man kommt weder vor noch zurueck. Die Einrichtung
     wartet zehn Minuten (``gilt_bis``) und ist so lange ueber
     ``GET /zwei-faktor/einrichtung`` wieder abrufbar.
+
+    ⚠️ **Nicht fuer ein Konto ohne Passwort** (nur beim Anbieter; konten 1.4.0, in allen Apps gleich): Den zweiten
+    Faktor prueft dort der Anbieter (409 ``oidc_account``). Eine App von frueher schaltet es weiter aus.
     """
+    _nur_mit_passwort(person)
     if person.totp_bestaetigt:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -586,12 +598,19 @@ def zwei_faktor_wartend(person: AngemeldeterBenutzer, db: DbSession) -> Anschalt
     return Anschalten(**_einrichtung(wartet).model_dump())
 
 
+def _nur_mit_passwort(person: Benutzer) -> None:
+    """Keine Authenticator-App fuer ein Konto ohne Passwort (konten 1.4.0, in allen Apps gleich, wie nexnotes):
+    sein Anbieter prueft den zweiten Faktor."""
+    if not person.passwort_hash:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="oidc_account")
+
+
 class Einrichtungsprobe(BaseModel):
     code: str = Field(min_length=4, max_length=20)
     #: Seit konten 0.3.4 kann das Passwort das Einrichten bestaetigen (``factor.confirm_totp``, Bremse
     #: ``confirm:<Konto>``). ⚠️ **Ohne bleibt es wie bisher** (Schnittstelle der iPhone-App und von Skripten): Den
-    #: ersten Faktor richtet eine angemeldete Sitzung mit dem Code allein ein; einen eingerichteten ersetzt diese
-    #: Route nie (409).
+    #: ersten Faktor richtet eine angemeldete Sitzung eines Kontos mit Passwort mit dem Code allein ein; einen
+    #: eingerichteten ersetzt diese Route nie (409). Ein Konto ohne Passwort richtet keinen ein (409 ``oidc_account``).
     passwort: str = Field(default="", max_length=300)
 
 
@@ -605,8 +624,9 @@ def zwei_faktor_bestaetigen(
     Probe gilt, sperrt jeden aus, bei dem die Uhr des Telefons falsch geht oder
     der QR-Code nicht ankam - und zwar beim naechsten Anmelden, wenn niemand
     mehr weiss, woran es lag. Das Passwort zaehlt an der Bremse des Moduls
-    (``confirm:<Konto>``).
+    (``confirm:<Konto>``). Ein Konto ohne Passwort bekommt 409 ``oidc_account`` (konten 1.4.0).
     """
+    _nur_mit_passwort(person)
     if person.totp_bestaetigt:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -618,7 +638,8 @@ def zwei_faktor_bestaetigen(
             person.id,
             eingabe.code.strip(),
             password=eingabe.passwort,
-            actor_confirmed=not eingabe.passwort or _bestaetigt(person, sitzung),
+            # Ohne Passwort wie bisher (iPhone-App, Skripte); hier hat das Konto immer eins.
+            actor_confirmed=not eingabe.passwort,
         )
     except nexkonten.AccountError as fehler:
         raise _code_abgelehnt(fehler, "code_falsch") from fehler
@@ -637,7 +658,8 @@ def neue_codes(
     eingabe: MitKennwort, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession
 ) -> Bestaetigung:
     """„Neue Codes erzeugen“ unter Sicherheit (``factor.new_codes``, konten 0.3.6): zehn neue, die alten gelten nicht
-    mehr. Mit dem Passwort (Bremse ``confirm:<Konto>``); ohne Passwort mit einer frischen Anmeldung beim Anbieter."""
+    mehr. Mit dem Passwort (Bremse ``confirm:<Konto>``); ohne Passwort mit einer frischen Anmeldung beim Anbieter.
+    Mit jedem zweiten Faktor, auch einem Passkey allein (konten 1.4.0); ohne einen 409 ``factor_missing``."""
     try:
         codes = nexkonten.factor.new_codes(
             kontenstore.store_fuer(db),
@@ -665,7 +687,9 @@ def zwei_faktor_aus(
     danach ist er weg, ohne dass jemand etwas merkt. Das Modul zaehlt es an
     seiner Bremse (``confirm:<Konto>``), nimmt Geheimnis, wartende Einrichtung
     und (ohne Passkey) die Wiederherstellungscodes mit und laesst den letzten
-    Faktor nicht gehen, wo der Betreiber einen verlangt (409 ``factor_required``).
+    Faktor nicht gehen, wo der Betreiber einen verlangt (409 ``factor_required``). Ein Konto ohne Passwort, das eine
+    App von frueher hat, schaltet sie mit einer frischen Anmeldung beim Anbieter aus (konten 1.4.0; einrichten kann es
+    keine mehr).
     """
     try:
         nexkonten.factor.disable_totp(
@@ -704,6 +728,7 @@ def ich(person: Benutzer, db) -> Ich:
         zwei_faktor_aktiv=person.totp_bestaetigt,
         offene_codes=zwei_faktor.offene_codes(person),
         zweiter_faktor=kontenstore.store_fuer(db).second_factor(person.id),
+        passkeys=len(kontenstore.store_fuer(db).passkeys_of(person.id)),
         kontaktadresse=person.kontaktadresse,
         ki_aktiv=person.ki_aktiv and kidienst.erlaubt_fuer(db, person),
         absenderlogos=person.absenderlogos_laden,

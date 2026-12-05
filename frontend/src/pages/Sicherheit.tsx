@@ -56,16 +56,14 @@ export function sicherheitskonto(ich: Ich | null, passkeys: PasskeyStand | null)
     name: ich?.benutzername ?? '',
     // Ein Konto aus OIDC hat kein Passwort und bestätigt mit einer frischen Anmeldung beim Anbieter.
     withPassword: ich?.hat_kennwort !== false,
-    /* konten 1.4.0: nexmail richtet die Authenticator-App auch für ein Konto ohne Passwort ein (die Route
-       `zwei-faktor/bestaetigen` nimmt den Code ohne Passwort), und neue Codes gibt es mit einem Passkey allein
-       (`factor.new_codes` verlangt nur irgendeinen zweiten Faktor). ⚠️ Nach dem Anbieter fragt nexmail den Code nur,
-       wo der Betreiber „Der Anbieter prüft den zweiten Faktor selbst“ ausgeschaltet hat. */
-    totpWithoutPassword: true,
-    codesWithoutApp: true,
+    /* konten 1.4.0, in allen Apps gleich: Ein Konto ohne Passwort richtet keine Authenticator-App ein (der Anbieter
+       prüft den zweiten Faktor, die Routen sagen `oidc_account`); eine von früher schaltet es mit frischer Anmeldung
+       aus. Neue Codes gibt es mit jedem zweiten Faktor, auch einem Passkey allein. */
     totp: Boolean(ich?.zwei_faktor_aktiv),
     factorState: ich?.zweiter_faktor,
     recoveryLeft: ich?.offene_codes ?? 0,
-    passkeys: passkeys?.passkeys.length,
+    // Die Liste der Passkeys, sobald der Kasten sie geladen hat (sie folgt jeder Änderung sofort), bis dahin `ich`.
+    passkeys: passkeys?.passkeys.length ?? ich?.passkeys ?? 0,
     passkeysAllowed: passkeys ? (passkeys.eingeschaltet ?? passkeys.erlaubt) : undefined,
     passkeysCanAdd: passkeys ? (passkeys.passkeys_can_add ?? passkeys.erlaubt) : undefined,
     operator: Boolean(ich?.ist_betreiber),

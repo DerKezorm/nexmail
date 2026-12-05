@@ -192,6 +192,8 @@ export interface Ich {
   offene_codes: number
   /** konten 0.3.6: `none` | `required` | `active` | `passkey` (`SECOND_FACTOR_STATE`). */
   zweiter_faktor?: string
+  /** Wie viele Passkeys das Konto hat (`SecurityAccount.passkeys`, konten 1.4.0). */
+  passkeys?: number
   /** Wohin ein Rücksetz-Link ginge. Leer heißt: **kein Weg zurück**. */
   kontaktadresse: string
   /** Ob der KI-Dienst eingeschaltet ist — daran hängt der Knopf im Editor.
@@ -247,6 +249,9 @@ export interface Schritt {
   weiter?: string
   /** "fertig" | "code" | "einrichten" | "passkey" */
   schritt: string
+  /** `false` nur, wo ein Passkey der zweite Schritt ist und kein Wiederherstellungscode übrig ist; sonst nimmt der
+   *  Code-Schritt einen (konten 1.4.0). */
+  code?: boolean
 }
 
 export interface Einrichtung {
@@ -488,6 +493,7 @@ export function sicherheitsAufrufe(beiPasskeys?: (stand: PasskeyStand) => void, 
     // Der Schritt liegt in einem Cookie des Servers, kein Token in der Antwort; das Passwort prüft schon der Start,
     // der Abschluss nimmt keins.
     passkeyBegin: (passwort) => api.senden<Record<string, unknown>>('/api/auth/passkeys/start', { passwort }).then((options) => ({ options })),
+    // Die Antwort trägt `recovery_codes`, wo ein erster Passkey Codes brachte (konten 1.4.0); der Kasten zeigt sie.
     passkeyFinish: (_schritt, credential, name) => api.senden('/api/auth/passkeys', { credential, name }),
     passkeyRemove: (uid, passwort) => api.senden(`/api/auth/passkeys/${encodeURIComponent(uid)}/entfernen`, { passwort }),
     sessions: () =>

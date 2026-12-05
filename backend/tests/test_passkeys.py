@@ -161,3 +161,133 @@ def test_passkey_hinzufuegen_zaehlt_eine_gesetzte_adresse_allein(klient):
         einstellung_schreiben(db, "oeffentliche_adresse", "https://mail.example.com")
     assert lokal.get("/api/auth/passkeys").json()["passkeys_can_add"] is True
     assert klient.get("/api/auth/passkeys").json()["passkeys_can_add"] is True
+
+
+# --- konten 1.4.0: der Abschnitt „Sicherheit“ in allen Apps gleich (Besitzer der Apps, 05.12.2026) ---------------
+
+
+def _ohne_passwort() -> None:
+    """Das Konto meldet sich nur noch beim Anbieter an (kein Passwort); die Sitzung ist frisch angelegt."""
+    from app.models import Benutzer
+
+    with SessionLocal() as db:
+        person = db.query(Benutzer).filter(Benutzer.benutzername == "betreiber").one()
+        person.passwort_hash = ""
+        db.commit()
+
+
+def _sitzung_angelegt(vor_stunden: float) -> None:
+    """Wann die Anmeldung beim Anbieter war: Nur eine frische (``common.fresh_sign_in``) bestaetigt ohne Passwort."""
+    from datetime import timedelta
+
+    from app.models import Sitzung, utcnow
+
+    with SessionLocal() as db:
+        for s in db.query(Sitzung).all():
+            s.angelegt = utcnow() - timedelta(hours=vor_stunden)
+        db.commit()
+
+
+def test_ein_konto_ohne_passwort_richtet_keine_authenticator_app_ein(klient):
+    """Punkt 1: Den zweiten Faktor prueft der Anbieter; Beginn und Bestaetigen lehnen ab (409 ``oidc_account``)."""
+    einrichten(klient)
+    assert klient.post("/api/auth/zwei-faktor/starten").status_code == 200
+    _ohne_passwort()
+    for antwort in (
+        klient.post("/api/auth/zwei-faktor/starten"),
+        klient.post("/api/auth/zwei-faktor/bestaetigen", json={"code": "123456"}),
+        klient.post("/api/auth/zwei-faktor/bestaetigen", json={"code": "123456", "passwort": ""}),
+    ):
+        assert (antwort.status_code, antwort.json()["detail"]) == (409, "oidc_account"), antwort.text
+    assert klient.get("/api/auth/ich").json()["zwei_faktor_aktiv"] is False
+
+
+def test_eine_app_von_frueher_schaltet_ein_konto_ohne_passwort_frisch_angemeldet_aus(klient):
+    """Punkt 1: Eine App von frueher geht mit einer frischen Anmeldung beim Anbieter weg, ohne sie nicht."""
+    einrichten(klient)
+    zwei_faktor_an(klient)
+    _ohne_passwort()
+    _sitzung_angelegt(2)
+    alt = klient.post("/api/auth/zwei-faktor/aus", json={"passwort": ""})
+    assert (alt.status_code, alt.json()["detail"]) == (403, "fresh_sign_in_needed"), alt.text
+    assert klient.get("/api/auth/ich").json()["zwei_faktor_aktiv"] is True
+
+    _sitzung_angelegt(0)
+    assert klient.post("/api/auth/zwei-faktor/aus", json={"passwort": ""}).status_code == 204
+    assert klient.get("/api/auth/ich").json()["zwei_faktor_aktiv"] is False
+
+
+def test_neue_codes_mit_einem_passkey_allein(klient):
+    """Punkt 2: neue Codes mit jedem zweiten Faktor (``factor.new_codes``), ohne einen ``factor_missing``."""
+    einrichten(klient)
+    ohne = klient.post("/api/auth/zwei-faktor/codes", json={"passwort": PASSWORT})
+    assert (ohne.status_code, ohne.json()["detail"]) == (409, "factor_missing"), ohne.text
+
+    alte = _hinzufuegen(klient, Device(ADRESSE, "mail.example")).json()["recovery_codes"]
+    assert klient.post("/api/auth/zwei-faktor/codes", json={"passwort": "falsch-falsch-1"}).status_code == 401
+    neue = klient.post("/api/auth/zwei-faktor/codes", json={"passwort": PASSWORT})
+    assert neue.status_code == 200, neue.text
+    assert len(neue.json()["codes"]) == 10 and not set(neue.json()["codes"]) & set(alte)
+
+    # Ein Konto ohne Passwort bestaetigt mit der frischen Anmeldung beim Anbieter.
+    _ohne_passwort()
+    assert klient.post("/api/auth/zwei-faktor/codes", json={"passwort": ""}).status_code == 200
+
+
+def test_der_erste_passkey_bringt_codes_und_ich_zaehlt_die_passkeys(klient):
+    """Punkt 3 und 5: Der erste zweite Faktor bringt Codes, ein Passkey auch; ein weiterer nicht. ``ich`` nennt die
+    Zahl der Passkeys."""
+    einrichten(klient)
+    assert klient.get("/api/auth/ich").json()["passkeys"] == 0
+    erster = _hinzufuegen(klient, Device(ADRESSE, "mail.example"))
+    assert erster.status_code == 201, erster.text
+    assert len(erster.json()["recovery_codes"]) == 10
+    ich = klient.get("/api/auth/ich").json()
+    assert (ich["passkeys"], ich["offene_codes"]) == (1, 10)
+
+    zweiter = _hinzufuegen(klient, Device(ADRESSE, "mail.example"))
+    assert zweiter.status_code == 201 and zweiter.json()["recovery_codes"] is None
+    ich = klient.get("/api/auth/ich").json()
+    assert (ich["passkeys"], ich["offene_codes"]) == (2, 10)
+
+    # Mit dem letzten Passkey verfallen die Codes (im Modul, ``passkeys.remove``).
+    for p in klient.get("/api/auth/passkeys").json()["passkeys"]:
+        assert klient.post(f"/api/auth/passkeys/{p['uid']}/entfernen", json={"passwort": PASSWORT}).status_code == 204
+    ich = klient.get("/api/auth/ich").json()
+    assert (ich["passkeys"], ich["offene_codes"]) == (0, 0)
+
+
+def test_ein_passkey_neben_der_app_bringt_keine_neuen_codes(klient):
+    einrichten(klient)
+    zwei_faktor_an(klient)
+    neu = _hinzufuegen(klient, Device(ADRESSE, "mail.example"))
+    assert neu.status_code == 201 and neu.json()["recovery_codes"] is None
+
+
+def test_mit_passkey_als_zweitem_schritt_nimmt_der_code_schritt_einen_wiederherstellungscode(klient):
+    """Punkt 4: ``code`` ist nur ``False``, wenn kein Code mehr uebrig ist; sonst nimmt ``/code`` einen."""
+    from app.models import Wiederherstellungscode
+
+    einrichten(klient)
+    codes = _hinzufuegen(klient, Device(ADRESSE, "mail.example")).json()["recovery_codes"]
+    assert klient.put("/api/oidc/admin/anmeldung", json={"zwei_faktor_fuer_alle": True}).status_code == 200
+    daten = {"benutzername": "betreiber", "passwort": PASSWORT}
+
+    browser = TestClient(app)
+    erst = browser.post("/api/auth/anmelden", json=daten)
+    assert (erst.json()["schritt"], erst.json()["code"]) == ("passkey", True), erst.text
+    assert browser.post("/api/auth/code", json={"code": "123456"}).status_code == 401
+    assert browser.get("/api/auth/ich").status_code == 401
+    weiter = browser.post("/api/auth/code", json={"code": codes[0]})
+    assert weiter.status_code == 200 and weiter.json()["schritt"] == "fertig", weiter.text
+    assert browser.get("/api/auth/ich").json()["offene_codes"] == 9
+
+    # Ohne uebrige Codes bleibt nur der Passkey (kein Codefeld).
+    with SessionLocal() as db:
+        db.query(Wiederherstellungscode).delete()
+        db.commit()
+    anderer = TestClient(app)
+    erst = anderer.post("/api/auth/anmelden", json=daten)
+    assert (erst.json()["schritt"], erst.json()["code"]) == ("passkey", False), erst.text
+    assert anderer.post("/api/auth/code", json={"code": codes[1]}).status_code == 401
+    assert anderer.get("/api/auth/ich").status_code == 401

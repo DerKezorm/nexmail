@@ -290,7 +290,9 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
         sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False)
         return antwort
     if sitzungsdienst.passkey_als_zweiter_schritt(db, person):
-        antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=passkey"))
+        # ``code=1``: Wiederherstellungscodes sind uebrig, der Code-Schritt nimmt einen (konten 1.4.0).
+        code = "&code=1" if sitzungsdienst.codes_uebrig(db, person) else ""
+        antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=passkey{code}"))
         sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False)
         sitzungsdienst.passkey_warten(request, antwort, person, merken=True)
         return antwort

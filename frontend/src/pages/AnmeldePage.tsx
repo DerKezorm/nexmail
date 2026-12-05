@@ -50,6 +50,9 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
   // spätestens nach 12 Stunden.
   const [bleiben, setBleiben] = useState(true)
   const [code, setCode] = useState('')
+  /* Ist ein Passkey der zweite Schritt, nimmt der Code-Schritt trotzdem einen Wiederherstellungscode, solange welche
+     übrig sind (konten 1.4.0, `code` der Antwort; nach einem Anbieter `?code=1`). */
+  const [passkeyMitCode, setPasskeyMitCode] = useState(() => new URLSearchParams(window.location.search).get('code') === '1')
   const [fehler, setFehler] = useState('')
   const [laeuft, setLaeuft] = useState(false)
   const [einrichtung, setEinrichtung] = useState<Einrichtung | null>(null)
@@ -140,7 +143,10 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
         setLage('codes')
       } else if (antwort.schritt === 'fertig') aufFertig()
       else if (antwort.schritt === 'einrichten') setLage('einrichten')
-      else if (antwort.schritt === 'passkey') setLage('passkey')
+      else if (antwort.schritt === 'passkey') {
+        setPasskeyMitCode(antwort.code !== false)
+        setLage('passkey')
+      }
       else setLage('code')
     } catch (f) {
       setFehler(deuten(f))
@@ -245,6 +251,19 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
         <div className="flex flex-col gap-4">
           {fehler && <Meldung text={fehler} />}
           <AccountButton name="account.passkeySignIn" wide busy={laeuft} disabled={!passkeysSupported()} onClick={() => void mitPasskey()} />
+          {passkeyMitCode && (
+            <div className="text-center">
+              <TextLink
+                onClick={() => {
+                  setCode('')
+                  setFehler('')
+                  setLage('wiederherstellung')
+                }}
+              >
+                {t('anmeldung.wiederherstellung_statt_passkey')}
+              </TextLink>
+            </div>
+          )}
         </div>
       </Torbogen>
     )
@@ -351,10 +370,14 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
             onClick={() => {
               setCode('')
               setFehler('')
-              setLage(mitCode ? 'wiederherstellung' : 'code')
+              setLage(mitCode ? 'wiederherstellung' : passkeyMitCode ? 'passkey' : 'code')
             }}
           >
-            {mitCode ? t('anmeldung.wiederherstellung_zeigen') : t('anmeldung.zurueck_zum_code')}
+            {mitCode
+              ? t('anmeldung.wiederherstellung_zeigen')
+              : passkeyMitCode
+                ? t('anmeldung.zurueck_zum_passkey')
+                : t('anmeldung.zurueck_zum_code')}
           </TextLink>
         </div>
       </form>

@@ -359,6 +359,14 @@ def passkey_als_zweiter_schritt(db: Session, benutzer: Benutzer) -> bool:
     return naechster_schritt(db, benutzer) == NEXT_PASSKEY
 
 
+def codes_uebrig(db: Session, benutzer: Benutzer) -> bool:
+    """Ob das Konto noch Wiederherstellungscodes hat. Ist ein Passkey der zweite Schritt, nimmt der Code-Schritt dann
+    einen davon (``Schritt.code``, konten 1.4.0, in allen Apps gleich); ohne bleibt nur der Passkey."""
+    from .konten_store import store_fuer
+
+    return bool(store_fuer(db).recovery_hashes(benutzer.id))
+
+
 #: Das Cookie der wartenden Anmeldung im Modul (``factor.start_waiting``), wenn ein Passkey der zweite Schritt ist.
 WARTET_COOKIE = "nexmail_wartet"
 
