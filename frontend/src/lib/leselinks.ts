@@ -97,6 +97,43 @@ export function mailtoLesen(href: string): Vorbelegung | null {
   return v
 }
 
+/** Der `mailto:`-Link, mit dem das System nexmail gestartet hat (`?mailto=`).
+ *
+ * Kommt über `protocol_handlers` im Manifest: Ist die installierte Web-App
+ * das Mail-Programm des Rechners, öffnet ein `mailto:`-Link irgendwo auf dem
+ * Rechner `./?mailto=<Link, verschlüsselt>`.
+ *
+ * ⚠️ **Von Hand zerlegt, nicht mit `URLSearchParams`.** Das macht aus `+` ein
+ * Leerzeichen, und `name+etikett@example.com` hieße danach anders (siehe
+ * `mailtoLesen`). Chrome verschlüsselt `+` zwar als `%2B`, ein von Hand
+ * gebauter Link tut es nicht immer.
+ */
+export function startMailto(suche: string): Vorbelegung | null {
+  for (const teil of suche.replace(/^\?/, '').split('&')) {
+    if (!teil.toLowerCase().startsWith('mailto=')) continue
+    let roh: string
+    try {
+      roh = decodeURIComponent(teil.slice('mailto='.length))
+    } catch {
+      return null
+    }
+    return mailtoLesen(roh)
+  }
+  return null
+}
+
+/** Die Adresse ohne `?mailto=`, damit ein Neuladen nicht dieselbe Mail
+ *  noch einmal öffnet. Der Rest der Adresse bleibt, wie er war. */
+export function ohneStartMailto(adresse: string): string {
+  const u = new URL(adresse)
+  const rest = u.search
+    .replace(/^\?/, '')
+    .split('&')
+    .filter((teil) => teil && !teil.toLowerCase().startsWith('mailto='))
+  u.search = rest.length ? `?${rest.join('&')}` : ''
+  return u.toString()
+}
+
 /** Nackten Text aus einem Link als Absätze für den Editor. */
 export function textAlsHtml(text: string): string {
   if (!text) return ''

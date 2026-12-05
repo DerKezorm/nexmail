@@ -80,7 +80,7 @@ const VerfassenFenster = lazy(() =>
   import('./components/VerfassenFenster').then((m) => ({ default: m.VerfassenFenster })),
 )
 import type { Sendedaten, Verfassart } from './components/VerfassenFenster'
-import { mailtoLesen } from './lib/leselinks'
+import { mailtoLesen, ohneStartMailto, startMailto } from './lib/leselinks'
 import type { Vorbelegung } from './lib/leselinks'
 import type { Ziel } from './components/Ordnerspalte'
 import { Lesebereich } from './components/Lesebereich'
@@ -200,6 +200,9 @@ const START_EINSTELLUNGEN = typeof window === 'undefined' ? null : bereichDerAdr
 /** Kam die App mit einer Suche in der Adresse (`?suche=`, aus nexfolk)? Einmal beim Laden. */
 const START_SUCHE =
   typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('suche') ?? '').trim()
+
+/** Kam die App als Mail-Programm des Rechners (`?mailto=`, `protocol_handlers` im Manifest)? Einmal beim Laden. */
+const START_MAILTO = typeof window === 'undefined' ? null : startMailto(window.location.search)
 
 /** Ordner gibt es Dutzende; sie erscheinen in der Palette erst beim Suchen. */
 const NUR_GESUCHT = new Set(['ordner'])
@@ -563,6 +566,20 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
    *  Postfach, in dem die Mail liegt. */
   const mailtoOeffnen = (v: Vorbelegung, n: Nachricht) =>
     setVerfassen({ offen: true, art: 'neu', bezug: null, vorbelegt: { ...v, kontoId: n.kontoId } })
+
+  /* Ein `mailto:`-Link von außerhalb (nexmail ist das Mail-Programm des
+     Rechners) öffnet eine neue Nachricht. ⚠️ **Erst wenn die Postfächer da
+     sind:** Das Fenster wählt beim Öffnen das Postfach, und ohne Liste bliebe
+     der Absender leer. Danach fällt `?mailto=` aus der Adresse, sonst öffnet
+     ein Neuladen dieselbe Mail noch einmal. */
+  const mailtoVonAussen = useRef(START_MAILTO)
+  useEffect(() => {
+    const v = mailtoVonAussen.current
+    if (!v || konten.length === 0) return
+    mailtoVonAussen.current = null
+    window.history.replaceState(window.history.state, '', ohneStartMailto(window.location.href))
+    setVerfassen({ offen: true, art: 'neu', bezug: null, vorbelegt: v })
+  }, [konten])
 
   /** Von einer Liste abmelden.
    *

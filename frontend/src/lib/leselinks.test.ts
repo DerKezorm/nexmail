@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ankername, linkart, mailtoLesen, textAlsHtml } from './leselinks'
+import { ankername, linkart, mailtoLesen, ohneStartMailto, startMailto, textAlsHtml } from './leselinks'
 
 describe('Links in fremden Mails', () => {
   it('eine Seite draußen geht in einen neuen Reiter, auch tel:', () => {
@@ -90,5 +90,46 @@ describe('Text aus dem Link als Absätze', () => {
 
   it('leer bleibt leer', () => {
     expect(textAlsHtml('')).toBe('')
+  })
+})
+
+describe('nexmail als Mail-Programm des Rechners (?mailto=)', () => {
+  /** So baut Chrome die Adresse aus `./?mailto=%s`. */
+  const vomSystem = (link: string) => `?mailto=${encodeURIComponent(link)}`
+
+  it('liest Empfänger, Kopie, Betreff und Text aus dem Link', () => {
+    const v = startMailto(
+      vomSystem('mailto:anna@example.com?cc=ben@example.com&subject=Gr%C3%BC%C3%9Fe%20aus%20Berlin&body=Zeile%201%0AZeile%202'),
+    )
+    expect(v).toEqual({
+      an: ['anna@example.com'],
+      kopie: ['ben@example.com'],
+      blindkopie: [],
+      betreff: 'Grüße aus Berlin',
+      text: 'Zeile 1\nZeile 2',
+    })
+  })
+
+  it('ein + in der Adresse bleibt ein +, auch unverschlüsselt', () => {
+    expect(startMailto(vomSystem('mailto:name+etikett@example.com'))?.an).toEqual(['name+etikett@example.com'])
+    expect(startMailto('?mailto=mailto%3Aname+etikett%40example.com')?.an).toEqual(['name+etikett@example.com'])
+  })
+
+  it('andere Parameter stören nicht, ohne mailto gibt es nichts', () => {
+    expect(startMailto(`?suche=x&${vomSystem('mailto:anna@example.com').slice(1)}`)?.an).toEqual(['anna@example.com'])
+    expect(startMailto('?suche=mailto')).toBeNull()
+    expect(startMailto('')).toBeNull()
+  })
+
+  it('kaputt verschlüsselt oder kein mailto: ergibt nichts', () => {
+    expect(startMailto('?mailto=%E0%A4%A')).toBeNull()
+    expect(startMailto(vomSystem('https://example.com'))).toBeNull()
+  })
+
+  it('nach dem Öffnen fällt nur ?mailto= aus der Adresse', () => {
+    expect(ohneStartMailto('https://mail.example.com/?mailto=mailto%3Aa%40example.com')).toBe('https://mail.example.com/')
+    expect(ohneStartMailto('https://example.com/mail/?suche=a+b&mailto=x#oben')).toBe(
+      'https://example.com/mail/?suche=a+b#oben',
+    )
   })
 })
