@@ -36,6 +36,7 @@ def test_jede_adresse_ist_entschieden():
         angemeldet,
         angemeldete_sitzung,
         api_zugriff,
+        einrichtende_sitzung,
         halbe_sitzung,
         nur_geraet,
     )
@@ -44,7 +45,9 @@ def test_jede_adresse_ist_entschieden():
     # statt einer Sitzung. Er ist kein schwaecherer Schutz, sondern ein
     # anderer - und nur lesend, siehe routers/api_v1.py. ``nur_geraet`` ist der
     # fuenfte: ``/api/app/1`` nimmt nur ein Geraetetoken.
-    geschuetzt = {angemeldet, angemeldete_sitzung, halbe_sitzung, api_zugriff, nur_geraet}
+    # ``einrichtende_sitzung`` (konten 1.4.0): volle Sitzung oder die halbe, die nur einen zweiten Faktor einrichten
+    # muss; nur an Liste und Hinzufuegen der Passkeys.
+    geschuetzt = {angemeldet, angemeldete_sitzung, halbe_sitzung, api_zugriff, nur_geraet, einrichtende_sitzung}
     unentschieden: list[str] = []
 
     for route in _api_routen():

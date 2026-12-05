@@ -93,6 +93,11 @@ def angemeldete_sitzung(request: Request, db: DbSession) -> Sitzung:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="zweiter_faktor_noetig",
         )
+    return _nicht_gesperrt(lage)
+
+
+def _nicht_gesperrt(lage: Sitzung) -> Sitzung:
+    """Eine Sitzung eines gesperrten oder geloeschten Kontos gilt nicht; sonst steht der Handelnde im Protokoll."""
     # konten 1.1.0: Sperren und Loeschen beenden alle Browser-Sitzungen (``shut_out``); stuende doch noch eine, gilt sie
     # nicht. Geraete ruhen seit konten 1.1.5 (G26); sie weist schon ``_geraet`` ab.
     if lage.benutzer.gesperrt_seit is not None or lage.benutzer.geloescht_am is not None:
@@ -100,6 +105,28 @@ def angemeldete_sitzung(request: Request, db: DbSession) -> Sitzung:
     # Wer handelt, steht ab hier in jeder Zeile dieser Anfrage (Modul log): ``[vorgang u:benutzername]``.
     nexlog.set_actor(lage.benutzer.benutzername)
     return lage
+
+
+def einrichtende_sitzung(request: Request, db: DbSession) -> Sitzung:
+    """Eine volle Sitzung **oder** eine halbe, die nur noch einen zweiten Faktor einrichten muss: Der Betreiber
+    verlangt einen, das Konto hat keinen (``second_factor_setup``, Anmeldeseite ``?schritt=einrichten``). Nur fuer die
+    Passkey-Routen, die der Kasten „Passkeys“ dort ruft (Liste, Start, Abschluss; konten 1.4.0, in allen Apps gleich):
+    Ein Konto ohne Passwort hat dort keinen anderen Weg, eines mit Passwort waehlt ihn statt der App.
+
+    ⚠️ **Eine halbe Sitzung im Code-Schritt bleibt draussen** (401 wie bei ``angemeldete_sitzung``): Wer nur das
+    Passwort kennt, duerfte sonst einen eigenen Passkey neben den Faktor des Besitzers legen. Nach dem ersten Passkey
+    ist die Sitzung voll (``passkeys.passkey_neu``)."""
+    from .vendor.nexkonten import NEXT_SECOND_FACTOR_SETUP
+
+    lage = _sitzung(request, db)
+    if not lage.bestaetigt and (
+        lage.art != "browser" or sitzungsdienst.naechster_schritt(db, lage.benutzer) != NEXT_SECOND_FACTOR_SETUP
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="zweiter_faktor_noetig",
+        )
+    return _nicht_gesperrt(lage)
 
 
 def angemeldet(sitzung: Annotated[Sitzung, Depends(angemeldete_sitzung)]) -> Benutzer:
@@ -209,6 +236,7 @@ AngemeldeterBenutzer = Annotated[Benutzer, Depends(angemeldet)]
 Betreiber = Annotated[Benutzer, Depends(nur_betreiber)]
 AktiveSitzung = Annotated[Sitzung, Depends(angemeldete_sitzung)]
 HalbeSitzung = Annotated[Sitzung, Depends(halbe_sitzung)]
+EinrichtendeSitzung = Annotated[Sitzung, Depends(einrichtende_sitzung)]
 ApiZugriff = Annotated[ApiSchluessel, Depends(api_zugriff)]
 
 

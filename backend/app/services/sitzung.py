@@ -335,7 +335,8 @@ def naechster_schritt(db: Session, benutzer: Benutzer) -> str:
 def faktor_einrichten(db: Session, benutzer: Benutzer) -> bool:
     """Ob diese Anmeldung erst einen zweiten Faktor einrichten muss (``second_factor_setup``). Dann liegt ein
     frisches, unbestaetigtes Geheimnis bereit (ein schon bereitliegendes bleibt, damit ein halb eingescannter QR-Code
-    weiter passt), die Anmeldung wird eine halbe Sitzung, und ``/api/auth/code`` bestaetigt beides zugleich.
+    weiter passt), die Anmeldung wird eine halbe Sitzung, und ``/api/auth/code`` bestaetigt beides zugleich. Ein Konto
+    ohne Passwort bekommt kein Geheimnis: Es fuegt mit der halben Sitzung einen Passkey hinzu (konten 1.4.0).
 
     Seit konten 0.3.4 richtet das Modul ein (``factor.begin_totp``, ``pending_setup``): versiegelt in der Datenbank,
     ueberlebt einen Neustart und wartet zehn Minuten; eine Einrichtung der Vorfassung (unbestaetigtes
@@ -345,6 +346,9 @@ def faktor_einrichten(db: Session, benutzer: Benutzer) -> bool:
 
     if naechster_schritt(db, benutzer) != NEXT_SECOND_FACTOR_SETUP:
         return False
+    if not benutzer.passwort_hash:
+        # Ein Konto ohne Passwort bekommt keine Authenticator-App (konten 1.4.0): Es fuegt einen Passkey hinzu.
+        return True
     store = store_fuer(db)
     if factor.pending_setup(store, benutzer.id, issuer="nexmail") is None:
         factor.begin_totp(store, benutzer.id, issuer="nexmail")

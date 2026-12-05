@@ -291,3 +291,42 @@ def test_mit_passkey_als_zweitem_schritt_nimmt_der_code_schritt_einen_wiederhers
     assert (erst.json()["schritt"], erst.json()["code"]) == ("passkey", False), erst.text
     assert anderer.post("/api/auth/code", json={"code": codes[1]}).status_code == 401
     assert anderer.get("/api/auth/ich").status_code == 401
+
+
+def test_beim_einrichten_waehlt_ein_konto_mit_passwort_einen_passkey_statt_der_app(klient, db):
+    """konten 1.4.0: Auf der Anmeldeseite (``schritt: einrichten``) darf auch ein Konto mit Passwort einen Passkey
+    hinzufuegen, bestaetigt mit dem Passwort; danach ist die Sitzung voll und die Codes kommen mit."""
+    from app.services import benutzer as benutzerdienst
+
+    einrichten(klient)
+    benutzerdienst.anlegen(db, "zweiter", "auch-geheim-456")
+    db.commit()
+    assert klient.put("/api/oidc/admin/anmeldung", json={"zwei_faktor_fuer_alle": True}).status_code == 200
+    browser = TestClient(app)
+    erst = browser.post("/api/auth/anmelden", json={"benutzername": "zweiter", "passwort": "auch-geheim-456"})
+    assert erst.json()["schritt"] == "einrichten", erst.text
+    einrichtung = browser.get("/api/auth/einrichtung").json()
+    assert einrichtung["hat_kennwort"] is True and einrichtung["geheimnis"] and einrichtung["benutzername"] == "zweiter"
+    assert browser.get("/api/auth/ich").status_code == 401
+    assert browser.get("/api/auth/passkeys").status_code == 200
+
+    geraet = Device(ADRESSE, "mail.example")
+    assert _hinzufuegen(browser, geraet, passwort="falsch-falsch").status_code == 401
+    assert browser.get("/api/auth/ich").status_code == 401
+    neu = _hinzufuegen(browser, geraet, passwort="auch-geheim-456")
+    assert neu.status_code == 201 and len(neu.json()["recovery_codes"]) == 10, neu.text
+    ich = browser.get("/api/auth/ich").json()
+    assert (ich["benutzername"], ich["zweiter_faktor"], ich["zwei_faktor_aktiv"]) == ("zweiter", "passkey", False)
+
+
+def test_im_code_schritt_legt_niemand_einen_passkey_dazu(klient):
+    """Wer nur das Passwort kennt, kommt mit der halben Sitzung des Code-Schritts nicht an die Passkeys: Hinzufuegen
+    geht nur, solange das Konto noch gar keinen zweiten Faktor hat."""
+    einrichten(klient)
+    zwei_faktor_an(klient)
+    browser = TestClient(app)
+    erst = browser.post("/api/auth/anmelden", json={"benutzername": "betreiber", "passwort": PASSWORT})
+    assert erst.json()["schritt"] == "code", erst.text
+    assert browser.get("/api/auth/passkeys").status_code == 401
+    assert browser.post("/api/auth/passkeys/start", json={"passwort": PASSWORT}).status_code == 401
+    assert browser.post("/api/auth/passkeys", json={"credential": {}, "name": "x"}).status_code == 401

@@ -6,6 +6,12 @@
  *   • **Wiederherstellungscode**, wenn das Telefon weg ist.
  *   • **Einrichtung nachholen**, wenn die App nie eingerichtet wurde. Ohne
  *     diesen Weg wäre ein Konto tot, obwohl niemand etwas falsch gemacht hat.
+ *
+ * Verlangt der Betreiber einen zweiten Faktor und hat das Konto keinen (`?schritt=einrichten`), ist bei einem Konto
+ * **ohne Passwort** der Passkey der Weg (konten 1.4.0, in allen Apps gleich): der Kasten „Passkeys“ des Moduls mit
+ * „Passkey hinzufügen“, keine Authenticator-App. Ein Konto mit Passwort richtet dort die App ein oder wählt denselben
+ * Kasten. Der erste Passkey bringt die Wiederherstellungscodes; der Kasten zeigt sie und geht erst nach „Ich habe
+ * sie“ weiter (`onChanged`).
  */
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -15,14 +21,32 @@ import { AccountButton } from '../components/AccountButton'
 import { Checkbox, Field, OrLine, TextLink } from '../vendor/nexui'
 import { Meldung } from './EinrichtungPage'
 import { CodesZeigen } from '../components/CodesZeigen'
-import { ApiFehler, api } from '../api/client'
+import { ApiFehler, api, sicherheitsAufrufe } from '../api/client'
 import { servermeldung } from '../lib/servermeldung'
-import type { Einrichtung, Schritt } from '../api/client'
+import type { Einrichtung, PasskeyStand, Schritt } from '../api/client'
+import { PasskeysBox, type SecurityAccount } from '../vendor/nexkonten/SecurityBoxes'
 import { oidcErrorKey } from '../vendor/nexoidc/oidc'
 import { EMAIL_MAX } from '../vendor/nexkonten/konten'
 import { getPasskey, passkeysSupported } from '../vendor/nexkonten/webauthn'
 
 type Lage = 'passwort' | 'code' | 'wiederherstellung' | 'einrichten' | 'passkey' | 'codes'
+
+/** Was der Kasten „Passkeys“ beim Einrichten vom Konto wissen muss: `ich` gibt es mit der halben Sitzung noch nicht,
+ *  die Einrichtung sagt Name und Passwort, die Liste der Passkeys, ob sie gehen. Der Betreiber verlangt den Faktor. */
+export function einrichtekonto(einrichtung: Einrichtung, stand: PasskeyStand | null): SecurityAccount {
+  return {
+    app: 'nexmail',
+    name: einrichtung.benutzername ?? '',
+    withPassword: einrichtung.hat_kennwort !== false,
+    totp: false,
+    factorState: 'required',
+    factorRequired: true,
+    recoveryLeft: 0,
+    passkeys: stand?.passkeys.length ?? 0,
+    passkeysAllowed: stand ? (stand.eingeschaltet ?? stand.erlaubt) : undefined,
+    passkeysCanAdd: stand ? (stand.passkeys_can_add ?? stand.erlaubt) : undefined,
+  }
+}
 
 interface Props {
   modus: 'dark' | 'light'
@@ -58,6 +82,11 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
   const [einrichtung, setEinrichtung] = useState<Einrichtung | null>(null)
   // Nach dem Einrichten beim Anmelden: die Wiederherstellungscodes, einmal.
   const [codes, setCodes] = useState<string[]>([])
+  /* Beim Einrichten: der Stand der Passkeys für den Kasten des Moduls, und seine Aufrufe (dieselben Routen wie unter
+     Sicherheit; Liste und Hinzufügen nimmt der Server schon mit der halben Sitzung). Einmal angelegt, sonst lädt der
+     Kasten ohne Ende. */
+  const [passkeyStand, setPasskeyStand] = useState<PasskeyStand | null>(null)
+  const [aufrufe] = useState(() => sicherheitsAufrufe(setPasskeyStand))
 
   /* Anmelde-Anbieter.
      Leer heißt: Es gibt keine, und dann steht hier nichts. Ist die Anmeldung
@@ -270,6 +299,33 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
   }
 
   if (lage === 'einrichten') {
+    /* Der Kasten „Passkeys“ des Moduls: „Passkey hinzufügen“ in einem Fenster (Name, dazu das Passwort oder die Zeile,
+       dass die frische Anmeldung beim Anbieter bestätigt). `onChanged` erst nach „Ich habe sie“, wenn Codes kamen;
+       dann ist die Sitzung voll, und `aufFertig` holt `ich`. */
+    const passkeyKasten = einrichtung && (
+      <PasskeysBox
+        t={t}
+        problem={(f) => servermeldung(f, t('anmeldung.fehler_allgemein'))}
+        account={einrichtekonto(einrichtung, passkeyStand)}
+        calls={aufrufe}
+        onChanged={aufFertig}
+      />
+    )
+    if (einrichtung?.hat_kennwort === false) {
+      return (
+        <Torbogen
+          titel={t('anmeldung.faktor_fehlt_titel')}
+          untertitel={t('account.factorPasskeyHere')}
+          breit
+          modus={modus}
+          aufModus={aufModus}
+        >
+          <div className="flex flex-col gap-5" data-testid="einrichten-passkey">
+            {passkeyKasten}
+          </div>
+        </Torbogen>
+      )
+    }
     return (
       <Torbogen
         titel={t('anmeldung.faktor_fehlt_titel')}
@@ -317,6 +373,8 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
               {t('einrichtung.fertigstellen')}
             </AccountButton>
           </form>
+          {/* Ein Passkey ist auch ein zweiter Faktor: statt der App, bestätigt mit dem Passwort. */}
+          {passkeyKasten}
         </div>
       </Torbogen>
     )

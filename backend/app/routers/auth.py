@@ -70,11 +70,18 @@ class Schritt(BaseModel):
 
 
 class Einrichtung(BaseModel):
-    geheimnis: str
-    otpauth: str
-    qr_svg: str
+    #: Leer bei einem Konto ohne Passwort: Es bekommt keine Authenticator-App, sein Weg ist ein Passkey (konten 1.4.0).
+    geheimnis: str = ""
+    otpauth: str = ""
+    qr_svg: str = ""
     #: Bis wann die Einrichtung auf ihren ersten Code wartet (konten 0.3.4, ``Enrolment.expires_at``).
     gilt_bis: datetime | None = None
+    #: Ob das Konto ein Passwort hat. Ohne zeigt die Anmeldeseite statt der App den Kasten „Passkeys“ des Moduls
+    #: (``account.factorPasskeyHere``); mit steht er unter der App als zweiter Weg.
+    hat_kennwort: bool = True
+    #: Fuer die Datei der Wiederherstellungscodes (``<app>-recovery-codes-<name>.txt``); ``ich`` gibt es hier noch
+    #: nicht.
+    benutzername: str = ""
 
 
 def _einrichtung(e: nexkonten.factor.Enrolment) -> Einrichtung:
@@ -269,13 +276,19 @@ def einrichtung_holen(sitzung: HalbeSitzung, db: DbSession) -> Einrichtung:
 
     Sobald der Faktor bestaetigt ist, gibt es hier nichts mehr - das Geheimnis
     verlaesst den Server danach nie wieder.
+
+    Ein Konto **ohne Passwort** bekommt kein Geheimnis (konten 1.4.0, in allen Apps gleich): Die Seite fuegt dort einen
+    Passkey hinzu (``/api/auth/passkeys/start`` mit dieser halben Sitzung, ``deps.einrichtende_sitzung``).
     """
     person = sitzung.benutzer
     if person.totp_bestaetigt:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    if not person.passwort_hash:
+        return Einrichtung(hat_kennwort=False, benutzername=person.benutzername)
     store = kontenstore.store_fuer(db)
     wartet = nexkonten.factor.pending_setup(store, person.id, issuer=AUSSTELLER)
-    return _einrichtung(wartet or nexkonten.factor.begin_totp(store, person.id, issuer=AUSSTELLER))
+    neu = _einrichtung(wartet or nexkonten.factor.begin_totp(store, person.id, issuer=AUSSTELLER))
+    return neu.model_copy(update={"benutzername": person.benutzername})
 
 
 def _code_abgelehnt(fehler: nexkonten.AccountError, kennung: str) -> Exception:
@@ -306,6 +319,8 @@ def code_pruefen(
         if person.totp_bestaetigt or sitzungsdienst.passkey_als_zweiter_schritt(db, person):
             nexkonten.factor.check_code(store, person.id, eingabe.code.strip())
         else:
+            # Keine Authenticator-App fuer ein Konto ohne Passwort, auch nicht beim Einrichten (konten 1.4.0).
+            _nur_mit_passwort(person)
             codes = nexkonten.factor.confirm_totp(store, person.id, eingabe.code.strip(), actor_confirmed=True).codes
     except nexkonten.AccountError as fehler:
         raise _code_abgelehnt(fehler, "code_falsch") from fehler

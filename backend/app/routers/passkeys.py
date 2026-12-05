@@ -7,6 +7,10 @@ Die Arbeit macht ``nexkonten.passkeys`` (WebAuthn, Challenge, Zaehler); hier ste
   Es folgt kein Code.
 - Verwalten (Einstellungen → Sicherheit): Liste, hinzufuegen (mit dem Passwort, bei einem Konto ohne Passwort mit
   einer frischen Anmeldung), entfernen.
+- Verlangt der Betreiber einen zweiten Faktor und hat das Konto keinen (Anmeldeseite ``?schritt=einrichten``), gehen
+  Liste und Hinzufuegen schon mit der halben Sitzung (``EinrichtendeSitzung``, konten 1.4.0): Ein Konto ohne Passwort
+  richtet dort einen Passkey ein, eines mit Passwort darf ihn statt der App waehlen. Der erste Passkey macht die
+  Sitzung voll.
 
 ⚠️ **Nur mit der oeffentlichen Adresse auf https** (oder ``localhost``): Ein Passkey gehoert zu genau einem Host, und
 ohne eingetragene Adresse wuesste nexmail nicht, zu welchem. Dann sagen die Wege ``passkeys_off``.
@@ -23,7 +27,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field
 
-from ..deps import AktiveSitzung, AngemeldeterBenutzer, DbSession
+from ..deps import AktiveSitzung, AngemeldeterBenutzer, DbSession, EinrichtendeSitzung
 from ..services import anmeldebremse, kontenpost
 from ..services import konten_store as kontenstore
 from ..services import sitzung as sitzungsdienst
@@ -147,7 +151,8 @@ class Liste(BaseModel):
 
 
 @router.get("/passkeys", response_model=Liste)
-def passkeys_liste(person: AngemeldeterBenutzer, request: Request, db: DbSession) -> Liste:
+def passkeys_liste(sitzung: EinrichtendeSitzung, request: Request, db: DbSession) -> Liste:
+    person = sitzung.benutzer
     store = kontenstore.store_fuer(db)
     grund = ""
     try:
@@ -179,13 +184,14 @@ def _bestaetigt(person, sitzung) -> bool:
 @router.post("/passkeys/start")
 def passkey_neu_start(
     eingabe: MitPasswort,
-    person: AngemeldeterBenutzer,
-    sitzung: AktiveSitzung,
+    sitzung: EinrichtendeSitzung,
     request: Request,
     response: Response,
     db: DbSession,
 ) -> dict[str, Any]:
-    """Mit dem Passwort (ein Konto ohne Passwort: frische Anmeldung beim Anbieter), konten 0.3.1."""
+    """Mit dem Passwort (ein Konto ohne Passwort: frische Anmeldung beim Anbieter), konten 0.3.1. Auch die halbe
+    Sitzung beim Einrichten: Ein Konto ohne Passwort kam gerade vom Anbieter, das ist die frische Anmeldung."""
+    person = sitzung.benutzer
     store = kontenstore.store_fuer(db)
     try:
         token, optionen = passkeys.begin_register(
@@ -209,11 +215,15 @@ class NeuerPasskey(BaseModel):
 
 @router.post("/passkeys", status_code=status.HTTP_201_CREATED)
 def passkey_neu(
-    eingabe: NeuerPasskey, person: AngemeldeterBenutzer, request: Request, response: Response, db: DbSession
+    eingabe: NeuerPasskey, sitzung: EinrichtendeSitzung, request: Request, response: Response, db: DbSession
 ) -> dict[str, Any]:
     """Der neue Passkey, dazu ``recovery_codes`` (einmal zu zeigen), wo das Konto keine Codes hatte: Der erste zweite
     Faktor bringt seine Codes mit, ein Passkey auch (konten 1.4.0, in allen Apps gleich); sonst ``None``, die alten
-    bleiben. Bestaetigt ist schon: ``/passkeys/start`` fragte das Passwort (oder die frische Anmeldung)."""
+    bleiben. Bestaetigt ist schon: ``/passkeys/start`` fragte das Passwort (oder die frische Anmeldung).
+
+    War es die halbe Sitzung beim Einrichten, ist sie jetzt voll, wie nach dem Code der Authenticator-App
+    (``auth.code_pruefen``). Die Seite zeigt die Codes trotzdem erst und geht nach „Ich habe sie“ weiter."""
+    person = sitzung.benutzer
     store = kontenstore.store_fuer(db)
     token = request.cookies.get(COOKIE_NEU, "")
     _weg(response, COOKIE_NEU)
@@ -225,6 +235,11 @@ def passkey_neu(
     if not store.recovery_hashes(person.id):
         codes = factor.new_codes(store, person.id, actor_confirmed=True)
         logger.info("A first passkey brought recovery codes.")
+    if not sitzung.bestaetigt:
+        sitzungsdienst.bestaetigen(db, sitzung, request, response)
+        nexkonten.login.succeeded(store, person.id)
+        sitzungsdienst.angemeldet(db, person, request, response)
+        logger.info("A required second factor was set up as a passkey at sign-in.")
     return {**passkeys.view(neu), "recovery_codes": codes}
 
 

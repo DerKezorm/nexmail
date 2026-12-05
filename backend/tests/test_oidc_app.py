@@ -396,6 +396,48 @@ def test_a_provider_that_does_not_check_the_second_factor_asks_the_code(betreibe
     assert code.status_code == 200 and wer(klient) == BETREIBER
 
 
+
+def test_an_account_without_a_password_adds_a_passkey_where_the_factor_is_required_and_is_in(betreiber, sso):
+    """konten 1.4.0, in allen Apps gleich: Verlangt der Betreiber einen zweiten Faktor und prueft der Anbieter ihn
+    nicht, fuegt ein Konto ohne Passwort auf der Anmeldeseite (``?schritt=einrichten``) einen Passkey hinzu, keine
+    Authenticator-App. Liste und Hinzufuegen gehen mit der halben Sitzung, danach ist sie voll; die Codes kommen mit."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "nexkonten"))
+    from webauthn_device import Device
+
+    from app.vendor.nexkonten import passkeys
+
+    passkeys.forget()
+    anbieter_anlegen(betreiber, sso, trusts_second_factor=False)
+    with SessionLocal() as db:
+        _, schluessel = einladungsdienst.aussprechen(db, benutzername="anna", adresse="anna@example.com")
+    sso.person = {"sub": "p-anna", "preferred_username": "anna", "email": "anna@example.com"}
+    erst = browser()
+    hin_und_zurueck(erst, sso, einladung=schluessel)
+    assert wer(erst) == "anna"
+    assert betreiber.put("/api/oidc/admin/anmeldung", json={"zwei_faktor_fuer_alle": True}).status_code == 200
+
+    klient = browser()
+    assert ziel(hin_und_zurueck(klient, sso)) == "/anmelden?schritt=einrichten" and wer(klient) is None
+    # Ein Passkey gehoert zur oeffentlichen https-Adresse; erst jetzt, das Anlauf-Cookie des Anbieters folgt ihr.
+    einstellung_setzen("oeffentliche_adresse", "https://mail.example")
+    einrichtung = klient.get("/api/auth/einrichtung").json()
+    assert (einrichtung["hat_kennwort"], einrichtung["geheimnis"], einrichtung["benutzername"]) == (False, "", "anna")
+    abgelehnt = klient.post("/api/auth/code", json={"code": "123456"})
+    assert (abgelehnt.status_code, abgelehnt.json()["detail"]) == (409, "oidc_account"), abgelehnt.text
+
+    liste = klient.get("/api/auth/passkeys")
+    assert liste.status_code == 200 and liste.json()["passkeys"] == [] and liste.json()["passkeys_can_add"] is True
+    start = klient.post("/api/auth/passkeys/start", json={"passwort": ""})
+    assert start.status_code == 200, start.text
+    geraet = Device("https://mail.example", "mail.example")
+    neu = klient.post("/api/auth/passkeys", json={"credential": geraet.create(start.json()), "name": "Laptop"})
+    assert neu.status_code == 201, neu.text
+    assert len(neu.json()["recovery_codes"]) == 10
+    ich = klient.get("/api/auth/ich").json()
+    stand = (ich["benutzername"], ich["zweiter_faktor"], ich["passkeys"], ich["offene_codes"])
+    assert stand == ("anna", "passkey", 1, 10)
+    passkeys.forget()
+
 # --- Passwort-Anmeldung, Kontenliste, oeffentliche Adresse --------------------------------------------------------
 
 

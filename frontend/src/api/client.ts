@@ -255,9 +255,14 @@ export interface Schritt {
 }
 
 export interface Einrichtung {
+  /** Leer bei einem Konto ohne Passwort: keine Authenticator-App, sein Weg ist ein Passkey (konten 1.4.0). */
   geheimnis: string
   otpauth: string
   qr_svg: string
+  /** Ob das Konto ein Passwort hat; ohne zeigt die Anmeldeseite nur den Kasten „Passkeys“. */
+  hat_kennwort?: boolean
+  /** Für die Datei der Wiederherstellungscodes. */
+  benutzername?: string
 }
 
 export interface KontoAntwort {
