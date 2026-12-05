@@ -535,5 +535,34 @@
     "small": [
       "The built-in address book is called “My contacts” in the English interface (since 0.38.3)."
     ]
+  },
+  "0.40.0": {
+    "lead": "Sign-in and security now stand together in one section. A passkey counts as a second factor everywhere, also for an account without a password, and every second factor comes with recovery codes.",
+    "sections": [
+      {
+        "title": "One section for security",
+        "where": "My account › Security",
+        "body": "Password, second factor, passkeys, providers and signed-in devices stand one below the other in one place. You add a passkey in one window, with a name already suggested. You set up the second factor right there, without leaving the page. Every session names its network address, and “Sign out everywhere else” asks first."
+      },
+      {
+        "title": "A passkey as the second factor, also without a password",
+        "where": "My account › Security › Passkeys",
+        "body": "If you sign in only through a provider and have no password of your own, a passkey is your second factor. If the operator asks a second factor of everybody, you add it at your next sign-in, right on the sign-in page; until then your paired devices and API keys wait too. If every provider of yours checks the second factor itself, nothing changes for you. And where no passkey can be added at all, nobody is shut out."
+      },
+      {
+        "title": "The passkey after the provider",
+        "where": "Sign-in page",
+        "body": "If your provider does not check the second factor itself, nexmail asks for it afterwards exactly as after the password: the code of your authenticator app or your passkey. As long as you have recovery codes left, the step takes one of them too."
+      },
+      {
+        "title": "Recovery codes for every second factor",
+        "where": "My account › Security",
+        "body": "Every second factor now comes with recovery codes, also when it is only a passkey. The first passkey brings them, and you see them once. You can get new codes at any time; when the last passkey goes, its codes go with it."
+      }
+    ],
+    "smallTitle": "Also",
+    "small": [
+      "An account without a password no longer sets up an authenticator app; one from before you switch off after a fresh sign-in at the provider."
+    ]
   }
 }

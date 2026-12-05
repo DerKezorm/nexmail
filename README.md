@@ -26,7 +26,7 @@ Roundcube is webmail bolted onto one mailbox. Thunderbird does not run in a
 browser. Commercial clients want to pull your mail onto their servers. nexmail
 is the third option — and if you can use Outlook, you should feel at home.
 
-> **Version 0.39.5.** It reads, writes, searches, sorts, labels, sends,
+> **Version 0.40.0.** It reads, writes, searches, sorts, labels, sends,
 > schedules, prints, answers for you while you are away, keeps a calendar and
 > your address books in sync with iCloud or Google, invites people to your own
 > appointments, rephrases a draft with an AI service of your choice, connects
@@ -523,8 +523,8 @@ under *Settings › Server › Sign-in*, in three cards:
 Each provider has two more switches: **New people get an account** (off by
 default: only invited people and linked accounts come in) and **The provider
 checks the second factor itself** (on by default; switched off, an account with
-its own second factor is asked for the code after the provider, as after the
-password).
+its own second factor is asked for its code or passkey after the provider, as
+after the password).
 
 **Microsoft Entra ID** works with a single tenant
 (`https://login.microsoftonline.com/<tenant ID>/v2.0`) as well as with `common`
@@ -836,8 +836,12 @@ internet it is not, and nexmail says so where you make the choice. The operator
 can require a second factor of everybody under *Settings › Server › Sign-in*;
 whoever has none sets it up at the next sign-in. Passkeys (over https) sign in
 without password or code and count as a second factor; the operator can switch
-them off. A lost phone is handled by the operator, who resets that account's
-second factor under *Accounts*.
+them off. An account that signs in only through a provider and has no password
+uses a passkey as its second factor and adds it right on the sign-in page,
+unless every provider it is linked to checks the second factor itself. Every
+second factor, a passkey alone too, comes with recovery codes. A lost phone is
+handled by the operator, who resets that account's second factor under
+*Accounts*.
 
 **Sessions live on the server, not in a token.** That costs one query per
 request and buys *sign out everywhere* with immediate effect. Devices are listed

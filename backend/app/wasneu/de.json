@@ -535,5 +535,34 @@
     "small": [
       "Das eingebaute Adressbuch heißt in der englischen Oberfläche „My contacts“ (seit 0.38.3)."
     ]
+  },
+  "0.40.0": {
+    "lead": "Anmeldung und Sicherheit stehen jetzt in einem Abschnitt beisammen. Ein Passkey zählt überall als zweiter Faktor, auch für ein Konto ohne Passwort, und zu jedem zweiten Faktor gibt es Wiederherstellungscodes.",
+    "sections": [
+      {
+        "title": "Ein Abschnitt Sicherheit",
+        "where": "Mein Konto › Sicherheit",
+        "body": "Passwort, zweiter Faktor, Passkeys, Anbieter und angemeldete Geräte stehen untereinander an einem Ort. Einen Passkey legst du in einem Fenster an, ein Name ist schon vorgeschlagen. Den zweiten Faktor richtest du gleich dort ein, ohne die Seite zu verlassen. Jede Sitzung nennt ihre Netzwerkadresse, und „Überall sonst abmelden“ fragt vorher nach."
+      },
+      {
+        "title": "Passkey als zweiter Faktor, auch ohne Passwort",
+        "where": "Mein Konto › Sicherheit › Passkeys",
+        "body": "Meldest du dich nur über einen Anbieter an und hast kein eigenes Passwort, ist ein Passkey dein zweiter Faktor. Verlangt der Betreiber einen zweiten Faktor von allen, legst du ihn bei der nächsten Anmeldung direkt auf der Anmeldeseite an; bis dahin warten auch deine gekoppelten Geräte und API-Schlüssel. Prüft jeder deiner Anbieter den zweiten Faktor selbst, ändert sich für dich nichts. Und wo sich gar kein Passkey anlegen lässt, wird niemand ausgesperrt."
+      },
+      {
+        "title": "Passkey nach dem Anbieter",
+        "where": "Anmeldeseite",
+        "body": "Prüft dein Anbieter den zweiten Faktor nicht selbst, fragt nexmail danach genau wie nach dem Passwort: den Code deiner Authenticator-App oder deinen Passkey. Solange du Wiederherstellungscodes übrig hast, nimmt der Schritt auch einen davon."
+      },
+      {
+        "title": "Wiederherstellungscodes für jeden zweiten Faktor",
+        "where": "Mein Konto › Sicherheit",
+        "body": "Wiederherstellungscodes gibt es jetzt zu jedem zweiten Faktor, auch wenn er nur ein Passkey ist. Der erste Passkey bringt sie mit, du siehst sie einmal. Neue Codes holst du dir jederzeit; geht der letzte Passkey, gehen seine Codes mit."
+      }
+    ],
+    "smallTitle": "Außerdem",
+    "small": [
+      "Ein Konto ohne Passwort richtet keine Authenticator-App mehr ein; eine von früher schaltest du nach einer frischen Anmeldung beim Anbieter ab."
+    ]
   }
 }
