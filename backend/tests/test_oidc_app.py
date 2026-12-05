@@ -11,13 +11,14 @@ Was in jeder App gleich ist, pruefen die Vertragstests in ``tests/nexoidc``. Hie
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "nexoidc"))
 
@@ -471,19 +472,157 @@ def test_an_account_without_a_password_is_spared_where_no_passkey_can_be_added_h
     assert klient.get("/api/auth/ich").json()["zweiter_faktor"] == "none"
 
 
-def test_a_provider_trusted_with_the_second_factor_spares_an_account_without_a_password(betreiber, sso):
+def _anna() -> str:
+    with SessionLocal() as db:
+        return db.scalar(select(Benutzer.id).where(Benutzer.benutzername == "anna"))
+
+
+def _faktor_des_kontos(konto: str) -> str:
+    """Was Geraete und Schluessel fragen: das Konto als Ganzes, ohne Sitzung."""
+    with SessionLocal() as db:
+        return konten_store.store_fuer(db).second_factor(konto)
+
+
+def _schluessel_ruhen(konto: str) -> bool:
+    """Die Regel der Schluessel (``/api/v1``, MCP, Verbindungen): ``keys_wait`` des Schluesselmoduls."""
+    from app.services import schluessel_store
+
+    with SessionLocal() as db:
+        return schluessel_store.store_fuer(db).keys_wait(konto)
+
+
+def _unvertrauten_anbieter_verknuepfen(betreiber, netz, konto: str) -> None:
+    """Ein zweiter Anbieter, der den zweiten Faktor nicht prueft, mit einer Identitaet des Kontos."""
+    anderer = netz.add(fakes.FakeProvider("https://other.example.com"))
+    anbieter_anlegen(betreiber, anderer, slug="anderer", trusts_second_factor=False)
+    with SessionLocal() as db:
+        anbieter_id = db.scalar(select(OidcAnbieter.id).where(OidcAnbieter.kuerzel == "anderer"))
+        db.add(OidcVerknuepfung(benutzer_id=konto, anbieter_id=anbieter_id, issuer=anderer.issuer, subject="p-2"))
+        db.commit()
+
+
+def test_a_provider_trusted_with_the_second_factor_spares_an_account_without_a_password(betreiber, sso, netz):
     """konten 1.4.0: Eine Anmeldung ueber einen Anbieter, dem der Betreiber den zweiten Faktor anvertraut
-    (``provider_checked``), verschont die Sitzung, auch wo sich ein Passkey anlegen liesse. Die Sitzung behaelt es
-    (``anbieter_geprueft``): ``ich`` sagt ``none`` wie die Seite."""
+    (``provider_checked``), verschont die Sitzung, auch wo sich ein Passkey anlegen liesse und das Konto noch an
+    einem Anbieter haengt, der ihn nicht prueft. Die Sitzung behaelt es (``anbieter_geprueft``): ``ich`` sagt ``none``
+    wie die Seite; das Konto als Ganzes schuldet den Passkey weiter."""
+    _konto_ohne_passwort(betreiber, sso, vertraut=True)
+    _unvertrauten_anbieter_verknuepfen(betreiber, netz, _anna())
+    einstellung_setzen("oeffentliche_adresse", ADRESSE)
+    klient = _https_browser()
+    assert ziel(hin_und_zurueck(klient, sso)) == "/" and wer(klient) == "anna"
+    assert klient.get("/api/auth/ich").json()["zweiter_faktor"] == "none"
+    assert _faktor_des_kontos(_anna()) == "required"
+
+
+def test_an_account_through_trusted_providers_only_keeps_its_devices_and_keys(betreiber, sso, netz):
+    """konten 1.4.0 (``factor_spared``, ``trusted_providers_only``): Haengt ein Konto ohne Passwort nur an Anbietern,
+    die dem Betreiber den zweiten Faktor abnehmen, sind auch seine Geraete und Schluessel verschont, die keine eigene
+    Anmeldung haben. Kommt ein Anbieter dazu, der ihn nicht prueft, ruhen sie wie bisher, bis ein Passkey da ist."""
     _konto_ohne_passwort(betreiber, sso, vertraut=True)
     einstellung_setzen("oeffentliche_adresse", ADRESSE)
     klient = _https_browser()
     assert ziel(hin_und_zurueck(klient, sso)) == "/" and wer(klient) == "anna"
     assert klient.get("/api/auth/ich").json()["zweiter_faktor"] == "none"
-    # Das Konto als Ganzes schuldet weiter einen Passkey (Geraete und Schluessel fragen ohne Sitzung).
+    assert _faktor_des_kontos(_anna()) == "none" and not _schluessel_ruhen(_anna())
+
+    link = klient.post("/api/app-kopplung", json={"adresse": ADRESSE})
+    assert link.status_code == 201, link.text
+    teile = re.search(r"pairing=([^&]+)&secret=([^&]+)", link.json()["link"])
+    app_klient = TestClient(app, base_url=ADRESSE)
+    abgeholt = app_klient.post(
+        f"/api/app/1/pairing/{teile[1]}/key", headers={"X-Pairing-Secret": teile[2]}, json={"device": "iPhone"}
+    )
+    assert abgeholt.status_code == 200, abgeholt.text
+    traeger = {"Authorization": f"Bearer {abgeholt.json()['key']}"}
+    assert app_klient.get("/api/app/1/me", headers=traeger).status_code == 200
+
+    _unvertrauten_anbieter_verknuepfen(betreiber, netz, _anna())
+    assert _faktor_des_kontos(_anna()) == "required" and _schluessel_ruhen(_anna())
+    # Das Geraet ruht (``second_factor_required`` des Moduls, in nexmails alter Form der App ``nicht_angemeldet``).
+    assert app_klient.get("/api/app/1/me", headers=traeger).status_code == 401
+
+
+# --- Nach dem Anbieter der Passkey, wie nach dem Passwort (konten 1.4.0) ------------------------------------------
+
+
+def _passkey_fuer_anna(betreiber, sso):
+    """``anna`` ohne Passwort, Faktor fuer alle, ein unvertrauter Anbieter: Sie legt auf der Pflichtseite ihren
+    Passkey an und bekommt die Codes."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "nexkonten"))
+    from webauthn_device import Device
+
+    _konto_ohne_passwort(betreiber, sso)
+    einstellung_setzen("oeffentliche_adresse", ADRESSE)
+    erst = _https_browser()
+    assert ziel(hin_und_zurueck(erst, sso)) == "/anmelden?schritt=einrichten"
+    geraet = Device(ADRESSE, "mail.example")
+    start = erst.post("/api/auth/passkeys/start", json={"passwort": ""})
+    neu = erst.post("/api/auth/passkeys", json={"credential": geraet.create(start.json()), "name": "Laptop"})
+    assert neu.status_code == 201, neu.text
+    return geraet
+
+
+def _mit_passkey_anmelden(klient: TestClient, geraet):
+    start = klient.post("/api/auth/passkey/start")
+    assert start.status_code == 200, start.text
+    return klient.post("/api/auth/passkey", json={"credential": geraet.get(start.json())})
+
+
+def test_after_an_untrusted_provider_an_account_without_a_password_waits_for_its_passkey(betreiber, sso):
+    """Nach einem Anbieter, der den zweiten Faktor nicht prueft, fragt nexmail den Passkey ab wie nach dem Passwort
+    (``common.next_step``): dieselbe Seite ``?schritt=passkey``, mit Codefeld, solange Codes uebrig sind."""
+    from app.vendor.nexkonten import passkeys
+
+    passkeys.forget()
+    geraet = _passkey_fuer_anna(betreiber, sso)
+    klient = _https_browser()
+    assert ziel(hin_und_zurueck(klient, sso)) == "/anmelden?schritt=passkey&code=1" and wer(klient) is None
+    assert _mit_passkey_anmelden(klient, geraet).status_code == 200
+    assert wer(klient) == "anna"
+    passkeys.forget()
+
+
+def test_after_a_trusted_provider_an_account_with_a_passkey_is_in(betreiber, sso, netz):
+    """Prueft der Anbieter den zweiten Faktor selbst (``provider_checked``), fragt nexmail keinen Passkey ab, auch
+    wenn das Konto noch an einem Anbieter haengt, der ihn nicht prueft (dann verschont nur diese Anmeldung)."""
+    from app.vendor.nexkonten import passkeys
+
+    passkeys.forget()
+    _passkey_fuer_anna(betreiber, sso)
     with SessionLocal() as db:
-        anna = db.scalar(select(Benutzer).where(Benutzer.benutzername == "anna"))
-        assert konten_store.store_fuer(db).second_factor(anna.id) == "required"
+        db.execute(update(OidcAnbieter).values(trusts_second_factor=True))
+        db.commit()
+    _unvertrauten_anbieter_verknuepfen(betreiber, netz, _anna())
+    assert _faktor_des_kontos(_anna()) == "passkey"
+    klient = _https_browser()
+    assert ziel(hin_und_zurueck(klient, sso)) == "/" and wer(klient) == "anna"
+    passkeys.forget()
+
+
+def test_after_an_untrusted_provider_an_account_with_a_password_and_a_passkey_only_waits_for_it(betreiber, sso):
+    """Ein Konto mit Passwort, dessen zweiter Faktor nur ein Passkey ist, kommt ueber einen unvertrauten Anbieter
+    nicht ohne ihn herein (der Code-Schritt des Anbieters kennt nur die Authenticator-App)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "nexkonten"))
+    from webauthn_device import Device
+
+    from app.vendor.nexkonten import passkeys
+
+    passkeys.forget()
+    anbieter_anlegen(betreiber, sso, trusts_second_factor=False)
+    verknuepfen(betreiber, sso)
+    einstellung_setzen("oeffentliche_adresse", ADRESSE)
+    geraet = Device(ADRESSE, "mail.example")
+    start = betreiber.post("/api/auth/passkeys/start", json={"passwort": PASSWORT})
+    neu = betreiber.post("/api/auth/passkeys", json={"credential": geraet.create(start.json()), "name": "Laptop"})
+    assert neu.status_code == 201, neu.text
+    assert betreiber.put("/api/oidc/admin/anmeldung", json={"zwei_faktor_fuer_alle": True}).status_code == 200
+
+    klient = _https_browser()
+    assert ziel(hin_und_zurueck(klient, sso)) == "/anmelden?schritt=passkey&code=1" and wer(klient) is None
+    assert _mit_passkey_anmelden(klient, geraet).status_code == 200
+    assert wer(klient) == BETREIBER
+    passkeys.forget()
 
 
 # --- Passwort-Anmeldung, Kontenliste, oeffentliche Adresse --------------------------------------------------------

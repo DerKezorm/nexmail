@@ -315,7 +315,9 @@ class SqlStore:
             # nexmail sperrt keine Konten; entfernt ist entfernt.
             blocked=False,
             has_password=bool(person.passwort_hash),
-            has_second_factor=bool(person.totp_bestaetigt),
+            # Ein Passkey ist auch ein zweiter Faktor (konten 1.4.0): Das Modul laesst die Anmeldung warten, und der
+            # Rueckruf fragt ``common.next_step``, welcher Schritt kommt (Code, Passkey oder keiner).
+            has_second_factor=bool(person.totp_bestaetigt) or bool(KontenStore(self.db).passkeys_of(person.id)),
         )
 
     def clean_name(self, raw: str) -> str:

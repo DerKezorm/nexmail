@@ -51,6 +51,7 @@ from ..services import anmeldebremse
 from ..services import benutzer as benutzerdienst
 from ..services import sitzung as sitzungsdienst
 from ..services.oidc_store import SqlStore
+from ..vendor.nexkonten import NEXT_PASSKEY, NEXT_SECOND_FACTOR
 from ..vendor.nexoidc import (
     OidcError,
     ProviderInvalid,
@@ -288,12 +289,18 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
     # alle verlangen“ (``provider_checked``); die Sitzung behaelt es (``anbieter_geprueft``) fuer Pflichtseite und
     # ``ich``.
     geprueft = bool(arrival.provider.trusts_second_factor)
+    # Prueft der Anbieter den zweiten Faktor nicht und hat das Konto einen (Authenticator oder Passkey,
+    # ``second_factor_due``), entscheidet wie nach dem Passwort das Modul (``common.next_step``, konten 1.4.0): der
+    # Code, der Passkey oder gar keiner (Nothammer, oder ein Passkey ohne „fuer alle verlangen“).
+    schritt = ""
     if angemeldet.second_factor_due:
+        schritt = sitzungsdienst.naechster_schritt(db, person, anbieter_geprueft=geprueft)
+    if schritt == NEXT_SECOND_FACTOR:
         # Dieselbe Codeabfrage wie nach dem Passwort: eine halbe Sitzung, die nur den zweiten Schritt darf.
         antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=code"))
         sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False, anbieter_geprueft=geprueft)
         return antwort
-    if sitzungsdienst.passkey_als_zweiter_schritt(db, person, anbieter_geprueft=geprueft):
+    if schritt == NEXT_PASSKEY:
         # ``code=1``: Wiederherstellungscodes sind uebrig, der Code-Schritt nimmt einen (konten 1.4.0).
         code = "&code=1" if sitzungsdienst.codes_uebrig(db, person) else ""
         antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=passkey{code}"))

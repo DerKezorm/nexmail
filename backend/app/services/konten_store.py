@@ -37,6 +37,8 @@ from ..models import (
     Einrichtung,
     FruehererName,
     Kennwortruecksetzung,
+    OidcAnbieter,
+    OidcVerknuepfung,
     Passkey,
     Sitzung,
     Wiederherstellungscode,
@@ -466,7 +468,9 @@ class KontenStore:
         ``common.factor_spared``). Ein Konto ohne Passwort schuldet einen Passkey wie jedes andere einen Faktor;
         verschont ist es nur, wo sich hier keiner anlegen laesst: Passkeys aus, oder keine eingetragene oeffentliche
         https-Adresse (``passkeys.can_add`` ohne Anfrage; ``localhost`` zaehlt hier nicht), sonst sperrte es sich aus.
-        Eine Anmeldung ueber einen vertrauten Anbieter verschont die Sitzung, nicht das Konto (``provider_checked``)."""
+        Eine Anmeldung ueber einen vertrauten Anbieter verschont die Sitzung (``provider_checked``); das Konto als
+        Ganzes (seine Geraete und Schluessel, die keine eigene Anmeldung haben) nur, wenn jeder Anbieter, mit dem es
+        verknuepft ist, dem Betreiber den zweiten Faktor abnimmt (``trusted_providers_only``, mindestens einer)."""
         from ..vendor.nexkonten import common, passkeys
         from . import kontenpost
 
@@ -474,7 +478,22 @@ class KontenStore:
         if konto is None:
             return False
         moeglich = self.passkeys_allowed() and passkeys.can_add(kontenpost.oeffentliche_adresse(self.db))
-        return common.factor_spared(konto, passkeys_possible=moeglich)
+        return common.factor_spared(
+            konto,
+            passkeys_possible=moeglich,
+            trusted_providers_only=self._nur_vertraute_anbieter(account_id),
+        )
+
+    def _nur_vertraute_anbieter(self, account_id: AccountId) -> bool:
+        """Ob das Konto mit mindestens einem Anbieter verknuepft ist und jeder davon den zweiten Faktor selbst prueft
+        (``trusts_second_factor``). Eine Verknuepfung aus 0.21 ohne zugeordneten Anbieter zaehlt nicht (sie meldet
+        niemanden an, ``services/oidc_wanderung``)."""
+        vertraut = self.db.scalars(
+            select(OidcAnbieter.trusts_second_factor)
+            .join(OidcVerknuepfung, OidcVerknuepfung.anbieter_id == OidcAnbieter.id)
+            .where(OidcVerknuepfung.benutzer_id == str(account_id))
+        ).all()
+        return bool(vertraut) and all(vertraut)
 
     # --- Bilder --------------------------------------------------------------------------------------------------
     def set_provider_picture(self, account_id: AccountId, picture: Picture) -> bool:
