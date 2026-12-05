@@ -216,18 +216,23 @@ test('Der zweite Faktor lässt sich ein- und ausschalten', async ({ page }) => {
 
   const beschriftung = (await knopf.textContent())?.trim() ?? ''
   await knopf.click()
-  const fenster = page.getByRole('dialog')
-  await expect(fenster).toBeVisible()
 
   if (beschriftung.includes('einrichten')) {
-    // Der QR-Code kommt aus dem eigenen Server, nicht von einem fremden Dienst.
-    await expect(fenster.locator('svg').first()).toBeVisible({ timeout: 15_000 })
+    /* Seit konten 1.4.0 richtet der Kasten des Moduls ihn an Ort und Stelle ein (kein Fenster): QR-Code, Schlüssel
+       zum Abtippen, Code und Passwort. Der QR-Code kommt aus dem eigenen Server, nicht von einem fremden Dienst. */
+    const einrichtung = page.getByTestId('totp-enrolment')
+    await expect(einrichtung.locator('img').first()).toBeVisible({ timeout: 15_000 })
+    await expect(einrichtung.locator('input[type="password"]')).toBeVisible()
+    await keineRohenSchluessel(page)
+    await einrichtung.getByRole('button', { name: 'Abbrechen' }).click()
   } else {
     // Ausschalten verlangt das Passwort — sonst genügt ein offener Bildschirm.
+    const fenster = page.getByRole('dialog')
+    await expect(fenster).toBeVisible()
     await expect(fenster.locator('input[type="password"]')).toBeVisible()
+    await keineRohenSchluessel(page)
+    await page.keyboard.press('Escape')
   }
-  await keineRohenSchluessel(page)
-  await page.keyboard.press('Escape')
 })
 
 /* --- Hilfen ------------------------------------------------------------- */

@@ -34,7 +34,7 @@ FEATURE_IMMICH = "immich"
 FEATURES: Mapping[str, frozenset[str]] = {
     FEATURE_STORAGE_LIMIT: frozenset({"nexnotes", "nexpaper", "nexdiary", "nexlore"}),
     FEATURE_AI: frozenset({"nexmail", "nexpaper", "nexdiary", "nexlore"}),
-    FEATURE_IMMICH: frozenset({"nexdiary", "nexnotes", "nexlore", "nexfolk", "nextasks", "nexmail"}),
+    FEATURE_IMMICH: frozenset({"nexdiary", "nexnotes", "nexlore", "nexfolk", "nextasks", "nexmail", "nexcanvas"}),
 }
 #: The features that are rights of an account (a box to tick in the dialog "Manage"), in their order.
 RIGHTS = (FEATURE_AI, FEATURE_IMMICH)

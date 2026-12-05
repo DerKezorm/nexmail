@@ -13,10 +13,10 @@ import { Fingerprint, KeyRound } from 'lucide-react'
 import { api, type Ich, type Schritt } from '../api/client'
 import { Button, Dialog, Input } from '../ds'
 import { appPfad } from '../lib/basis'
-import { alsJson, anmeldeOptionen, passkeyMoeglich } from '../lib/passkey'
+import { getPasskey, passkeysSupported } from '../vendor/nexkonten/webauthn'
 import { servermeldung } from '../lib/servermeldung'
 import { CODE_DIGITS, sessionExpiredParts } from '../vendor/nexkonten/konten'
-import { CodesZeigen } from './ZweiterFaktor'
+import { CodesZeigen } from './CodesZeigen'
 
 /** Das Ereignis, mit dem `api/client.ts` sagt: Die Sitzung ist weg. */
 export const SITZUNG_WEG = 'nexmail:sitzung-weg'
@@ -100,9 +100,9 @@ export function SitzungAbgelaufen({ ich, aufFertig }: { ich: Ich | null; aufFert
   function mitPasskey() {
     void schritt(async () => {
       const optionen = await api.senden<Record<string, unknown>>('/api/auth/passkey/start', {})
-      const antwort = await navigator.credentials.get({ publicKey: anmeldeOptionen(optionen) })
-      if (!antwort) throw new Error('passkey_invalid')
-      return api.senden<Schritt>('/api/auth/passkey', { credential: alsJson(antwort as PublicKeyCredential) })
+      // Schließt man den Dialog des Browsers, wirft `getPasskey` `PasskeyStop`; der Satz ist der allgemeine, wie bisher.
+      const credential = await getPasskey(optionen)
+      return api.senden<Schritt>('/api/auth/passkey', { credential })
     })
   }
 
@@ -172,7 +172,7 @@ export function SitzungAbgelaufen({ ich, aufFertig }: { ich: Ich | null; aufFert
           type="button"
           variant="primary"
           loading={laeuft}
-          disabled={!passkeyMoeglich()}
+          disabled={!passkeysSupported()}
           iconLeft={<Fingerprint className="size-4" />}
           onClick={mitPasskey}
         >

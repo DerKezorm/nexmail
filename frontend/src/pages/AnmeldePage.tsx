@@ -14,13 +14,13 @@ import { Torbogen } from '../components/Torbogen'
 import { AccountButton } from '../components/AccountButton'
 import { Checkbox, Field, OrLine, TextLink } from '../vendor/nexui'
 import { Meldung } from './EinrichtungPage'
-import { CodesZeigen } from '../components/ZweiterFaktor'
+import { CodesZeigen } from '../components/CodesZeigen'
 import { ApiFehler, api } from '../api/client'
 import { servermeldung } from '../lib/servermeldung'
 import type { Einrichtung, Schritt } from '../api/client'
 import { oidcErrorKey } from '../vendor/nexoidc/oidc'
 import { EMAIL_MAX } from '../vendor/nexkonten/konten'
-import { alsJson, anmeldeOptionen, passkeyMoeglich } from '../lib/passkey'
+import { getPasskey, passkeysSupported } from '../vendor/nexkonten/webauthn'
 
 type Lage = 'passwort' | 'code' | 'wiederherstellung' | 'einrichten' | 'passkey' | 'codes'
 
@@ -69,7 +69,7 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
   // der Browser sie kann.
   const [passkeyAn, setPasskeyAn] = useState(false)
   useEffect(() => {
-    if (!passkeyMoeglich()) return
+    if (!passkeysSupported()) return
     api
       .holen<{ an: boolean }>('/api/auth/passkey')
       .then((s) => setPasskeyAn(s.an))
@@ -121,10 +121,10 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
   async function mitPasskey() {
     await schritt(async () => {
       const optionen = await api.senden<Record<string, unknown>>('/api/auth/passkey/start', {})
-      const antwort = await navigator.credentials.get({ publicKey: anmeldeOptionen(optionen) })
-      if (!antwort) throw new Error('passkey_invalid')
+      // Schließt man den Dialog des Browsers, wirft `getPasskey` `PasskeyStop`; der Satz ist der allgemeine, wie bisher.
+      const credential = await getPasskey(optionen)
       return api.senden<Schritt>('/api/auth/passkey', {
-        credential: alsJson(antwort as PublicKeyCredential),
+        credential,
         angemeldet_bleiben: bleiben,
       })
     })
@@ -244,7 +244,7 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
       <Torbogen titel={t('account.secondFactor')} untertitel={t('account.passkeysHint')} modus={modus} aufModus={aufModus}>
         <div className="flex flex-col gap-4">
           {fehler && <Meldung text={fehler} />}
-          <AccountButton name="account.passkeySignIn" wide busy={laeuft} disabled={!passkeyMoeglich()} onClick={() => void mitPasskey()} />
+          <AccountButton name="account.passkeySignIn" wide busy={laeuft} disabled={!passkeysSupported()} onClick={() => void mitPasskey()} />
         </div>
       </Torbogen>
     )

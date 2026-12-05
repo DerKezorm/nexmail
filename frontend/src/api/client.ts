@@ -37,6 +37,7 @@ export class ApiFehler extends Error {
 
 import i18next from 'i18next'
 import { BASIS } from '../lib/basis'
+import type { AccessRow, Enrolment, PasskeyRow, SecurityCalls, SessionRow } from '../vendor/nexkonten/SecurityBoxes'
 
 /** Die Sprache, in der die Oberfläche gerade spricht, für den Server.
  *
@@ -415,4 +416,95 @@ export async function modulAnfrage<T>(pfad: string, init: ModulInit = {}): Promi
     throw new ModulFehler(antwort.status, code, detail, werte)
   }
   return daten as T
+}
+
+// --- Die Kästen „Anmeldung und Sicherheit“ des Kontenmoduls (konten 1.4.0) --- //
+
+/** `GET /api/auth/passkeys`: die eigenen Passkeys und was der Betreiber und diese Adresse erlauben. */
+export interface PasskeyStand {
+  /** Der Betreiber erlaubt Passkeys (ältere Server schicken das Feld nicht; dann gilt ``erlaubt``). */
+  eingeschaltet?: boolean
+  /** konten 1.1.0 (E49): ob „Passkey hinzufügen“ hier gehen kann. */
+  passkeys_can_add?: boolean
+  erlaubt: boolean
+  grund: string
+  passkeys: PasskeyRow[]
+}
+
+/** `GET /api/auth/zugaenge`: was ein neues Passwort über einen Link nicht beendet hat, und wer den Link machte. */
+export interface Zugaenge {
+  herkunft: string
+  zugaenge: Array<{ id: string; art: string; name: string; zuletzt: string | null }>
+}
+
+interface Einrichtungsantwort {
+  geheimnis: string
+  otpauth: string
+  qr_svg: string
+  gilt_bis?: string | null
+}
+
+function alsEnrolment(e: Einrichtungsantwort): Enrolment {
+  return { secret: e.geheimnis, qr_svg: e.qr_svg, uri: e.otpauth, expires_at: e.gilt_bis ?? null }
+}
+
+/** Die Zugänge als Zeilen des Moduls: der Name und, ob Gerät oder API-Schlüssel. */
+export function zugangszeilen(z: Zugaenge): AccessRow[] {
+  return z.zugaenge.map((e) => {
+    const art = i18next.t(e.art === 'api_key' ? 'profil.zugang_schluessel' : 'profil.zugang_geraet')
+    return { kind: e.art, id: e.id, label: e.name ? `${e.name} · ${art}` : art }
+  })
+}
+
+/**
+ * Was die Kästen des Moduls (`SecurityBoxes`) über nexmails Routen rufen; die Routen bleiben nexmails.
+ *
+ * ⚠️ **Einmal bauen, nicht bei jedem Zeichnen.** Die Kästen laden neu, sobald sich ein Aufruf ändert; neu gebaut
+ * je Zeichnen hieße ohne Ende laden (`useMemo`/`useState` beim Aufrufer).
+ *
+ * `beiPasskeys` erfährt bei jedem Laden der Passkeys, was Betreiber und Adresse erlauben (der Kasten braucht es
+ * neben der Liste); `nachAenderung` lädt `ich` neu, wo das Modul es nicht selbst anstößt (ein Gerät abmelden).
+ */
+export function sicherheitsAufrufe(beiPasskeys?: (stand: PasskeyStand) => void, nachAenderung?: () => void): SecurityCalls {
+  return {
+    /* konten 0.3.4: Wartet schon eine Einrichtung (Seite neu geladen, anderer Reiter), kommt derselbe QR-Code noch
+       einmal; 410 heißt, nichts wartet, 409, der Faktor ist schon an. */
+    totpWaiting: () =>
+      api.holen<Einrichtungsantwort>('/api/auth/zwei-faktor/einrichtung').then(alsEnrolment, (f: unknown) => {
+        if (f instanceof ApiFehler && (f.status === 410 || f.status === 409)) return null
+        throw f
+      }),
+    totpBegin: () => api.senden<Einrichtungsantwort>('/api/auth/zwei-faktor/starten', {}).then(alsEnrolment),
+    totpConfirm: (code, passwort) =>
+      api.senden<{ codes: string[] }>('/api/auth/zwei-faktor/bestaetigen', { code, passwort }).then((a) => ({ recovery_codes: a.codes })),
+    totpDisable: (passwort) => api.senden('/api/auth/zwei-faktor/aus', { passwort }),
+    recoveryCodes: (passwort) =>
+      api.senden<{ codes: string[] }>('/api/auth/zwei-faktor/codes', { passwort }).then((a) => ({ recovery_codes: a.codes })),
+    passkeys: () =>
+      api.holen<PasskeyStand>('/api/auth/passkeys').then((stand) => {
+        beiPasskeys?.(stand)
+        return stand.passkeys
+      }),
+    // Der Schritt liegt in einem Cookie des Servers, kein Token in der Antwort.
+    passkeyBegin: (passwort) => api.senden<Record<string, unknown>>('/api/auth/passkeys/start', { passwort }).then((options) => ({ options })),
+    passkeyFinish: (_schritt, credential, name) => api.senden('/api/auth/passkeys', { credential, name }),
+    passkeyRemove: (uid, passwort) => api.senden(`/api/auth/passkeys/${encodeURIComponent(uid)}/entfernen`, { passwort }),
+    sessions: () =>
+      api
+        .holen<Array<{ id: string; geraet: string; adresse: string; angelegt: string; zuletzt_gesehen: string; aktuell: boolean }>>(
+          `/api/sitzungen?sprache=${encodeURIComponent(i18next.language || '')}`,
+        )
+        .then((liste): SessionRow[] =>
+          liste.map((g) => ({ uid: g.id, label: g.geraet || i18next.t('sicherheit.unbekanntes_geraet'), current: g.aktuell, created_at: g.angelegt, last_seen_at: g.zuletzt_gesehen })),
+        ),
+    endSession: (uid) =>
+      api.loeschen(`/api/sitzungen/${encodeURIComponent(uid)}`).then((antwort) => {
+        // ⚠️ Auch `ich` neu: Die Oberfläche zeigt sonst den alten Stand bis zum nächsten F5 (durchtragen.spec.ts).
+        nachAenderung?.()
+        return antwort
+      }),
+    access: () => api.holen<Zugaenge>('/api/auth/zugaenge').then(zugangszeilen),
+    disconnectAll: () => api.senden('/api/auth/zugaenge/trennen', {}),
+    accessSeen: () => api.senden('/api/auth/zugaenge/gesehen', {}),
+  }
 }
