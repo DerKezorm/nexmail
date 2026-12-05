@@ -603,7 +603,22 @@ test('Eine Änderung an mir selbst steht sofort da, nicht erst nach F5', async (
      Anlauf hing am zweiten Faktor — der ist in `data-dev` aus, also übersprang
      sich der Test und wachte über nichts. Jede Handlung im Reiter Sicherheit
      läuft durch dieselbe Stelle; genommen wird deshalb die, die es immer gibt:
-     eine Sitzung beenden. Der Server wird dabei **nicht** wirklich verändert. */
+     eine Sitzung beenden. Der Server wird dabei **nicht** wirklich verändert.
+
+     ⚠️ Seit konten 1.4.0 ist „Überall sonst abmelden“ grau, solange nur dieser Browser angemeldet ist; die Liste
+     bekommt deshalb eine zweite, erfundene Sitzung, die sich einzeln abmelden lässt. */
+  // Abgefangen: Der Server bleibt, wie er ist.
+  const sitzungen = /\/api\/sitzungen(\/|\?|$)/
+  await page.route(sitzungen, async (r) => {
+    if (r.request().method() !== 'GET') return r.fulfill({ status: 204, body: '' })
+    const echt = await r.fetch()
+    const liste = (await echt.json()) as unknown[]
+    const jetzt = new Date().toISOString()
+    await r.fulfill({
+      response: echt,
+      json: [...liste, { id: 'erfunden', geraet: 'Firefox', adresse: '', angelegt: jetzt, zuletzt_gesehen: jetzt, aktuell: false }],
+    })
+  })
   await zuEinstellungen(page)
   await bereich(page, 'Sicherheit')
 
@@ -614,11 +629,6 @@ test('Eine Änderung an mir selbst steht sofort da, nicht erst nach F5', async (
     timeout: 10_000,
   })
 
-  // Abgefangen: Der Server bleibt, wie er ist.
-  await page.route('**/api/sitzungen/**', (r) =>
-    r.request().method() === 'GET' ? r.continue() : r.fulfill({ status: 204, body: '' }),
-  )
-
   const ichAbrufe: string[] = []
   page.on('request', (r) => {
     if (r.url().includes('/api/auth/ich')) ichAbrufe.push(r.url())
@@ -627,7 +637,7 @@ test('Eine Änderung an mir selbst steht sofort da, nicht erst nach F5', async (
   await knopf.click()
   // Eine Rückfrage kann dazwischenstehen.
   const ja = page.getByRole('dialog').getByRole('button', { name: /abmelden|beenden/i }).first()
-  if (await ja.isVisible().catch(() => false)) await ja.click()
+  if (await ja.waitFor({ timeout: 2_000 }).then(() => true, () => false)) await ja.click()
 
   await expect
     .poll(() => ichAbrufe.length, {
@@ -637,5 +647,5 @@ test('Eine Änderung an mir selbst steht sofort da, nicht erst nach F5', async (
     })
     .toBeGreaterThan(0)
 
-  await page.unroute('**/api/sitzungen/**')
+  await page.unroute(sitzungen)
 })

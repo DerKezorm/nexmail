@@ -56,6 +56,12 @@ export function sicherheitskonto(ich: Ich | null, passkeys: PasskeyStand | null)
     name: ich?.benutzername ?? '',
     // Ein Konto aus OIDC hat kein Passwort und bestätigt mit einer frischen Anmeldung beim Anbieter.
     withPassword: ich?.hat_kennwort !== false,
+    /* konten 1.4.0: nexmail richtet die Authenticator-App auch für ein Konto ohne Passwort ein (die Route
+       `zwei-faktor/bestaetigen` nimmt den Code ohne Passwort), und neue Codes gibt es mit einem Passkey allein
+       (`factor.new_codes` verlangt nur irgendeinen zweiten Faktor). ⚠️ Nach dem Anbieter fragt nexmail den Code nur,
+       wo der Betreiber „Der Anbieter prüft den zweiten Faktor selbst“ ausgeschaltet hat. */
+    totpWithoutPassword: true,
+    codesWithoutApp: true,
     totp: Boolean(ich?.zwei_faktor_aktiv),
     factorState: ich?.zweiter_faktor,
     recoveryLeft: ich?.offene_codes ?? 0,
@@ -210,8 +216,9 @@ export function Sicherheit({
         problem={problem}
         language={i18n.language}
         calls={aufrufe}
-        // Browser und gekoppelte iPhones/iPads; Kalender-Programme, API-Schlüssel, Passkeys bleiben.
-        onEverywhere={() => mit(() => api.senden('/api/sitzungen/alle-beenden', {}))}
+        // Browser und gekoppelte iPhones/iPads; Kalender-Programme, API-Schlüssel, Passkeys bleiben. Seit konten 1.4.0
+        // fragt der Kasten selbst nach und zeigt einen Fehler in seinem Fenster; deshalb nicht über `mit`.
+        onEverywhere={() => api.senden('/api/sitzungen/alle-beenden', {}).then(nachAenderung)}
       />
     ),
     /* Kontenmodul Teil 2: eine Mail, wenn sich jemand aus einem Browser anmeldet, den nexmail für dieses Konto noch

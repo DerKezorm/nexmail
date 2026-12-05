@@ -485,7 +485,8 @@ export function sicherheitsAufrufe(beiPasskeys?: (stand: PasskeyStand) => void, 
         beiPasskeys?.(stand)
         return stand.passkeys
       }),
-    // Der Schritt liegt in einem Cookie des Servers, kein Token in der Antwort.
+    // Der Schritt liegt in einem Cookie des Servers, kein Token in der Antwort; das Passwort prüft schon der Start,
+    // der Abschluss nimmt keins.
     passkeyBegin: (passwort) => api.senden<Record<string, unknown>>('/api/auth/passkeys/start', { passwort }).then((options) => ({ options })),
     passkeyFinish: (_schritt, credential, name) => api.senden('/api/auth/passkeys', { credential, name }),
     passkeyRemove: (uid, passwort) => api.senden(`/api/auth/passkeys/${encodeURIComponent(uid)}/entfernen`, { passwort }),
@@ -495,7 +496,16 @@ export function sicherheitsAufrufe(beiPasskeys?: (stand: PasskeyStand) => void, 
           `/api/sitzungen?sprache=${encodeURIComponent(i18next.language || '')}`,
         )
         .then((liste): SessionRow[] =>
-          liste.map((g) => ({ uid: g.id, label: g.geraet || i18next.t('sicherheit.unbekanntes_geraet'), current: g.aktuell, created_at: g.angelegt, last_seen_at: g.zuletzt_gesehen })),
+          // konten 1.4.0: die Netzadresse steht hinter der Zeit. Ob ein Browser auf einem Handy läuft, sagt die Route
+          // nicht (kein `phone`).
+          liste.map((g) => ({
+            uid: g.id,
+            label: g.geraet || i18next.t('sicherheit.unbekanntes_geraet'),
+            current: g.aktuell,
+            created_at: g.angelegt,
+            last_seen_at: g.zuletzt_gesehen,
+            address: g.adresse || null,
+          })),
         ),
     endSession: (uid) =>
       api.loeschen(`/api/sitzungen/${encodeURIComponent(uid)}`).then((antwort) => {
