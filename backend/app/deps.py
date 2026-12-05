@@ -120,7 +120,9 @@ def einrichtende_sitzung(request: Request, db: DbSession) -> Sitzung:
 
     lage = _sitzung(request, db)
     if not lage.bestaetigt and (
-        lage.art != "browser" or sitzungsdienst.naechster_schritt(db, lage.benutzer) != NEXT_SECOND_FACTOR_SETUP
+        lage.art != "browser"
+        or sitzungsdienst.naechster_schritt(db, lage.benutzer, anbieter_geprueft=bool(lage.anbieter_geprueft))
+        != NEXT_SECOND_FACTOR_SETUP
     ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

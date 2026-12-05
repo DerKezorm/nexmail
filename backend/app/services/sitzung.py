@@ -114,6 +114,7 @@ def anlegen(
     *,
     bestaetigt: bool,
     merken: bool = True,
+    anbieter_geprueft: bool = False,
 ) -> Sitzung:
     """Eine Sitzung anlegen und das Cookie setzen.
 
@@ -121,7 +122,9 @@ def anlegen(
     noch. Eine solche Sitzung darf ausschliesslich den zweiten Schritt
     aufrufen - siehe ``deps.angemeldet``. ``merken`` ist „Angemeldet bleiben“
     (Kontenmodul Teil 2, ab Werk an); eine halbe Sitzung traegt es bis zum
-    zweiten Schritt.
+    zweiten Schritt. ``anbieter_geprueft``: Die Anmeldung kam ueber einen Anbieter, dem der Betreiber den zweiten
+    Faktor anvertraut (konten 1.4.0); „fuer alle verlangen“ verlangt dieser Sitzung dann keinen eigenen ab, die
+    Pflichtseite, ``deps.einrichtende_sitzung`` und ``zweiter_faktor`` in ``/api/auth/ich`` lesen es hier.
     """
     einstellungen = get_settings()
     token = secrets.token_urlsafe(48)
@@ -135,6 +138,7 @@ def anlegen(
         adresse=anmeldebremse.adresse_von(request),
         gueltig_bis=utcnow() + dauer,
         merken=merken,
+        anbieter_geprueft=anbieter_geprueft,
     )
     db.add(sitzung)
     db.commit()
@@ -320,19 +324,23 @@ def angemeldet(db: Session, benutzer: Benutzer, request: Request, response: Resp
         logger.warning("The new sign-in mail could not be queued: %r", getattr(fehler, "kennung", fehler))
 
 
-def naechster_schritt(db: Session, benutzer: Benutzer) -> str:
+def naechster_schritt(db: Session, benutzer: Benutzer, *, anbieter_geprueft: bool = False) -> str:
     """Was nach Passwort oder Anbieter kommt: entscheidet das Modul (``common.next_step``, konten 0.3.2) aus
     ``factor.state``: ``second_factor`` (Code), ``passkey`` (bei „fuer alle verlangen“ ein Passkey statt einer App),
     ``second_factor_setup`` (verlangt, keiner da), ``session``. Der Nothammer (``NEXMAIL_ZWEI_FAKTOR_AUS`` oder
-    ``NEXMAIL_SECOND_FACTOR_OFF``) schlaegt alles, im Modul selbst (konten 0.3.3)."""
+    ``NEXMAIL_SECOND_FACTOR_OFF``) schlaegt alles, im Modul selbst (konten 0.3.3).
+
+    ``anbieter_geprueft`` (konten 1.4.0): die Anmeldung kam ueber einen Anbieter, dem der Betreiber den zweiten
+    Faktor anvertraut (``provider_checked``). Sonst verlangt „fuer alle“ auch von einem Konto ohne Passwort einen
+    Faktor, einen Passkey, ausser wo sich hier keiner anlegen laesst (``KontenStore.provider_checks_factor``)."""
     from ..vendor.nexkonten import common
     from . import konten_store
 
     store = konten_store.store_fuer(db)
-    return common.next_step(store, store.get_account(benutzer.id))
+    return common.next_step(store, store.get_account(benutzer.id), provider_checked=anbieter_geprueft)
 
 
-def faktor_einrichten(db: Session, benutzer: Benutzer) -> bool:
+def faktor_einrichten(db: Session, benutzer: Benutzer, *, anbieter_geprueft: bool = False) -> bool:
     """Ob diese Anmeldung erst einen zweiten Faktor einrichten muss (``second_factor_setup``). Dann liegt ein
     frisches, unbestaetigtes Geheimnis bereit (ein schon bereitliegendes bleibt, damit ein halb eingescannter QR-Code
     weiter passt), die Anmeldung wird eine halbe Sitzung, und ``/api/auth/code`` bestaetigt beides zugleich. Ein Konto
@@ -344,7 +352,7 @@ def faktor_einrichten(db: Session, benutzer: Benutzer) -> bool:
     from ..vendor.nexkonten import NEXT_SECOND_FACTOR_SETUP, factor
     from .konten_store import store_fuer
 
-    if naechster_schritt(db, benutzer) != NEXT_SECOND_FACTOR_SETUP:
+    if naechster_schritt(db, benutzer, anbieter_geprueft=anbieter_geprueft) != NEXT_SECOND_FACTOR_SETUP:
         return False
     if not benutzer.passwort_hash:
         # Ein Konto ohne Passwort bekommt keine Authenticator-App (konten 1.4.0): Es fuegt einen Passkey hinzu.
@@ -355,12 +363,12 @@ def faktor_einrichten(db: Session, benutzer: Benutzer) -> bool:
     return True
 
 
-def passkey_als_zweiter_schritt(db: Session, benutzer: Benutzer) -> bool:
+def passkey_als_zweiter_schritt(db: Session, benutzer: Benutzer, *, anbieter_geprueft: bool = False) -> bool:
     """``passkey``: Der Betreiber verlangt einen zweiten Faktor, das Konto hat statt einer App einen Passkey. Ohne
     den Schalter ist ein Konto nur mit Passkey ``none``, das Passwort allein genuegt."""
     from ..vendor.nexkonten import NEXT_PASSKEY
 
-    return naechster_schritt(db, benutzer) == NEXT_PASSKEY
+    return naechster_schritt(db, benutzer, anbieter_geprueft=anbieter_geprueft) == NEXT_PASSKEY
 
 
 def codes_uebrig(db: Session, benutzer: Benutzer) -> bool:

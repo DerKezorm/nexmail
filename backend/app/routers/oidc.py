@@ -284,25 +284,30 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
     person = store.konto(angemeldet.account_id)
     if person is None:
         return _weiter(flow.refused(OidcError("account_blocked", "the account is gone"), cookie))
+    # konten 1.4.0: Ein Anbieter, dem der Betreiber den zweiten Faktor anvertraut, verschont diese Sitzung von „fuer
+    # alle verlangen“ (``provider_checked``); die Sitzung behaelt es (``anbieter_geprueft``) fuer Pflichtseite und
+    # ``ich``.
+    geprueft = bool(arrival.provider.trusts_second_factor)
     if angemeldet.second_factor_due:
         # Dieselbe Codeabfrage wie nach dem Passwort: eine halbe Sitzung, die nur den zweiten Schritt darf.
         antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=code"))
-        sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False)
+        sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False, anbieter_geprueft=geprueft)
         return antwort
-    if sitzungsdienst.passkey_als_zweiter_schritt(db, person):
+    if sitzungsdienst.passkey_als_zweiter_schritt(db, person, anbieter_geprueft=geprueft):
         # ``code=1``: Wiederherstellungscodes sind uebrig, der Code-Schritt nimmt einen (konten 1.4.0).
         code = "&code=1" if sitzungsdienst.codes_uebrig(db, person) else ""
         antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=passkey{code}"))
-        sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False)
+        sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False, anbieter_geprueft=geprueft)
         sitzungsdienst.passkey_warten(request, antwort, person, merken=True)
         return antwort
-    if sitzungsdienst.faktor_einrichten(db, person):
-        # „Zweiten Faktor fuer alle verlangen“: Wer noch keinen hat, richtet ihn jetzt ein, auch nach dem Anbieter.
+    if sitzungsdienst.faktor_einrichten(db, person, anbieter_geprueft=geprueft):
+        # „Zweiten Faktor fuer alle verlangen“: Wer noch keinen hat, richtet ihn jetzt ein, auch nach dem Anbieter; ein
+        # Konto ohne Passwort einen Passkey (verschont nur, wo sich hier keiner anlegen laesst, konten 1.4.0).
         antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=einrichten"))
-        sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False)
+        sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False, anbieter_geprueft=geprueft)
         return antwort
     antwort = _weiter(flow.arrived(arrival))
-    sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=True)
+    sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=True, anbieter_geprueft=geprueft)
     sitzungsdienst.angemeldet(db, person, request, antwort)
     return antwort
 

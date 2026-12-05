@@ -450,14 +450,31 @@ class KontenStore:
         self.db.execute(delete(AppKopplung).where(AppKopplung.benutzer_id == str(account_id)))
         return int(weg)
 
-    def second_factor(self, account_id: AccountId) -> str:
+    def second_factor(self, account_id: AccountId, *, provider_checked: bool = False) -> str:
         """Entscheidet das Modul (``factor.state``, konten 0.3.2): ``active`` mit Authenticator, ``passkey`` bei „fuer
-        alle verlangen“ mit Passkey und ohne Authenticator, ohne den Schalter dann ``none``."""
+        alle verlangen“ mit Passkey und ohne Authenticator, ohne den Schalter dann ``none``. ``provider_checked``: die
+        Sitzung kam ueber einen Anbieter, dem der Betreiber den zweiten Faktor anvertraut
+        (``sitzungen.anbieter_geprueft``); ohne Sitzung (Geraete, Schluessel) gilt das Konto als Ganzes."""
         from ..vendor.nexkonten import factor
 
         if self.db.get(Benutzer, str(account_id)) is None:
             return nexkonten.SECOND_FACTOR_NONE
-        return factor.state(self, account_id)
+        return factor.state(self, account_id, provider_checked=provider_checked)
+
+    def provider_checks_factor(self, account_id: AccountId) -> bool:
+        """Ob „Zweiten Faktor fuer alle verlangen“ dieses Konto verschont (konten 1.4.0, in allen Apps gleich:
+        ``common.factor_spared``). Ein Konto ohne Passwort schuldet einen Passkey wie jedes andere einen Faktor;
+        verschont ist es nur, wo sich hier keiner anlegen laesst: Passkeys aus, oder keine eingetragene oeffentliche
+        https-Adresse (``passkeys.can_add`` ohne Anfrage; ``localhost`` zaehlt hier nicht), sonst sperrte es sich aus.
+        Eine Anmeldung ueber einen vertrauten Anbieter verschont die Sitzung, nicht das Konto (``provider_checked``)."""
+        from ..vendor.nexkonten import common, passkeys
+        from . import kontenpost
+
+        konto = self.get_account(account_id)
+        if konto is None:
+            return False
+        moeglich = self.passkeys_allowed() and passkeys.can_add(kontenpost.oeffentliche_adresse(self.db))
+        return common.factor_spared(konto, passkeys_possible=moeglich)
 
     # --- Bilder --------------------------------------------------------------------------------------------------
     def set_provider_picture(self, account_id: AccountId, picture: Picture) -> bool:

@@ -316,7 +316,9 @@ def code_pruefen(
     store = kontenstore.store_fuer(db)
     codes: list[str] = []
     try:
-        if person.totp_bestaetigt or sitzungsdienst.passkey_als_zweiter_schritt(db, person):
+        if person.totp_bestaetigt or sitzungsdienst.passkey_als_zweiter_schritt(
+            db, person, anbieter_geprueft=bool(sitzung.anbieter_geprueft)
+        ):
             nexkonten.factor.check_code(store, person.id, eingabe.code.strip())
         else:
             # Keine Authenticator-App fuer ein Konto ohne Passwort, auch nicht beim Einrichten (konten 1.4.0).
@@ -722,7 +724,9 @@ def zwei_faktor_aus(
 
 
 @router.get("/ich", response_model=Ich)
-def ich_holen(person: AngemeldeterBenutzer, request: Request, response: Response, db: DbSession) -> Ich:
+def ich_holen(
+    person: AngemeldeterBenutzer, sitzung: AktiveSitzung, request: Request, response: Response, db: DbSession
+) -> Ich:
     """Wer angemeldet ist. ⚠️ **Nebenbei die Marke „bekannter Browser“** fuer einen Browser, der schon vor dem Update
     angemeldet war: Sonst bekaeme jeder nach dem Update beim naechsten Anmelden am eigenen Rechner die Mail „Neue
     Anmeldung“. Nur mit dem Sitzungscookie, ein gekoppeltes iPhone braucht keine Marke."""
@@ -731,10 +735,12 @@ def ich_holen(person: AngemeldeterBenutzer, request: Request, response: Response
         if not sitzungsdienst.bekannt(request, store, person.id):
             sitzungsdienst.bekannt_merken(request, response, store, person.id)
             db.commit()
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
-def ich(person: Benutzer, db) -> Ich:
+def ich(person: Benutzer, db, sitzung=None) -> Ich:
+    """``zweiter_faktor`` fuer diese Sitzung (konten 1.4.0): Kam sie ueber einen Anbieter, dem der Betreiber den zweiten
+    Faktor anvertraut (``anbieter_geprueft``), sagt sie dasselbe wie die Pflichtseite, also nicht ``required``."""
     return Ich(
         id=person.id,
         benutzername=person.benutzername,
@@ -742,7 +748,9 @@ def ich(person: Benutzer, db) -> Ich:
         ist_betreiber=person.ist_betreiber,
         zwei_faktor_aktiv=person.totp_bestaetigt,
         offene_codes=zwei_faktor.offene_codes(person),
-        zweiter_faktor=kontenstore.store_fuer(db).second_factor(person.id),
+        zweiter_faktor=kontenstore.store_fuer(db).second_factor(
+            person.id, provider_checked=bool(getattr(sitzung, "anbieter_geprueft", False))
+        ),
         passkeys=len(kontenstore.store_fuer(db).passkeys_of(person.id)),
         kontaktadresse=person.kontaktadresse,
         ki_aktiv=person.ki_aktiv and kidienst.erlaubt_fuer(db, person),
@@ -806,7 +814,7 @@ def _reihenfolge_lesen(roh: str) -> list[str]:
 
 
 @router.post("/ich/wasneu-gesehen", response_model=Ich)
-def wasneu_gesehen(person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def wasneu_gesehen(person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession) -> Ich:
     """„Was ist neu“ zur laufenden Version ist gesehen oder weggeklickt. Der Weg von vorher (Modul wasneu W10): die
     Oberfläche nimmt seit 0.35.0 ``POST /api/whats-new/seen``, diese Antwort bleibt dieselbe.
 
@@ -814,7 +822,7 @@ def wasneu_gesehen(person: AngemeldeterBenutzer, db: DbSession) -> Ich:
     einer alten Oberfläche im Speicher könnte sonst eine Version melden, die gar nicht läuft, und der Banner käme nie.
     """
     nexwasneu.mark_seen(wasneudienst.betrachter(person, db))
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 def _frisch(sitzung) -> bool:
@@ -885,7 +893,7 @@ def kontaktadresse_setzen(
     except nexkonten.AccountError as fehler:
         raise kontenstore.http(fehler) from fehler
     logger.info("A user changed their address (empty=%s).", not eingabe.adresse.strip())
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 class MitPasswort(BaseModel):
@@ -918,16 +926,16 @@ def angebotene_adresse_nehmen(
     _mail_versuchen(db, ergebnis.notice)
     db.expire(person)
     logger.info("A user took the address a provider offered.")
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 @router.delete("/ich/angebotene-adresse", response_model=Ich)
-def angebotene_adresse_ablehnen(person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def angebotene_adresse_ablehnen(person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession) -> Ich:
     """„Nein, danke“: das Angebot verwerfen, dauerhaft fuer genau diese Adresse (konten 0.3.4); angeboten wird erst
     wieder eine andere."""
     nexkonten.profiles.dismiss_offered_email(kontenstore.store_fuer(db), person.id)
     db.expire(person)
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 class Profil(BaseModel):
@@ -958,7 +966,7 @@ def profil_setzen(
         raise kontenstore.http(fehler) from fehler
     db.expire(person)
     logger.info("A user changed their profile.")
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 class NeuerName(BaseModel):
@@ -968,7 +976,7 @@ class NeuerName(BaseModel):
 
 @router.put("/ich/benutzername", response_model=Ich)
 def benutzername_aendern(
-    eingabe: NeuerName, request: Request, person: AngemeldeterBenutzer, db: DbSession
+    eingabe: NeuerName, request: Request, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession
 ) -> Ich:
     """Den eigenen Benutzernamen aendern (Kontenmodul): nach den Regeln, nur wenn ihn kein Konto hat oder hatte, mit
     dem Passwort (ein Konto ohne Passwort ohne). Gilt sofort; Sitzungen, Geraete und Schluessel bleiben, sie haengen
@@ -981,7 +989,7 @@ def benutzername_aendern(
         raise kontenstore.http(fehler) from fehler
     _mail_versuchen(db, mail if kontenpost.mail_moeglich(db) else None)
     db.expire(person)
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 class Schalter(BaseModel):
@@ -989,11 +997,13 @@ class Schalter(BaseModel):
 
 
 @router.put("/ich/neue-anmeldung", response_model=Ich)
-def neue_anmeldung_setzen(eingabe: Schalter, person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def neue_anmeldung_setzen(
+    eingabe: Schalter, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession
+) -> Ich:
     """„Mail bei neuer Anmeldung“ an oder aus (Kontenmodul Teil 2, ab Werk an)."""
     person.mail_neue_anmeldung = eingabe.an
     db.commit()
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 class Theme(BaseModel):
@@ -1006,23 +1016,25 @@ class BrowserTheme(BaseModel):
 
 
 @router.put("/ich/theme", response_model=Ich)
-def theme_setzen(eingabe: Theme, person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def theme_setzen(eingabe: Theme, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession) -> Ich:
     """Hell, dunkel oder wie das System (konten 1.1.0, ``profiles.change_theme``), fuer das Konto auf allen Geraeten."""
     try:
         nexkonten.profiles.change_theme(kontenstore.store_fuer(db), person.id, eingabe.theme)
     except nexkonten.AccountError as fehler:
         raise kontenstore.http(fehler) from fehler
     db.expire(person)
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 @router.post("/ich/theme/browser", response_model=Ich)
-def theme_vom_browser(eingabe: BrowserTheme, person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def theme_vom_browser(
+    eingabe: BrowserTheme, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession
+) -> Ich:
     """Beim ersten Laden nach 1.1.0: ein Konto ohne Wahl uebernimmt einmal den Wert dieses Browsers
     (``profiles.adopt_theme``); eines mit Wahl behaelt sie."""
     nexkonten.profiles.adopt_theme(kontenstore.store_fuer(db), person.id, eingabe.wert)
     db.expire(person)
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 @router.post("/ich/kontaktadresse/beweisen", status_code=204)
@@ -1044,17 +1056,17 @@ class Sprache(BaseModel):
 
 
 @router.put("/ich/sprache", response_model=Ich)
-def sprache_setzen(eingabe: Sprache, person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def sprache_setzen(eingabe: Sprache, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession) -> Ich:
     """Die Sprache des Kontos; sie reist mit auf jedes Geraet. Angenommen wird wie auf dem Stand vor dem Modul
     sprachen (E52): das Kontenmodul nimmt jeden Sprachcode und macht, was keiner ist, zu ``""``; ``nexsprachen.known``
     dient nur der Auswahlliste."""
     nexkonten.profiles.change_language(kontenstore.store_fuer(db), person.id, eingabe.sprache)
     db.expire(person)
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 @router.post("/ich/kontaktadresse/nochmal", response_model=Ich)
-def adresslink_nochmal(request: Request, person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def adresslink_nochmal(request: Request, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession) -> Ich:
     """„Link nochmal schicken“ fuer die Adresse, die auf ihren Link wartet; das Modul zaehlt ``mail:<Konto>``."""
     try:
         mail = nexkonten.profiles.resend_email_link(kontenstore.store_fuer(db), person.id)
@@ -1064,14 +1076,14 @@ def adresslink_nochmal(request: Request, person: AngemeldeterBenutzer, db: DbSes
         kontenpost.senden(db, mail)
     except systempost.PostFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_502_BAD_GATEWAY) from fehler
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 @router.delete("/ich/kontaktadresse/wartend", response_model=Ich)
-def adresswechsel_zuruecknehmen(person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def adresswechsel_zuruecknehmen(person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession) -> Ich:
     """Die Adresse, die auf ihren Link wartet, zuruecknehmen; die bisherige gilt weiter."""
     nexkonten.profiles.withdraw_email_change(kontenstore.store_fuer(db), person.id)
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 class AdressLink(BaseModel):
@@ -1105,7 +1117,9 @@ def adresslink_einloesen(schluessel: str, request: Request, db: DbSession) -> Ad
 
 
 @router.put("/ich/profilbild", response_model=Ich)
-async def profilbild_setzen(request: Request, person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+async def profilbild_setzen(
+    request: Request, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession
+) -> Ich:
     """Das eigene Profilbild setzen; das Bild selbst ist der Rumpf.
 
     ⚠️ **Kein Multipart.** Ein Bild ist eine Datei, und ``python-multipart``
@@ -1120,15 +1134,15 @@ async def profilbild_setzen(request: Request, person: AngemeldeterBenutzer, db: 
     person.profilbild_am = utcnow()
     db.commit()
     logger.info("A user set their profile picture.")
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 @router.delete("/ich/profilbild", response_model=Ich)
-def profilbild_entfernen(person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def profilbild_entfernen(person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession) -> Ich:
     person.profilbild = None
     person.profilbild_am = None
     db.commit()
-    return ich(person, db)
+    return ich(person, db, sitzung)
 
 
 @router.get("/profilbild/{benutzer_id}")
@@ -1157,7 +1171,9 @@ class GruppenReihenfolge(BaseModel):
 
 
 @router.put("/ich/gruppen", response_model=Ich)
-def gruppen_ordnen(eingabe: GruppenReihenfolge, person: AngemeldeterBenutzer, db: DbSession) -> Ich:
+def gruppen_ordnen(
+    eingabe: GruppenReihenfolge, person: AngemeldeterBenutzer, sitzung: AktiveSitzung, db: DbSession
+) -> Ich:
     """Die Reihenfolge der Postfachgruppen-Reiter merken (Ziehen in der Leiste).
 
     Doppelte fallen weg (klein geschrieben verglichen), leere auch, jedes Wort
@@ -1174,4 +1190,4 @@ def gruppen_ordnen(eingabe: GruppenReihenfolge, person: AngemeldeterBenutzer, db
             sauber.append(wort)
     person.gruppen_reihenfolge = json.dumps(sauber, ensure_ascii=False)
     db.commit()
-    return ich(person, db)
+    return ich(person, db, sitzung)

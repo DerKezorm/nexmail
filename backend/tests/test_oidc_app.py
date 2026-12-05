@@ -30,7 +30,7 @@ from app.db import SessionLocal, einstellung_lesen, einstellung_schreiben, engin
 from app.main import app
 from app.middleware import SchemaVomProxyMiddleware
 from app.models import Benutzer, Einladung, OidcAnbieter, OidcVerknuepfung
-from app.services import anmeldebremse, oidc_wanderung
+from app.services import anmeldebremse, konten_store, oidc_wanderung
 from app.services import einladung as einladungsdienst
 from app.services.oidc_store import alter_kontext
 from app.vendor import nexoidc
@@ -397,17 +397,14 @@ def test_a_provider_that_does_not_check_the_second_factor_asks_the_code(betreibe
 
 
 
-def test_an_account_without_a_password_adds_a_passkey_where_the_factor_is_required_and_is_in(betreiber, sso):
-    """konten 1.4.0, in allen Apps gleich: Verlangt der Betreiber einen zweiten Faktor und prueft der Anbieter ihn
-    nicht, fuegt ein Konto ohne Passwort auf der Anmeldeseite (``?schritt=einrichten``) einen Passkey hinzu, keine
-    Authenticator-App. Liste und Hinzufuegen gehen mit der halben Sitzung, danach ist sie voll; die Codes kommen mit."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "nexkonten"))
-    from webauthn_device import Device
 
-    from app.vendor.nexkonten import passkeys
+ADRESSE = "https://mail.example"
 
-    passkeys.forget()
-    anbieter_anlegen(betreiber, sso, trusts_second_factor=False)
+
+def _konto_ohne_passwort(betreiber, sso, *, vertraut: bool = False) -> None:
+    """``anna`` kommt ueber eine Einladung beim Anbieter herein (kein Passwort), danach verlangt der Betreiber einen
+    zweiten Faktor von allen."""
+    anbieter_anlegen(betreiber, sso, trusts_second_factor=vertraut)
     with SessionLocal() as db:
         _, schluessel = einladungsdienst.aussprechen(db, benutzername="anna", adresse="anna@example.com")
     sso.person = {"sub": "p-anna", "preferred_username": "anna", "email": "anna@example.com"}
@@ -416,10 +413,28 @@ def test_an_account_without_a_password_adds_a_passkey_where_the_factor_is_requir
     assert wer(erst) == "anna"
     assert betreiber.put("/api/oidc/admin/anmeldung", json={"zwei_faktor_fuer_alle": True}).status_code == 200
 
-    klient = browser()
+
+def _https_browser() -> TestClient:
+    """Ein Browser auf der oeffentlichen https-Adresse: Das Anlauf-Cookie des Anbieters folgt ihr (``Secure``)."""
+    return TestClient(app, base_url=ADRESSE, follow_redirects=False)
+
+
+def test_an_account_without_a_password_adds_a_passkey_where_the_factor_is_required_and_is_in(betreiber, sso):
+    """konten 1.4.0, in allen Apps gleich (``common.factor_spared``): Verlangt der Betreiber einen zweiten Faktor und
+    prueft der Anbieter ihn nicht, ist ein Konto ohne Passwort gesperrt, bis es auf der Anmeldeseite
+    (``?schritt=einrichten``) einen Passkey hinzufuegt, keine Authenticator-App. Liste und Hinzufuegen gehen mit der
+    halben Sitzung, danach ist sie voll; die Codes kommen mit."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "nexkonten"))
+    from webauthn_device import Device
+
+    from app.vendor.nexkonten import passkeys
+
+    passkeys.forget()
+    _konto_ohne_passwort(betreiber, sso)
+    einstellung_setzen("oeffentliche_adresse", ADRESSE)
+
+    klient = _https_browser()
     assert ziel(hin_und_zurueck(klient, sso)) == "/anmelden?schritt=einrichten" and wer(klient) is None
-    # Ein Passkey gehoert zur oeffentlichen https-Adresse; erst jetzt, das Anlauf-Cookie des Anbieters folgt ihr.
-    einstellung_setzen("oeffentliche_adresse", "https://mail.example")
     einrichtung = klient.get("/api/auth/einrichtung").json()
     assert (einrichtung["hat_kennwort"], einrichtung["geheimnis"], einrichtung["benutzername"]) == (False, "", "anna")
     abgelehnt = klient.post("/api/auth/code", json={"code": "123456"})
@@ -429,7 +444,7 @@ def test_an_account_without_a_password_adds_a_passkey_where_the_factor_is_requir
     assert liste.status_code == 200 and liste.json()["passkeys"] == [] and liste.json()["passkeys_can_add"] is True
     start = klient.post("/api/auth/passkeys/start", json={"passwort": ""})
     assert start.status_code == 200, start.text
-    geraet = Device("https://mail.example", "mail.example")
+    geraet = Device(ADRESSE, "mail.example")
     neu = klient.post("/api/auth/passkeys", json={"credential": geraet.create(start.json()), "name": "Laptop"})
     assert neu.status_code == 201, neu.text
     assert len(neu.json()["recovery_codes"]) == 10
@@ -437,6 +452,39 @@ def test_an_account_without_a_password_adds_a_passkey_where_the_factor_is_requir
     stand = (ich["benutzername"], ich["zweiter_faktor"], ich["passkeys"], ich["offene_codes"])
     assert stand == ("anna", "passkey", 1, 10)
     passkeys.forget()
+
+
+@pytest.mark.parametrize("lage", ["ohne_adresse", "http_adresse", "passkeys_aus"])
+def test_an_account_without_a_password_is_spared_where_no_passkey_can_be_added_here(betreiber, sso, lage):
+    """konten 1.4.0 (``common.factor_spared``): Laesst sich hier kein Passkey anlegen (keine eingetragene https-Adresse,
+    oder der Betreiber hat Passkeys ausgeschaltet), verlangt „fuer alle“ von einem Konto ohne Passwort keinen Faktor;
+    sonst sperrte es sich aus. Seite und ``ich`` sagen dasselbe: ``none``."""
+    _konto_ohne_passwort(betreiber, sso)
+    klient = browser()
+    if lage == "http_adresse":
+        einstellung_setzen("oeffentliche_adresse", "http://mail.example")
+    elif lage == "passkeys_aus":
+        einstellung_setzen("oeffentliche_adresse", ADRESSE)
+        assert betreiber.put("/api/oidc/admin/anmeldung", json={"passkeys_erlaubt": False}).status_code == 200
+        klient = _https_browser()
+    assert ziel(hin_und_zurueck(klient, sso)) == "/" and wer(klient) == "anna"
+    assert klient.get("/api/auth/ich").json()["zweiter_faktor"] == "none"
+
+
+def test_a_provider_trusted_with_the_second_factor_spares_an_account_without_a_password(betreiber, sso):
+    """konten 1.4.0: Eine Anmeldung ueber einen Anbieter, dem der Betreiber den zweiten Faktor anvertraut
+    (``provider_checked``), verschont die Sitzung, auch wo sich ein Passkey anlegen liesse. Die Sitzung behaelt es
+    (``anbieter_geprueft``): ``ich`` sagt ``none`` wie die Seite."""
+    _konto_ohne_passwort(betreiber, sso, vertraut=True)
+    einstellung_setzen("oeffentliche_adresse", ADRESSE)
+    klient = _https_browser()
+    assert ziel(hin_und_zurueck(klient, sso)) == "/" and wer(klient) == "anna"
+    assert klient.get("/api/auth/ich").json()["zweiter_faktor"] == "none"
+    # Das Konto als Ganzes schuldet weiter einen Passkey (Geraete und Schluessel fragen ohne Sitzung).
+    with SessionLocal() as db:
+        anna = db.scalar(select(Benutzer).where(Benutzer.benutzername == "anna"))
+        assert konten_store.store_fuer(db).second_factor(anna.id) == "required"
+
 
 # --- Passwort-Anmeldung, Kontenliste, oeffentliche Adresse --------------------------------------------------------
 
