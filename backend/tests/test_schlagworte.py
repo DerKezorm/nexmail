@@ -569,6 +569,90 @@ def test_der_filter_laeuft_ohne_gross_klein(klient, db, welt):
     assert [z["betreff"] for z in antwort.json()] == ["Dritte"]
 
 
+# --- Papierkorb und Spam gehören nicht unter ein Schlagwort ----------------- #
+
+
+@pytest.fixture
+def weggeworfen(db, welt):
+    """Alle drei Mails tragen „Wichtig“; „Zweite“ liegt im Papierkorb,
+    „Dritte“ in Spam.
+
+    ⚠️ Eine gelöschte Mail behält ihr IMAP-Keyword im Papierkorb. Am 05.12.2026
+    stand sie darum weiter unter dem Schlagwort, kam unter neuer Kennung zurück,
+    und nexmail-ios brach in der Liste ab.
+    """
+    _, konto, posteingang = welt
+    papierkorb = Ordner(konto_id=konto.id, pfad="Trash", name="Trash", rolle="papierkorb")
+    spam = Ordner(konto_id=konto.id, pfad="Junk", name="Junk", rolle="junk")
+    db.add_all([papierkorb, spam])
+    db.flush()
+    for betreff in ("Erste", "Zweite", "Dritte"):
+        _mail(db, betreff).schlagworte = '["Wichtig"]'
+    _mail(db, "Zweite").ordner_id = papierkorb.id
+    _mail(db, "Dritte").ordner_id = spam.id
+    db.commit()
+    return posteingang, papierkorb, spam
+
+
+def test_die_liste_eines_schlagworts_laesst_papierkorb_und_spam_aus(klient, db, weggeworfen):
+    _definition_anlegen(klient)
+
+    betreffe = [z["betreff"] for z in klient.get("/api/nachrichten?schlagwort=Wichtig").json()]
+
+    assert betreffe == ["Erste"], (
+        "Unter einem Schlagwort stehen keine Mails aus Papierkorb oder Spam — "
+        f"bekommen: {betreffe}"
+    )
+    # Auch zum Strang zusammengefasst, wie nexmail-ios fragt.
+    gruppiert = klient.get("/api/nachrichten?schlagwort=Wichtig&gruppiert=true").json()
+    assert [z["betreff"] for z in gruppiert] == ["Erste"]
+
+
+def test_die_zahl_eines_schlagworts_laesst_papierkorb_und_spam_aus(klient, db, weggeworfen):
+    angelegt = _definition_anlegen(klient)
+
+    liste = klient.get("/api/schlagworte").json()
+
+    assert liste[0]["anzahl"] == 1, "Die Zahl muss zur Liste passen: nur „Erste“"
+    # Die einzelne Zeile (nach Anlegen/Ändern) zählt mit derselben Regel.
+    assert angelegt["anzahl"] == 1
+    geaendert = klient.patch(f"/api/schlagworte/{angelegt['id']}", json={"farbe": liste[0]["farbe"]})
+    assert geaendert.json()["anzahl"] == 1
+
+
+def test_im_gewaehlten_ordner_findet_der_filter_auch_weggeworfenes(klient, db, weggeworfen):
+    """Das Web filtert IN einem Ordner. Wer den Papierkorb nach einem
+    Schlagwort durchsucht, muss die Mail dort finden."""
+    _, papierkorb, spam = weggeworfen
+    _definition_anlegen(klient)
+
+    im_papierkorb = klient.get(f"/api/nachrichten?ordner_id={papierkorb.id}&schlagwort=Wichtig")
+    in_spam = klient.get(f"/api/nachrichten?ordner_id={spam.id}&schlagwort=Wichtig")
+
+    assert [z["betreff"] for z in im_papierkorb.json()] == ["Zweite"]
+    assert [z["betreff"] for z in in_spam.json()] == ["Dritte"]
+
+
+def test_die_app_bekommt_dieselbe_liste_und_zahl(klient, db, weggeworfen):
+    """``/api/app/1`` ruft dieselben Wege auf — hier festgehalten, damit eine
+    eigene App-Fassung nicht still davon abweicht."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from test_app_flaeche import abholen, koppeln
+
+    _definition_anlegen(klient)
+    with TestClient(app, base_url="http://testserver") as ohne_keks:
+        schluessel = abholen(ohne_keks, koppeln(klient)).json()["key"]
+        kopf = {"Authorization": f"Bearer {schluessel}"}
+        mails = ohne_keks.get("/api/app/1/messages?schlagwort=Wichtig", headers=kopf)
+        marken = ohne_keks.get("/api/app/1/labels", headers=kopf)
+
+    assert mails.status_code == 200, mails.text
+    assert [z["betreff"] for z in mails.json()] == ["Erste"]
+    assert [z["anzahl"] for z in marken.json()] == [1]
+
+
 # --- Verwalten -------------------------------------------------------------- #
 
 

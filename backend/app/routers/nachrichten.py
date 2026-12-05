@@ -297,6 +297,13 @@ def liste(
 
     if schlagwort:
         abfrage = abfrage.where(schlagwortdienst.traegt_atom(schlagwort))
+        # ⚠️ **Papierkorb und Spam nur ohne gewaehlten Ordner heraus.** Die
+        # Liste eines Schlagworts (nexmail-ios, ``/api/app/1``) fragt ueber alle
+        # Ordner, und dort gehoert Weggeworfenes nicht hinein — dieselbe Regel
+        # wie die Zahl am Schlagwort. Das Web dagegen filtert IN einem Ordner;
+        # wer im Papierkorb nach einem Schlagwort sucht, soll es dort finden.
+        if ordner_id is None:
+            abfrage = abfrage.where(schlagwortdienst.ausserhalb_papierkorb_und_spam())
 
     if suche.strip():
         muster = f"%{suche.strip()}%"

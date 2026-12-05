@@ -26,7 +26,7 @@ from collections import Counter, defaultdict
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from ..models import Benutzer, Konto, Nachricht, Schlagwort
+from ..models import Benutzer, Konto, Nachricht, Ordner, Schlagwort
 from . import imap as imapdienst, konten as kontendienst
 from ..meldung import Meldung
 
@@ -532,12 +532,40 @@ def _lokal_nachziehen(nachricht: Nachricht, atom: str, setzen: bool) -> None:
     nachricht.schlagworte = json.dumps(ohne, ensure_ascii=False)
 
 
+#: Ordner, deren Mails nicht unter einem Schlagwort stehen: Weggeworfenes und Werbung.
+#:
+#: ⚠️ **Eine geloeschte Mail behaelt ihr IMAP-Keyword im Papierkorb.** Ohne diese
+#: Regel stand sie weiter unter dem Schlagwort, und die Zahl daneben zaehlte sie
+#: mit. Am 05.12.2026 brach daran nexmail-ios ab (gemeldet): Die einzige Mail
+#: eines Schlagworts wurde geloescht und kam vom Server unter neuer Kennung aus
+#: dem Papierkorb zurueck in die Liste. Die App nimmt beides seit ``f0dd386`` selbst
+#: heraus (wie bei „Markiert"); hier zieht der Server mit, damit Liste und Zahl
+#: in Web und App dieselbe Regel haben.
+NICHT_IM_SCHLAGWORT = ("papierkorb", "junk")
+
+
+def ausserhalb_papierkorb_und_spam():
+    """Die Bedingung „nicht im Papierkorb, nicht in Spam" fuer Liste und Zahl.
+
+    ⚠️ **Ueber die Ordner-Kennungen, nicht ``rolle NOT IN``.** Eine Mail ohne
+    Ordnerzeile fiele bei ``NOT IN`` auf NULL und damit heraus; so bleibt sie
+    stehen. Und es bleibt EINE Abfrage — ``alle_zaehlen`` darf nicht wieder
+    je Zeile in die Datenbank.
+    """
+    weg = select(Ordner.id).where(Ordner.rolle.in_(NICHT_IM_SCHLAGWORT))
+    return Nachricht.ordner_id.not_in(weg)
+
+
 def betroffene_zaehlen(db: Session, benutzer_id: str, atom: str) -> int:
-    """Wie viele bekannte Mails das Schlagwort tragen — fuer die Rueckfrage
-    vor dem Loeschen."""
+    """Wie viele bekannte Mails unter dem Schlagwort stehen — dieselbe Zahl wie
+    in der Liste (ohne Papierkorb und Spam, siehe ``NICHT_IM_SCHLAGWORT``)."""
     return (
         db.query(Nachricht)
-        .filter(Nachricht.benutzer_id == benutzer_id, traegt_atom(atom))
+        .filter(
+            Nachricht.benutzer_id == benutzer_id,
+            traegt_atom(atom),
+            ausserhalb_papierkorb_und_spam(),
+        )
         .count()
     )
 
@@ -558,6 +586,10 @@ def alle_zaehlen(db: Session, benutzer_id: str) -> dict[str, int]:
     ⚠️ **Klein verglichen** — IMAP-Keywords gelten ohne Gross/klein, und die
     Zaehlung muss dieselbe Regel haben wie ``traegt_atom``, sonst zeigt die
     Liste eine andere Zahl als die Rueckfrage beim Loeschen.
+
+    ⚠️ **Ohne Papierkorb und Spam** — wie die Mail-Liste eines Schlagworts
+    (``NICHT_IM_SCHLAGWORT``). Sonst nennt die Zahl am Schlagwort mehr Mails,
+    als die Liste darunter zeigt.
     """
     zaehler: Counter[str] = Counter()
     zeilen = db.execute(
@@ -567,6 +599,7 @@ def alle_zaehlen(db: Session, benutzer_id: str) -> dict[str, int]:
             Nachricht.schlagworte.isnot(None),
             Nachricht.schlagworte != "",
             Nachricht.schlagworte != "[]",
+            ausserhalb_papierkorb_und_spam(),
         )
         .execution_options(yield_per=2_000)
     )
