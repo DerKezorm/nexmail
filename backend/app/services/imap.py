@@ -28,7 +28,8 @@ import ssl
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from imapclient import IMAPClient
+from imapclient import IMAPClient as _RoherKlient
+from imapclient import tls as _imapclient_tls
 from imapclient.exceptions import IMAPClientError, LoginError
 
 from .. import anfragesprache
@@ -49,6 +50,40 @@ ZEITGRENZE = 15
 #: Aufbau und noch vor der Anmeldung. Der Takt nutzt das, um eine hängende
 #: Verbindung von außen zu kappen (Issue #30).
 VERBINDUNGEN_MERKEN: ContextVar[list | None] = ContextVar("verbindungen_merken", default=None)
+
+
+class _TLSMitFrist(_imapclient_tls.IMAP4_TLS):
+    """``IMAP4_TLS``, das seine Frist auch beim Aufbau einhält.
+
+    ⚠️ **IMAPClient 3.1.0 vergisst die Frist bei SSL bis nach dem Gruß.**
+    ``IMAP4_TLS.__init__`` merkt sie sich, ruft aber ``IMAP4.__init__(host,
+    port)`` ohne ``timeout``; ``_create_socket`` bekommt ``None`` und baut
+    einen Socket ohne Frist. TLS-Handschlag und Gruß des Servers warten dann
+    ewig (die Variante ohne SSL, ``IMAP4WithTimeout``, fällt richtig auf
+    ``self._timeout`` zurück). Live am 08.12.2026: All-Inkl nahm die
+    Verbindung an und schwieg, der Takt hing sechs Tage in ``recv``, und die
+    30-Minuten-Wache konnte nichts kappen, weil ``verbinden`` die Verbindung
+    erst nach dem Konstruktor in ``VERBINDUNGEN_MERKEN`` einträgt. Kein
+    Postfach wurde mehr im Hintergrund abgeglichen, und das Postfach-Schloss
+    des hängenden Fadens sperrte auch das Nachziehen beim Öffnen.
+    """
+
+    def _create_socket(self, timeout=None):
+        return super()._create_socket(timeout if timeout is not None else self._timeout)
+
+
+class IMAPClient(_RoherKlient):
+    """IMAPClient mit Frist auch beim SSL-Aufbau (siehe ``_TLSMitFrist``).
+
+    Heißt wie das Original, damit Tests ``imap.IMAPClient`` weiter ersetzen können.
+    """
+
+    def _create_IMAP4(self):
+        if self.ssl and not self.stream:
+            return _TLSMitFrist(
+                self.host, self.port, self.ssl_context, getattr(self._timeout, "connect", None)
+            )
+        return super()._create_IMAP4()
 
 
 def leitung_kappen(klient) -> bool:
