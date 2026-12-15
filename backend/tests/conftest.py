@@ -105,6 +105,16 @@ def ziel_sofort_nachziehen(monkeypatch):
     from app.services import abgleich
 
     monkeypatch.setattr(abgleich, "IM_FADEN", False)
+
+    # Das Vorladen nach einem Abgleich (15.12.2026) holt zusätzliche Mails; die
+    # Doppelgänger der übrigen Tests zählen jeden Abruf mit. Die eigenen Tests
+    # in ``test_vorladen.py`` schalten es wieder an.
+    from app.services import vorladen
+
+    monkeypatch.setattr(vorladen, "AN", False)
+    monkeypatch.setattr(vorladen, "_gescheitert", set())
+    monkeypatch.setattr(vorladen, "_unterwegs", set())
+    monkeypatch.setattr(vorladen, "_einzeln_unterwegs", set())
     monkeypatch.setattr(abgleich, "_ordner_zuletzt", {})
     monkeypatch.setattr(abgleich, "_ordner_unterwegs", set())
 

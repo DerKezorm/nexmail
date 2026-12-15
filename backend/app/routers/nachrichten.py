@@ -44,6 +44,7 @@ from ..services import (
     konten as kontendienst,
     mime,
     schlagworte as schlagwortdienst,
+    vorladen as vorladedienst,
     zeit as zeitdienst,
     wiedervorlage as wiedervorlagedienst,
 )
@@ -578,6 +579,11 @@ def _koerper_sicherstellen(db, nachricht: Nachricht) -> None:
     konto = db.get(Konto, nachricht.konto_id)
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
+        # ⚠️ Wer das Schloss vor uns hatte, kann die Mail schon geholt haben
+        # (das Vorladen, 15.12.2026); dann nicht ein zweites Mal.
+        db.refresh(nachricht)
+        if nachricht.koerper_geholt is not None:
+            return
         klient = imapdienst.fuer_konto(db, konto)
         try:
             abgleich.koerper_holen(klient, db, nachricht)
@@ -703,6 +709,27 @@ def eine(nachricht_id: int, person: AngemeldeterBenutzer, db: DbSession) -> Voll
             )
             for a in nachricht.anhaenge
         ],
+    )
+
+
+class Vorladen(BaseModel):
+    #: Falsch: Der Text liegt schon da, die Mail ist zu groß, oder es läuft schon.
+    gestartet: bool
+
+
+@router.post("/{nachricht_id}/vorladen", response_model=Vorladen, status_code=202)
+def vorladen(nachricht_id: int, person: AngemeldeterBenutzer, db: DbSession) -> Vorladen:
+    """Den Text einer Mail im Hintergrund holen, die gleich jemand öffnen wird.
+
+    Die Oberfläche fragt das für die Nachbarn der offenen Mail (15.12.2026):
+    Wer weiterblättert, findet die nächste dann fertig vor, auch jenseits
+    dessen, was der Abgleich ohnehin vorlädt. Antwortet sofort.
+    """
+    nachricht = _meine(db, person, nachricht_id)
+    if nachricht.koerper_geholt is not None or nachricht.groesse > vorladedienst.MAX_GROESSE:
+        return Vorladen(gestartet=False)
+    return Vorladen(
+        gestartet=vorladedienst.einzeln_anstossen(nachricht.id, nachricht.konto_id)
     )
 
 

@@ -139,6 +139,33 @@ class Kontoschloss:
         self._schloss = threading.Lock()
         self._halter = ""
         self._seit = 0.0
+        #: Wie viele gerade auf das Schloss warten (``wird_gewartet``).
+        self._wartende = 0
+        self._zaehlen = threading.Lock()
+
+    def wird_gewartet(self) -> bool:
+        """Wartet gerade jemand auf dieses Schloss?
+
+        ⚠️ **Wer Zeit hat, macht Platz.** Das Vorladen und die begrenzten Runden
+        im Hintergrund fragen das zwischen zwei Schritten und hören dann auf:
+        Wer eine Mail öffnet oder als gelesen markiert, soll nicht hinter einer
+        Arbeit stehen, auf die niemand wartet (15.12.2026, im Live-Protokoll
+        warteten Öffnen und Gelesen-Setzen fünf bis neun Sekunden).
+        """
+        return self._wartende > 0
+
+    def wenn_frei(self) -> bool:
+        """Das Schloss nehmen, aber nur, wenn es frei ist. Wahr: genommen.
+
+        Danach mit ``__exit__`` wieder freigeben. Für Arbeit im Hintergrund,
+        die beim nächsten Mal genauso gut läuft: Sie stellt sich nicht an und
+        zählt deshalb auch nicht als Wartende.
+        """
+        if not self._schloss.acquire(blocking=False):
+            return False
+        self._halter = _wer(sys._getframe(1))
+        self._seit = time.monotonic()
+        return True
 
     def __enter__(self) -> Kontoschloss:
         beginn = time.monotonic()
@@ -146,9 +173,17 @@ class Kontoschloss:
             # Vor dem Warten gemerkt: Danach hält es schon der Wartende selbst.
             halter, seit = self._halter, self._seit
             frist = SCHLOSS_FRIST.get()
-            if frist is None:
-                self._schloss.acquire()
-            elif not self._schloss.acquire(timeout=frist):
+            with self._zaehlen:
+                self._wartende += 1
+            try:
+                if frist is None:
+                    genommen = self._schloss.acquire()
+                else:
+                    genommen = self._schloss.acquire(timeout=frist)
+            finally:
+                with self._zaehlen:
+                    self._wartende -= 1
+            if not genommen:
                 logger.info(
                     "%s gave up on the mailbox lock after %.0f s, held by %s.",
                     _wer(sys._getframe(1)),
@@ -995,14 +1030,19 @@ def roh_holen(db: Session, konto: Konto, nachricht: Nachricht) -> bytes | None:
     return antwort.get(nachricht.uid, {}).get(GANZE_MAIL_SCHLUESSEL) or None
 
 
-def koerper_holen(klient, db: Session, nachricht: Nachricht) -> None:
+def koerper_holen(klient, db: Session, nachricht: Nachricht, *, waehlen: bool = True) -> None:
     """Die ganze Mail holen, zerlegen, bereinigen und ablegen.
 
     ⚠️ Erst hier werden Anhänge auf die Platte geschrieben — beim Abgleich
-    wäre das die Gigabyte-Falle.
+    wäre das die Gigabyte-Falle. Das Vorladen (``services/vorladen.py``)
+    holt deshalb nur die neuesten und nur bis zu einer Größe.
+
+    ``waehlen=False``: Der Ordner ist auf dieser Verbindung schon gewählt
+    (das Vorladen holt mehrere Mails aus demselben).
     """
     ordner = nachricht.ordner
-    klient.select_folder(ordner.pfad, readonly=True)
+    if waehlen:
+        klient.select_folder(ordner.pfad, readonly=True)
     antwort = klient.fetch([nachricht.uid], [GANZE_MAIL])
     roh = antwort.get(nachricht.uid, {}).get(GANZE_MAIL_SCHLUESSEL)
     if not roh:
@@ -1073,6 +1113,11 @@ def _koerper_im_faden(nachricht_id: int) -> None:
                 return
             konto = db.get(Konto, nachricht.konto_id)
             with HALTER.schloss(konto.id):
+                # ⚠️ Wer das Schloss vor uns hatte, kann die Mail schon geholt
+                # haben (das Vorladen); dann nicht ein zweites Mal.
+                db.refresh(nachricht)
+                if nachricht.koerper_geholt is not None:
+                    return
                 klient = imapdienst.fuer_konto(db, konto)
                 try:
                     koerper_holen(klient, db, nachricht)
@@ -1491,7 +1536,7 @@ def konto_abgleichen(
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     ergebnis: dict[str, Runde] = {}
-    with HALTER.schloss(konto.id):
+    with HALTER.schloss(konto.id) as schloss:
         try:
             klient = imapdienst.fuer_konto(db, konto)
         except imapdienst.Verbindungsfehler as fehler:
@@ -1513,6 +1558,14 @@ def konto_abgleichen(
                 if bis is not None and ergebnis and time.monotonic() >= bis:
                     logger.info("A sync round stopped at its time limit before %s.", pfad)
                     # Die letzte Runde trägt es; der Takt fragt danach.
+                    next(reversed(ergebnis.values())).unfertig = True
+                    break
+                # ⚠️ **Eine begrenzte Runde macht nach dem Posteingang Platz**,
+                # wenn jemand auf das Postfach wartet (15.12.2026): Wer eine
+                # Mail öffnet, soll nicht hinter dem Blick über alle Ordner
+                # stehen. Die nächste Runde macht weiter.
+                if bis is not None and ergebnis and schloss.wird_gewartet():
+                    logger.info("A sync round made way for a waiting request before %s.", pfad)
                     next(reversed(ergebnis.values())).unfertig = True
                     break
                 status = None
@@ -1599,6 +1652,13 @@ def konto_abgleichen(
     # Liste, aus der die Regel die Mail gleich wieder herausräumt.
     if any(r.neu or r.nachgeholt or r.entfernt or r.geaendert for r in ergebnis.values()):
         ereignisse.melden(konto.benutzer_id)
+
+    # ⚠️ **Nach allem anderen, im eigenen Faden** (15.12.2026): Die Texte der
+    # neuesten Mails holen, damit sie sich sofort öffnen. Wer „Aktualisieren"
+    # klickt, wartet nicht darauf.
+    from . import vorladen  # kreisfrei erst hier
+
+    vorladen.anstossen(konto.id)
     return ergebnis
 
 

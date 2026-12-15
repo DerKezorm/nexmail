@@ -382,6 +382,12 @@ export async function abgleichen(): Promise<{ neu: number; entfernt: number; ord
   return api.senden('/api/nachrichten/abgleichen', {})
 }
 
+/** Den Text einer Mail im Server vorladen, die gleich jemand öffnen wird
+ *  (`lib/vorladen.ts`). Antwortet sofort. */
+export async function mailVorladen(id: string): Promise<{ gestartet: boolean }> {
+  return api.senden(`/api/nachrichten/${id}/vorladen`, {})
+}
+
 /** Die Abmeldung mit einem Klick; die Adresse kennt nur der Server. */
 export async function abbestellen(id: string): Promise<Abbestellweg> {
   return api.senden(`/api/nachrichten/${id}/abbestellen`, {})

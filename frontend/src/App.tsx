@@ -103,12 +103,14 @@ import type { RegelVorlage } from './pages/Regeln'
 import type { Ich } from './api/client'
 import type { Suchbefund } from './api/laden'
 import { RUECKWEG } from './lib/oauthrueckweg'
+import { nachbarnVorladen } from './lib/vorladen'
 import { KONTO_RUECKWEG } from './lib/kontorueckweg'
 import { Erinnerungsfenster } from './components/Erinnerungsfenster'
 import { api, ApiFehler } from './api/client'
 import {
   abbestellen,
   abgleichen,
+  mailVorladen,
   ordnerNachziehen,
   ereignisWarten,
   SEITE,
@@ -876,6 +878,8 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
   )
 
   const mitLesebereich = schmal || lesemodus === 'rechts'
+  /** Welche Mails schon zum Vorladen angestoßen wurden (`lib/vorladen.ts`). */
+  const vorgeladenRef = useRef(new Set<string>())
   /* ⚠️ **Geladen wird nur, was man sieht.** Eine bloß markierte Mail zu holen
      hieße, dass die Regel „nach zwei Sekunden gelesen" auf eine Mail zielt,
      die niemand vor sich hat. */
@@ -893,6 +897,14 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
         // Wer weiterklickt, während die Mail noch lädt, soll nicht plötzlich
         // die vorige vor sich haben.
         if (!abgebrochen) setOffene(voll)
+        // ⚠️ **Erst nach dem Öffnen**, damit der Anstoß der offenen Mail
+        // nicht im Weg steht (`lib/vorladen.ts`).
+        nachbarnVorladen(
+          nachrichtenRef.current.map((n) => n.id),
+          anzeigeId,
+          vorgeladenRef.current,
+          mailVorladen,
+        )
       })
       .catch(() => {
         if (!abgebrochen) setOffene(null)
