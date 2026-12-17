@@ -66,6 +66,7 @@ import type { MenueEintrag } from './components/Kontextmenue'
 import { Aktionsblatt } from './components/Aktionsblatt'
 import { Auswahlleiste } from './components/Auswahlleiste'
 import { alleUmschalten, fuersMehrBlatt, gelesenZiel, istAllesWaehlen, sindAlleGewaehlt, wahlNach } from './lib/auswahl'
+import { useGelesenRegel } from './lib/gelesenregel'
 /* ⚠️ **Editor und Kalenderseite kommen erst auf Klick.** Zusammen wiegen sie
    439 kB, also gut ein Drittel des JavaScript, und beide hingen fest am
    Einstieg — auch bei jemandem, der nur Post liest. Am 04.09.2026 nachgeholt,
@@ -1061,7 +1062,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
         await api.senden(`/api/nachrichten/${id}/flags`, wunsch)
       } catch {
         // Ging es auf dem Server nicht, bleibt es auch hier, wie es war.
-        return
+        return false
       }
       setNachrichten((alle) => alle.map((n) => (n.id === id ? { ...n, ...wunsch } : n)))
       setOffene((o) => (o && o.id === id ? { ...o, ...wunsch } : o))
@@ -1069,6 +1070,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
       if (wunsch.gelesen !== undefined && vorher && vorher.gelesen !== wunsch.gelesen) {
         zaehlerVerschieben(vorher.ordnerId, wunsch.gelesen ? -1 : 1)
       }
+      return true
     },
     [zaehlerVerschieben],
   )
@@ -1314,8 +1316,6 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
 
   /* --- Die Zwei-Sekunden-Regel ----------------------------------------- */
 
-  const uhr = useRef<number | undefined>(undefined)
-
   /* ⚠️ **„Als ungelesen markieren" muss halten.**
    *
    * Die Regel unten markiert die offene Nachricht nach zwei Sekunden als
@@ -1328,23 +1328,10 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
    * Öffnen gilt die Regel wieder. */
   const alsUngelesenGewollt = useRef<string | null>(null)
 
-  useEffect(() => {
-    window.clearTimeout(uhr.current)
-    if (!offene || offene.gelesen) return
-    if (alsUngelesenGewollt.current === offene.id) return
-    // ⚠️ **−1 heißt: nur von Hand.** Wer das einstellt, will ausdrücklich,
-    // dass Öffnen nichts verändert — dann darf hier auch keine Uhr laufen.
-    if (gelesenNach < 0) return
-
-    const id = offene.id
-    uhr.current = window.setTimeout(
-      () => void flagSetzen(id, { gelesen: true }),
-      Math.max(0, gelesenNach) * 1000,
-    )
-    // Wer weiterblättert, bevor die Zeit um ist, hat die Nachricht nicht
-    // gelesen — dann wird auch nichts markiert.
-    return () => window.clearTimeout(uhr.current)
-  }, [offene, flagSetzen, gelesenNach])
+  // Die Regel selbst steht in `lib/gelesenregel.ts`; das eigene Fenster
+  // (`?nachricht=`, `?mail=`) ruft sie unten genauso auf.
+  const alsGelesen = useCallback((id: string) => void flagSetzen(id, { gelesen: true }), [flagSetzen])
+  useGelesenRegel(offene, gelesenNach, alsGelesen, alsUngelesenGewollt)
 
   // Beim Wechsel der Nachricht gilt die Regel wieder.
   useEffect(() => {
@@ -2372,6 +2359,19 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
       .catch(() => setSoloStand('fehlt'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [soloId, soloMail])
+  /* ⚠️ **Auch das eigene Fenster markiert als gelesen** (17.12.2026). Bis dahin
+     zeigte es die Mail und ließ sie ungelesen — in nexmail und überall, wo der
+     Stand ankommt (gemeldet von einem Programm, das Mails so öffnet). Dieselbe
+     Regel, dieselbe Einstellung wie im Hauptfenster. */
+  const soloAlsGelesen = useCallback(
+    async (id: string) => {
+      if (await flagSetzen(id, { gelesen: true })) {
+        setSoloNachricht((n) => (n && n.id === id ? { ...n, gelesen: true } : n))
+      }
+    },
+    [flagSetzen],
+  )
+  useGelesenRegel(soloNachricht, gelesenNach, soloAlsGelesen)
   async function abmelden() {
     try {
       await api.senden('/api/auth/abmelden', {})
