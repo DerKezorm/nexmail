@@ -601,6 +601,7 @@ def test_ein_umbau_laenger_als_das_startfenster_wartet_auf_die_variable(monkeypa
         gemessen.append(True)
         return 10.0
 
+    monkeypatch.setattr(umbau, "ANNAHME_RECHNEN_BYTES_JE_SEKUNDE", 1)
     monkeypatch.setattr(umbau, "_schreibtempo_messen", langsam)
 
     init_db()
@@ -613,6 +614,38 @@ def test_ein_umbau_laenger_als_das_startfenster_wartet_auf_die_variable(monkeypa
     monkeypatch.setattr(umbau.get_settings(), "kennungen_umbauen", True)
     init_db()
     assert _ohne_autoincrement_in_sqlite() == []
+
+
+def test_die_messung_vor_einem_grossen_umbau_laeuft_wirklich_und_hinterlaesst_nichts(monkeypatch, caplog):
+    """Die Stichprobe kopiert Zeilen und Indizes in eine Datenbank im Speicher, die Schreibprobe eine Datei in den
+    Datenordner. Beides muss gegen die echte Tabelle durchlaufen und darf nichts liegen lassen."""
+    from app import umbau
+
+    _bestand_von_0403()
+    init_db()
+    ohne_messung = _stand()["indizes"]
+    _bestand_von_0403()
+    monkeypatch.setattr(umbau, "ANNAHME_BYTES_JE_SEKUNDE", 1)
+    monkeypatch.setattr(umbau, "ANNAHME_RECHNEN_BYTES_JE_SEKUNDE", 1)
+    gemessen = []
+    echte = umbau._rechenzeit_messen
+
+    def mitzaehlen(tabelle) -> float:
+        dauer = echte(tabelle)
+        gemessen.append((tabelle.name, dauer))
+        return dauer
+
+    monkeypatch.setattr(umbau, "_rechenzeit_messen", mitzaehlen)
+
+    init_db()
+
+    assert dict(gemessen)["nachricht"] > 0
+    assert _ohne_autoincrement_in_sqlite() == []
+    with engine.connect() as verbindung:
+        assert not verbindung.execute(text("SELECT name FROM sqlite_master WHERE name GLOB '*__neu'")).all()
+    assert _stand()["indizes"] == ohne_messung
+    assert not (_einstellungen.data_dir / ".schreibprobe").exists()
+    assert "would take about" not in caplog.text
 
 
 def test_eine_spalte_die_das_modell_nicht_kennt_kommt_mit():

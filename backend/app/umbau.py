@@ -285,8 +285,11 @@ def _groessen() -> dict:
 
 
 def _bedarf(groessen: dict, sichern: bool) -> int:
-    """Spitzenbedarf an Platz: die Sicherung, die Kopie samt Journal, ein Zuschlag. Gemessen am 20.12.2026 bei
-    52.000 Mails: 98 MB Datei, Sicherung 98 MB, Datei danach 137 MB, Journal 118 MB, zusammen das 2,6-Fache."""
+    """Spitzenbedarf an Platz: die Sicherung, die Kopie samt Journal, ein Zuschlag.
+
+    Gemessen am 20.12.2026: 52.000 echte Mails (98 MB) brauchten das 2,6-Fache der Datei, 500.000 kuenstliche
+    (3,4 GB) auf dem Gipfel 9,8 GB mehr als vorher, also das 2,9-Fache. Diese Rechnung ergibt dort 11,9 GB.
+    """
     belegt = groessen["belegt"]
     reserve = max(RESERVE_MINDESTENS, int(belegt * RESERVE_ANTEIL))
     return (belegt + groessen["wal"] if sichern else 0) + int(belegt * SCHREIBFAKTOR) + reserve
@@ -309,23 +312,73 @@ def _schreibtempo_messen() -> float:
     return PROBE_BYTES / dauer
 
 
-def _dauer_schaetzen(groessen: dict, sichern: bool, zustand: dict) -> float:
-    """Sekunden fuer Sicherung und Umbau. Erst mit der vorsichtigen Annahme; sprengt die das Budget, wird gemessen.
+def _rechenzeit_messen(tabelle) -> float:
+    """Sekunden, die SQLite fuer das Umkopieren dieser Tabelle samt Indizes rechnet, ohne die Platte.
 
-    ⚠️ **Das gemessene Tempo der Platte ist nicht das von SQLite.** Beim Umbau kommen Indizes und Seitenwechsel dazu;
-    die Probe wird deshalb durch ``TEMPO_ABSCHLAG`` geteilt (gemessen, siehe dort).
+    Gemessen an ``PROBE_ZEILEN`` Zeilen, umkopiert in eine Datenbank im Speicher, wie ``_umbauen`` es tut (erst die
+    Zeilen, dann die Indizes), und auf die ganze Tabelle hochgerechnet.
     """
-    geschrieben = (groessen["belegt"] if sichern else 0) + groessen["belegt"] * SCHREIBFAKTOR
-    dauer = geschrieben / ANNAHME_BYTES_JE_SEKUNDE
+    from sqlalchemy.schema import CreateIndex
+
+    from .db import engine
+
+    name = tabelle.name
+    verbindung = _treiberverbindung()
+    try:
+        plan = _plan(verbindung, tabelle)
+        if not plan["zeilen"]:
+            return 0.0
+        neu = plan["neu"]
+        verbindung.execute("ATTACH ':memory:' AS probe")
+        anlage = plan["anlage"].replace(f'CREATE TABLE "{neu}"', f'CREATE TABLE probe."{neu}"', 1)
+        indizes = []
+        for index in tabelle.indexes:
+            sql = str(CreateIndex(index).compile(dialect=engine.dialect))
+            kopf, _, rest = sql.partition(" ON ")
+            spalten = rest.partition(" (")[2]
+            befehl, _, index_name = kopf.rpartition(" ")
+            indizes.append(f'{befehl} probe.{index_name} ON "{neu}" ({spalten}')
+        beginn = time.monotonic()
+        verbindung.execute(anlage)
+        verbindung.execute(
+            f'INSERT INTO probe."{neu}" ({", ".join(plan["ziel"])}) SELECT {", ".join(plan["quelle"])} '
+            f'FROM "{name}" ORDER BY "{plan["kennung"]}" LIMIT {PROBE_ZEILEN}'
+        )
+        for sql in indizes:
+            verbindung.execute(sql)
+        dauer = time.monotonic() - beginn
+        stichprobe = verbindung.execute(f'SELECT count(*) FROM probe."{neu}"').fetchone()[0]
+        return dauer * plan["zeilen"] / max(stichprobe, 1)
+    finally:
+        verbindung.close()
+
+
+def _dauer_schaetzen(groessen: dict, sichern: bool, offen: list) -> float:
+    """Sekunden fuer Sicherung und Umbau: Rechnen plus Schreiben, mit einem Zuschlag.
+
+    Erst mit vorsichtigen Annahmen; sprengt das ``BUDGET_SEKUNDEN``, wird gemessen (beides zusammen unter einer
+    Sekunde auf schneller Platte, rund drei bei 20 MB/s). ⚠️ **Nur die Platte zu messen, reicht nicht:** Am
+    20.12.2026 schrieb die Platte 1,7 GB/s, der Umbau von 500.000 Mails dauerte trotzdem 56 s, fast ganz Rechnen.
+    """
+    belegt = groessen["belegt"]
+    geschrieben = (belegt if sichern else 0) + belegt * SCHREIBFAKTOR
+    dauer = geschrieben / ANNAHME_BYTES_JE_SEKUNDE + belegt / ANNAHME_RECHNEN_BYTES_JE_SEKUNDE
     if dauer <= BUDGET_SEKUNDEN:
         return dauer
-    if "tempo" not in zustand:
-        zustand["tempo"] = _schreibtempo_messen() / TEMPO_ABSCHLAG
-    return geschrieben / zustand["tempo"]
+    try:
+        rechnen = sum(_rechenzeit_messen(t) for t in offen)
+    except (sqlite3.Error, NichtUmbauen):
+        rechnen = belegt / ANNAHME_RECHNEN_BYTES_JE_SEKUNDE
+    return ZUSCHLAG * (rechnen + geschrieben / _schreibtempo_messen())
 
 
-#: Wie viel langsamer SQLite beim Umbau schreibt als die rohe Probe (siehe ``_dauer_schaetzen``).
-TEMPO_ABSCHLAG = 4.0
+#: Vorsichtige Annahme fuer das Rechnen, solange nichts gemessen ist: Bytes der Datenbank je Sekunde (gemessen am
+#: 20.12.2026 auf einem schnellen Rechner: 60 MB/s; ein kleines NAS rechnet drei- bis viermal langsamer).
+ANNAHME_RECHNEN_BYTES_JE_SEKUNDE = 15 * 2**20
+#: So viele Zeilen umfasst die Stichprobe fuer das Rechnen.
+PROBE_ZEILEN = 5000
+#: Zuschlag auf die gemessene Dauer: Stichprobe und Probe sind kurz, der Umbau ist lang.
+ZUSCHLAG = 1.5
 
 
 # --- Der Ablauf ----------------------------------------------------------- #
@@ -395,7 +448,7 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
         _zustand_schreiben(zustand)
         return []
 
-    dauer = _dauer_schaetzen(groessen, neu_sichern, zustand)
+    dauer = _dauer_schaetzen(groessen, neu_sichern, offen)
     zeilen = sum(_zeilen(t.name) for t in offen)
     if dauer > BUDGET_SEKUNDEN and not erzwingen:
         logger.warning(
