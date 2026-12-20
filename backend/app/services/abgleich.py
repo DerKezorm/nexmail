@@ -525,7 +525,12 @@ STATUS_FELDER = [b"MESSAGES", b"UIDNEXT", b"UIDVALIDITY", b"UNSEEN"]
 
 
 def status_lesen(klient, pfad: str) -> dict[bytes, int] | None:
-    """``STATUS`` eines Ordners, ohne ihn zu öffnen. ``None``: nicht zu erfahren."""
+    """``STATUS`` eines Ordners, ohne ihn zu öffnen. ``None``: nicht zu erfahren.
+
+    ⚠️ Auf dem Ordner, den die Leitung gewählt hat, gilt ``STATUS`` nicht
+    (``imap.status_verlaesslich``); kann sie ihn nicht abwählen, fragt
+    ``konto_abgleichen`` gar nicht erst und gleicht ab.
+    """
     try:
         roh = klient.folder_status(pfad, STATUS_FELDER)
     except Exception as fehler:  # noqa: BLE001 - dann eben kein Vorab-Blick
@@ -548,9 +553,17 @@ STAND_FELDER = [*STATUS_FELDER, b"HIGHESTMODSEQ"]
 
 
 def stand_lesen(klient, pfad: str) -> dict[bytes, int] | None:
-    """``STATUS`` mit ``HIGHESTMODSEQ``. ``None`` ohne ``CONDSTORE`` oder wenn es nicht geht."""
+    """``STATUS`` mit ``HIGHESTMODSEQ``. ``None`` ohne ``CONDSTORE`` oder wenn es nicht geht.
+
+    ⚠️ **Nie aus der Sicht einer Sitzung, die den Ordner gewählt hat**
+    (``imap.status_verlaesslich``): Eine geparkte Leitung trägt den Ordner der
+    Handlung davor, Dovecot nennt dann den alten Stand, und der Takt übersprang
+    den Posteingang trotz neuer Post. Lässt er sich nicht abwählen, ``None``.
+    """
     try:
         if not klient.has_capability("CONDSTORE"):
+            return None
+        if not imapdienst.status_verlaesslich(klient, pfad):
             return None
         roh = klient.folder_status(pfad, STAND_FELDER)
     except imapdienst.imaplib.IMAP4.abort:
@@ -1991,7 +2004,11 @@ def konto_abgleichen(
                     next(reversed(ergebnis.values())).unfertig = True
                     break
                 status = None
-                if nur_geaenderte and eintrag.rolle != "posteingang":
+                if (
+                    nur_geaenderte
+                    and eintrag.rolle != "posteingang"
+                    and imapdienst.status_verlaesslich(klient, pfad)
+                ):
                     status = status_lesen(klient, pfad)
                     if not hat_sich_getan(eintrag, status):
                         continue

@@ -1040,6 +1040,39 @@ class GelieheneVerbindung:
             wegwerfen(klient)
 
 
+def status_verlaesslich(klient, pfad: str) -> bool:
+    """Darf ``STATUS`` auf ``pfad`` über diese Leitung als Auskunft gelten?
+
+    ⚠️ **Nicht auf dem Ordner, den die Leitung gewählt hat** (RFC 3501,
+    6.3.10). Dovecot beantwortet es dann aus der Sicht der Sitzung, und die
+    ist seit dem letzten Befehl nicht abgeglichen: dieselben Zahlen, obwohl
+    neue Post da ist. Eine frische Verbindung hat nichts gewählt; eine
+    geparkte trägt den Ordner der Handlung davor. Dann erst abwählen, mit
+    ``UNSELECT`` (nie ``CLOSE``: das räumte alles mit ``\\Deleted`` weg). Kann
+    der Server das nicht, ``False``: dann ohne Vorab-Blick abgleichen.
+    """
+    if not isinstance(klient, GelieheneVerbindung):
+        return True
+    gewaehlt = klient.__dict__["_leih_gewaehlt"]
+    if gewaehlt is None or not _gleicher_ordner(gewaehlt, pfad):
+        return True
+    try:
+        if not klient.has_capability("UNSELECT"):
+            return False
+        klient.unselect_folder()
+    except IMAPClientError:
+        return False
+    except imaplib.IMAP4.error as fehler:
+        if not _leitung_heil_nach(fehler):
+            raise
+        return False
+    return True
+
+
+def _gleicher_ordner(a: str, b: str) -> bool:
+    return a == b or (a.upper() == "INBOX" and b.upper() == "INBOX")
+
+
 def fuer_konto(db, konto, app_passwort_wo: str = ""):
     """Die Verbindung zu einem Postfach — mit Passwort **oder** mit Token.
 
