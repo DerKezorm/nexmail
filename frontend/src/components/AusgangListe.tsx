@@ -60,6 +60,8 @@ export function AusgangListe({ eintraege, aufAbbrechen }: Props) {
                           <Clock aria-hidden className="size-3.5 shrink-0" />
                           {t('ausgang.geplant_fuer', { zeit: planzeit(e.senden_ab, i18n.language) })}
                         </>
+                      ) : e.gesendet ? (
+                        t('ausgang.stand_teilweise')
                       ) : (
                         t(`ausgang.stand_${e.stand}`)
                       )}
@@ -72,9 +74,11 @@ export function AusgangListe({ eintraege, aufAbbrechen }: Props) {
                   </div>
                   {/* Was gerade gesendet wird, lässt sich nicht mehr
                       zurückholen — der Knopf verschwindet, statt zu lügen. */}
+                  {/* Schon bei den übrigen: Abbrechen heißt hier, die Mail für die
+                      Abgelehnten als Entwurf abzulegen, und so heißt der Knopf. */}
                   {e.stand !== 'unterwegs' && (
                     <Button size="sm" onClick={() => aufAbbrechen(e)}>
-                      {t('ausgang.abbrechen')}
+                      {e.gesendet ? t('ausgang.als_entwurf') : t('ausgang.abbrechen')}
                     </Button>
                   )}
                 </div>

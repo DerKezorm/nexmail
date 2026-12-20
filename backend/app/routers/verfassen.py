@@ -325,6 +325,8 @@ class Sendeergebnis(BaseModel):
     stand: str
     #: Warum die Nachricht nicht (an alle) hinausging, lesbar für jede
     #: Gegenstelle: Adresse und Antwort des Servers, oder der Text des Fehlers.
+    #: ⚠️ Auch bei ``gesendet`` gefüllt, wenn der Server einzelne Empfänger
+    #: ablehnte (``fehler_art`` ``teilweise_zugestellt``).
     fehler: str = ""
     #: Gesetzt, wenn die Nachricht geplant wurde statt sofort zu gehen.
     senden_ab: datetime | None = None
@@ -491,7 +493,15 @@ def senden_(wunsch: Sendewunsch, person: AngemeldeterBenutzer, db: DbSession) ->
         except Exception as fehler:  # noqa: BLE001
             logger.warning("The draft could not be removed after sending: %s", fehler)
 
-    return Sendeergebnis(id=zeile.id, stand=zeile.stand)
+    # ⚠️ **Draußen heißt „gesendet", auch wenn der Server einzelne Empfänger
+    # ablehnte.** Die übrigen haben die Mail; ein Fenster, das offen bliebe,
+    # lüde zum zweiten Senden an alle ein. Wer sie nicht bekam, steht in
+    # ``fehler`` (und als Art samt Werten), und der Eintrag bleibt im
+    # Postausgang stehen, bis jemand ihn dort abbricht.
+    text, art, werte = senden.fehler_lesen(zeile.letzter_fehler)
+    return Sendeergebnis(
+        id=zeile.id, stand="gesendet", fehler=text, fehler_art=art, fehler_werte=werte
+    )
 
 
 def _vorigen_versuch_wegnehmen(db, person, ausgang_id: str) -> None:
@@ -608,6 +618,9 @@ class Ausgangszeile(BaseModel):
     senden_ab: datetime | None = None
     fehler_art: str = ""
     fehler_werte: dict[str, str] = {}
+    #: Gesetzt, wenn die Nachricht schon hinaus ist, nur nicht an alle: Der
+    #: Eintrag steht dann nur noch für die abgelehnten Empfänger da.
+    gesendet: datetime | None = None
 
 
 @router.get("/ausgang", response_model=list[Ausgangszeile])
@@ -636,6 +649,7 @@ def ausgang(person: AngemeldeterBenutzer, db: DbSession) -> list[Ausgangszeile]:
                 senden_ab=z.senden_ab,
                 fehler_art=art,
                 fehler_werte=werte,
+                gesendet=z.gesendet,
             )
         )
     return zeilen_aus

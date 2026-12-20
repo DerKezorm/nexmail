@@ -338,3 +338,108 @@ def test_die_gesendete_mail_ist_dieselbe_wie_vorher(klient, db, mx, ablage):
     assert empfaenger == ["carla@example.net"]
     assert message_from_bytes(daten)["Subject"] == "F5 Probe"
     assert [p for p, _ in server.abgelegt] == ["Sent Messages"]
+
+
+# --- Einer von mehreren abgelehnt ---------------------------------------- #
+
+
+def _teilweise_pruefen(klient, db, mx, server, ausgang_id):
+    """Was nach einem Teilversand gelten muss, egal auf welchem Weg er lief."""
+    # Die übrigen haben die Mail, und sie liegt in „Gesendet".
+    assert [e for e, _ in mx.zugestellt] == [["carla@example.net"]]
+    assert [p for p, _ in server.abgelegt] == ["Sent Messages"]
+
+    # Der Postausgang sagt, wer sie nicht bekam und warum.
+    zeilen = klient.get("/api/verfassen/ausgang").json()
+    assert [z["id"] for z in zeilen] == [ausgang_id]
+    zeile = zeilen[0]
+    assert zeile["gesendet"] is not None
+    assert zeile["fehler_art"] == "teilweise_zugestellt"
+    assert "niemand@example.com (550 5.1.1" in zeile["fehler_werte"]["empfaenger"]
+    assert "carla@example.net" not in zeile["fehler_werte"]["empfaenger"]
+    assert "niemand@example.com" in zeile["letzter_fehler"]
+
+    # Und kein Lauf schickt sie noch einmal an die übrigen.
+    senden.warteschlange_abarbeiten(db)
+    senden.faellige_geplante(db)
+    klient.post("/api/verfassen/ausgang/nachschieben")
+    assert len(mx.zugestellt) == 1
+
+
+def test_ein_abgelehnter_von_mehreren_wird_gemeldet(klient, db, mx, ablage):
+    """Sofort gesendet: „gesendet" für die übrigen, und der Abgelehnte steht da."""
+    konto, server = ablage
+    mx.ablehnen["niemand@example.com"] = UNBEKANNT
+
+    ergebnis = _senden(klient, konto, an=["carla@example.net", "niemand@example.com"])
+
+    assert ergebnis["stand"] == "gesendet"
+    assert ergebnis["fehler_art"] == "teilweise_zugestellt"
+    assert "niemand@example.com" in ergebnis["fehler"]
+    assert "niemand@example.com (550 5.1.1" in ergebnis["fehler_werte"]["empfaenger"]
+    _teilweise_pruefen(klient, db, mx, server, ergebnis["id"])
+
+
+def test_auch_der_geplante_versand_meldet_den_abgelehnten(klient, db, mx, ablage):
+    """Geplant oder mit Rückhol-Frist: Das Fenster ist längst zu, wenn er abgelehnt wird."""
+    konto, server = ablage
+    mx.ablehnen["niemand@example.com"] = UNBEKANNT
+
+    ergebnis = _senden(
+        klient, konto, an=["carla@example.net"], kopie=["niemand@example.com"], rueckhol_sekunden=30
+    )
+    assert ergebnis["senden_ab"]
+    zeile = db.get(Ausgang, ergebnis["id"])
+    zeile.senden_ab = zeile.angelegt  # die Frist ist um
+    db.commit()
+
+    assert senden.faellige_geplante(db) == 1
+    _teilweise_pruefen(klient, db, mx, server, ergebnis["id"])
+
+
+def test_auch_der_versand_nach_einem_neustart_meldet_den_abgelehnten(klient, db, mx, ablage):
+    konto, server = ablage
+    mx.ablehnen["niemand@example.com"] = UNBEKANNT
+    zeile = senden.einreihen(
+        db, konto, _entwurf(an=["carla@example.net"], blindkopie=["niemand@example.com"])
+    )
+
+    senden.warteschlange_abarbeiten(db)
+
+    _teilweise_pruefen(klient, db, mx, server, zeile.id)
+
+
+def test_der_abbruch_legt_den_entwurf_nur_an_die_abgelehnten_ab(klient, db, mx, ablage):
+    """Wer die Adresse im Entwurf berichtigt, schickt den übrigen nichts zweimal."""
+    konto, server = ablage
+    mx.ablehnen["niemand@example.com"] = UNBEKANNT
+    mx.ablehnen["weg@example.org"] = UNBEKANNT
+    ergebnis = _senden(
+        klient,
+        konto,
+        an=["Carla <carla@example.net>", "niemand@example.com"],
+        kopie=["sabine@example.org"],
+        blindkopie=["weg@example.org", "heimlich@example.org"],
+    )
+    assert ergebnis["stand"] == "gesendet"
+
+    antwort = klient.post(f"/api/verfassen/ausgang/{ergebnis['id']}/abbrechen")
+
+    assert antwort.status_code == 200, antwort.text
+    entwurf = message_from_bytes(next(r for p, r in server.abgelegt if p == "Drafts"))
+    assert entwurf["To"] == "niemand@example.com"
+    assert entwurf["Cc"] is None
+    assert entwurf["Bcc"] == "weg@example.org"
+    assert entwurf["Subject"] == "F5 Probe"
+    assert klient.get("/api/verfassen/ausgang").json() == []
+    assert not senden._datei(ergebnis["id"]).exists()
+
+
+def test_ohne_ablehnung_bleibt_nichts_im_ausgang(klient, db, mx, ablage):
+    """Kontrollfall: Mehrere Empfänger, keiner abgelehnt."""
+    konto, server = ablage
+    ergebnis = _senden(klient, konto, an=["carla@example.net", "sabine@example.org"])
+
+    assert ergebnis["stand"] == "gesendet" and ergebnis["fehler"] == ""
+    assert klient.get("/api/verfassen/ausgang").json() == []
+    assert not senden._datei(ergebnis["id"]).exists()

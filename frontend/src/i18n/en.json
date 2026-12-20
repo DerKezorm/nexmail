@@ -199,12 +199,16 @@
     "stand_wartet": "Waiting for the next attempt",
     "stand_unterwegs": "Sending …",
     "stand_gescheitert": "Failed, no further automatic attempts",
+    "stand_teilweise": "Sent to the other recipients",
     "fehler_empfaenger_abgelehnt": "The mail server rejected these recipients: {{empfaenger}}. Please check the address.",
+    "fehler_teilweise_zugestellt": "Sent, but not to everyone. The mail server rejected these recipients: {{empfaenger}}",
     "fehler_empfaenger_voruebergehend": "The mail server is not accepting these recipients right now: {{empfaenger}}. nexmail will try again later.",
     "fehler_versand_abgelehnt": "The mail server rejected the message: {{antwort}}",
     "fehler_versand_voruebergehend": "The mail server is not accepting the message right now: {{antwort}}. nexmail will try again later.",
     "abbrechen": "Cancel sending",
-    "abbrechen_frage": "The message will not be sent. Its content is kept as a draft in the mailbox, so nothing is lost."
+    "abbrechen_frage": "The message will not be sent. Its content is kept as a draft in the mailbox, so nothing is lost.",
+    "als_entwurf": "Save as draft",
+    "als_entwurf_frage": "The other recipients have the message. For the rejected ones it is kept as a draft in the mailbox, where the address can be corrected."
   },
   "befehle": {
     "abgleichen": "Sync mailboxes",

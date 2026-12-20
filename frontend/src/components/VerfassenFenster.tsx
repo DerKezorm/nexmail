@@ -130,7 +130,8 @@ interface Props {
    *  `kontoId` ist das Postfach der Mail, in der der Link stand. */
   vorbelegt?: (Vorbelegung & { kontoId?: string }) | null
   aufSchliessen: () => void
-  aufGesendet?: () => void
+  /** `hinweis`: gesendet, aber nicht an alle (der Satz dazu). */
+  aufGesendet?: (hinweis?: string) => void
   /** Die Nachricht ist mit Aufschub eingereiht — bis `bis` (ms-Zeitstempel)
    *  lässt sie sich über den Ausgangseintrag `ausgangId` zurückholen. */
   aufRueckholbar?: (ausgangId: string, bis: number, daten: Sendedaten) => void
@@ -817,6 +818,15 @@ export function VerfassenFenster({
 
   /** Nicht draußen: Der Satz dazu, und der Eintrag im Ausgang wird beim nächsten Versuch ersetzt. ⚠️ **Gescheitert
    *  heißt endgültig** (der Server wies ab, 5xx): Dann verspricht der Satz keinen weiteren Versuch. */
+  /** Gesendet: zu, und lehnte der Server einzelne Empfänger ab, geht der Satz dazu mit (`teilweise_zugestellt`). */
+  function draussen(ergebnis: Sendeantwort) {
+    const hinweis = ergebnis.fehler_art
+      ? versandgrund(t, { text: ergebnis.fehler, fehler_art: ergebnis.fehler_art, fehler_werte: ergebnis.fehler_werte })
+      : ergebnis.fehler
+    aufGesendet?.(hinweis || undefined)
+    aufSchliessen()
+  }
+
   function nichtDraussen(ergebnis: Sendeantwort) {
     vorigerVersuch.current = ergebnis.id
     const grund = versandgrund(t, {
@@ -880,8 +890,7 @@ export function VerfassenFenster({
         // sendet der Server sofort - dann gibt es nichts zurückzuholen, und
         // eine Leiste, die es trotzdem verspräche, wäre eine Lüge.
         if (ergebnis.stand === 'gesendet') {
-          aufGesendet?.()
-          aufSchliessen()
+          draussen(ergebnis)
           return
         }
         nichtDraussen(ergebnis)
@@ -894,8 +903,7 @@ export function VerfassenFenster({
       })
 
       if (ergebnis.stand === 'gesendet') {
-        aufGesendet?.()
-        aufSchliessen()
+        draussen(ergebnis)
         return
       }
       // Nicht draußen, aber auch nicht weg: Sie liegt im Ausgang.
@@ -935,8 +943,7 @@ export function VerfassenFenster({
       // ⚠️ Ein schon abgelaufener Zeitpunkt geht sofort hinaus - dann meldet
       // der Server „gesendet" statt eines Plans. Beides ist ein Erfolg.
       if (ergebnis.stand === 'gesendet' || ergebnis.senden_ab) {
-        aufGesendet?.()
-        aufSchliessen()
+        draussen(ergebnis)
         return
       }
       nichtDraussen(ergebnis)

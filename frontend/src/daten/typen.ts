@@ -126,4 +126,6 @@ export interface Ausgangseintrag {
   /** Die Art des Fehlers, wenn der Server sie kennt (`ausgang.fehler_<art>`, `lib/versandgrund.ts`). */
   fehler_art?: string
   fehler_werte?: Record<string, string>
+  /** ISO-UTC. Gesetzt heißt: schon bei den übrigen Empfängern, der Eintrag steht nur noch für die abgelehnten. */
+  gesendet?: string | null
 }

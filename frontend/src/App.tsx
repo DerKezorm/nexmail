@@ -1752,10 +1752,11 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
   async function ausgangAbbrechen(eintrag: Ausgangseintrag) {
     // ⚠️ Erst die Folgen, dann die Frage: Die Nachricht geht nicht hinaus,
     // aber ihr Inhalt landet als Entwurf im Postfach - nichts ist weg.
+    const teilweise = Boolean(eintrag.gesendet)
     const ja = await fragen({
-      titel: t('ausgang.abbrechen'),
-      text: t('ausgang.abbrechen_frage'),
-      knopf: t('ausgang.abbrechen'),
+      titel: teilweise ? t('ausgang.als_entwurf') : t('ausgang.abbrechen'),
+      text: teilweise ? t('ausgang.als_entwurf_frage') : t('ausgang.abbrechen_frage'),
+      knopf: teilweise ? t('ausgang.als_entwurf') : t('ausgang.abbrechen'),
     })
     if (ja !== true) return
     try {
@@ -3127,13 +3128,16 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
         kiAktiv={ich?.ki_aktiv ?? false}
         kiAntworten={ich?.ki_fremde_post ?? false}
         aufSchliessen={() => setVerfassen((v) => ({ ...v, offen: false }))}
-        aufGesendet={() => {
+        aufGesendet={(hinweis) => {
           // Die gesendete Mail liegt jetzt in „Gesendet" - der Ordner soll
           // das auch zeigen, ohne dass man von Hand abgleicht. Und war es
           // ein geplanter Versand, steht er ab jetzt im Postausgang.
           void listeLaden()
           void stammLaden()
           void ausgangLaden()
+          // Draußen, aber nicht bei allen: Das Fenster ist zu, also sagt es die
+          // Störungsleiste; bleibend steht es im Postausgang.
+          if (hinweis) setStoerung(hinweis)
         }}
       />
       </Suspense>

@@ -23,6 +23,7 @@ describe('versandgrund', () => {
       for (const [art, werte] of [
         ['empfaenger_abgelehnt', { empfaenger: ABGELEHNT }],
         ['empfaenger_voruebergehend', { empfaenger: ABGELEHNT }],
+        ['teilweise_zugestellt', { empfaenger: ABGELEHNT }],
         ['versand_abgelehnt', { antwort: '552 5.3.4 too big' }],
         ['versand_voruebergehend', { antwort: '451 4.3.0 later' }],
       ] as const) {

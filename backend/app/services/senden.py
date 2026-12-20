@@ -215,6 +215,38 @@ def fehler_lesen(spalte: str) -> tuple[str, str, dict[str, str]]:
     return roh, "", {}
 
 
+#: ``To:`` und ``Cc:`` samt Folgezeilen und Zeilenende, am Anfang einer Zeile.
+_SICHTBARE_EMPFAENGER = re.compile(rb"(?im)^(?:To|Cc):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*\r?\n")
+
+
+def _nur_an_die_abgelehnten(roh: bytes, abgelehnt: list[str]) -> bytes:
+    """Der Entwurf aus einer Mail, die nicht alle bekamen: nur noch an sie.
+
+    ⚠️ **Sonst bekämen die übrigen sie ein zweites Mal**, sobald jemand die
+    Adresse im Entwurf berichtigt und ihn abschickt. Wer in ``To`` oder ``Cc``
+    stand, bleibt dort; wer in keiner Kopfzeile stand, war Blindkopie und
+    kommt über ``_mit_blindkopie`` dorthin zurück. Ersetzt werden nur diese
+    beiden Kopfzeilen, der Rest der Bytes bleibt, wie er war.
+    """
+    trenner = re.search(rb"\r?\n\r?\n", roh)
+    kopf_ende = trenner.start() + 1 if trenner else len(roh)
+    kopf, rest = roh[:kopf_ende], roh[kopf_ende:]
+    gelesen = message_from_bytes(kopf + b"\r\n")
+    weg = {a.lower() for a in abgelehnt}
+
+    def bleiben(feld: str) -> list[str]:
+        return [a for _, a in getaddresses(gelesen.get_all(feld, [])) if a and a.lower() in weg]
+
+    neu = b""
+    for feld in ("To", "Cc"):
+        adressen = bleiben(feld)
+        if adressen:
+            neu += f"{feld}: {', '.join(adressen)}\r\n".encode("utf-8")
+    if not neu.startswith(b"To:"):
+        neu = b"To: \r\n" + neu
+    return neu + _SICHTBARE_EMPFAENGER.sub(b"", kopf) + rest
+
+
 
 
 def _in_gesendet_ablegen(db: Session, konto: Konto, roh: bytes) -> bool:
@@ -298,7 +330,7 @@ def versenden(db: Session, zeile: Ausgang) -> None:
         # nehmen beim Senden keines an, und ein verbundenes Postfach hat
         # meist gar keines. Frisch geholt je Versand: Es lebt eine Stunde.
         token = imapdienst.zugriffstoken_fuer_konto(db, konto)
-        _smtp_senden(konto, smtp_pw, empfaenger, roh, token=token)
+        abgelehnt = _smtp_senden(konto, smtp_pw, empfaenger, roh, token=token)
     except Exception as fehler:  # noqa: BLE001
         # ⚠️ **Eine abgelaufene Zustimmung gehört an den roten Banner**, wie
         # beim Abgleich. Sonst stünde nur im Postausgang „gescheitert", und
@@ -334,10 +366,32 @@ def versenden(db: Session, zeile: Ausgang) -> None:
 
     # Ab hier ist die Mail draußen. Alles Weitere darf sie nicht mehr
     # zurückholen - deshalb wird der Stand **zuerst** gesetzt.
-    zeile.stand = "gesendet"
     zeile.gesendet = utcnow()
-    zeile.letzter_fehler = ""
+    if abgelehnt:
+        # ⚠️ **Draußen, aber nicht bei allen** (20.12.2026). ``sendmail`` wirft
+        # nur, wenn der Server *jeden* Empfänger ablehnt; lehnt er einen von
+        # mehreren ab, gibt es ihn zurück, und bis dahin wurde das verworfen:
+        # „gesendet", Fenster zu, und niemand erfuhr, dass einer die Mail nie
+        # bekam. Jetzt bleibt der Eintrag im Postausgang stehen, als
+        # gescheitert (kein Lauf fasst ihn wieder an), mit ``gesendet`` als
+        # Zeichen, dass die übrigen sie haben, und nur den Abgelehnten als
+        # Empfängern: Ein Abbruch legt die Mail an genau sie als Entwurf ab.
+        zeile.stand = "gescheitert"
+        zeile.an_json = json.dumps(list(abgelehnt), ensure_ascii=False)
+        zeile.letzter_fehler = _ablehnung_ablegen(
+            "teilweise_zugestellt", {"empfaenger": _abgelehnte(abgelehnt)}
+        )
+        logger.warning(
+            "The message was sent, but the mail server refused %s of %s recipient(s).",
+            len(abgelehnt),
+            len(empfaenger),
+        )
+    else:
+        zeile.stand = "gesendet"
+        zeile.letzter_fehler = ""
     db.commit()
+    # Die Datei bleibt, solange der Eintrag steht: Aus ihr wird der Entwurf.
+    wegwerfen = None if abgelehnt else datei
     # Die Reihe der Absagen am Postausgang fängt von vorn an.
     from . import anmeldewache
 
@@ -349,7 +403,7 @@ def versenden(db: Session, zeile: Ausgang) -> None:
     if abgleich.SCHLOSS_FRIST.get() is not None:
         threading.Thread(
             target=_spaeter_ablegen,
-            args=(konto.id, roh, datei),
+            args=(konto.id, roh, wegwerfen),
             name="nexmail-gesendet",
             daemon=True,
         ).start()
@@ -362,10 +416,11 @@ def versenden(db: Session, zeile: Ausgang) -> None:
         # bringt den Benutzer dazu, sie ein zweites Mal zu schicken.
         logger.warning("The message was sent but could not be filed in Sent: %s", fehler)
 
-    datei.unlink(missing_ok=True)
+    if wegwerfen is not None:
+        wegwerfen.unlink(missing_ok=True)
 
 
-def _spaeter_ablegen(konto_id: str, roh: bytes, datei: Path) -> None:
+def _spaeter_ablegen(konto_id: str, roh: bytes, datei: Path | None) -> None:
     """Die Gesendet-Kopie ohne Anfrage dahinter; hier darf es dauern."""
     from ..db import SessionLocal
 
@@ -376,7 +431,8 @@ def _spaeter_ablegen(konto_id: str, roh: bytes, datei: Path) -> None:
                 _in_gesendet_ablegen(db, konto, roh)
     except Exception as fehler:  # noqa: BLE001
         logger.warning("The message was sent but could not be filed in Sent: %s", fehler)
-    datei.unlink(missing_ok=True)
+    if datei is not None:
+        datei.unlink(missing_ok=True)
 
 
 def _xoauth2_anmelden(verbindung, benutzer: str, token: str) -> None:
@@ -453,10 +509,13 @@ def mit_crlf(roh: bytes) -> bytes:
 
 def _smtp_senden(
     konto: Konto, passwort: str, empfaenger: list[str], roh: bytes, token: str = ""
-) -> None:
+) -> dict:
     """⚠️ **Mit ``token`` wird XOAUTH2 gesprochen.** Microsoft weist Basic Auth
     beim Senden seit Fruehjahr 2026 ab, Google laengst; ein ``login()`` mit
-    Zugriffstoken bekaeme dieselbe Absage wie ein falsches Passwort."""
+    Zugriffstoken bekaeme dieselbe Absage wie ein falsches Passwort.
+
+    Gibt zurück, welche Empfänger der Server abgelehnt hat, obwohl er die Mail
+    für die übrigen nahm (``{adresse: (code, antwort)}``); leer heißt: alle."""
     import ssl
 
     if konto.smtp_sicherheit == "ssl":
@@ -471,7 +530,7 @@ def _smtp_senden(
             verbindung.login(konto.smtp_benutzer, passwort)
         # ⚠️ Die Empfängerliste kommt hier her, nicht aus den Kopfzeilen -
         # sonst bekäme eine Blindkopie nie etwas.
-        verbindung.sendmail(_umschlagabsender(konto, roh), empfaenger, mit_crlf(roh))
+        return verbindung.sendmail(_umschlagabsender(konto, roh), empfaenger, mit_crlf(roh)) or {}
     finally:
         try:
             verbindung.quit()
@@ -641,7 +700,11 @@ def abbrechen(db: Session, zeile: Ausgang) -> Fassung:
     datei = _datei(zeile.id)
     entwurf_uid = entwurfsdienst.Fassung(0, 0)
     if konto is not None and datei.is_file():
-        roh = _mit_blindkopie(datei.read_bytes(), json.loads(zeile.an_json or "[]"))
+        roh = datei.read_bytes()
+        if zeile.gesendet is not None:
+            # Schon bei den übrigen: Der Entwurf geht nur an die Abgelehnten.
+            roh = _nur_an_die_abgelehnten(roh, json.loads(zeile.an_json or "[]"))
+        roh = _mit_blindkopie(roh, json.loads(zeile.an_json or "[]"))
         try:
             entwurf_uid = entwurfsdienst.roh_ablegen(db, konto, roh)
         except Exception:
