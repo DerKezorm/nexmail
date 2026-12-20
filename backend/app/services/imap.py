@@ -211,6 +211,12 @@ SAETZE: dict[str, dict[str, str]] = {
         "de": "Der Mailserver hat die Änderung nicht angenommen. Versuch es noch einmal.",
         "en": "The mail server did not accept the change. Please try again.",
     },
+    "im_eigenen_netz_nicht_erreichbar": {
+        "de": "„{server}“ ist auf Port {port} nicht erreichbar, oder dort antwortet kein Mailserver. Stimmen Adresse, "
+        "Port und Verschlüsselung?",
+        "en": "“{server}” cannot be reached on port {port}, or no mail server answers there. Are the address, the "
+        "port and the encryption right?",
+    },
     "passwort_neu_eingeben": {
         "de": "Für eine andere Serveradresse nimmt nexmail das gespeicherte "
         "Passwort nicht mit. Bitte das Passwort neu eingeben.",

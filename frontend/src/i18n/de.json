@@ -1637,6 +1637,7 @@
     "postausgang_abgelehnt": "Der Postausgang hat abgelehnt ({{code}}): {{grund}}",
     "postausgang_fehlt": "Es ist kein Postausgang für nexmail selbst eingerichtet. Er steht unter Server › Mail.",
     "postausgang_nicht_erreichbar": "Der Postausgang {{server}}:{{port}} ist nicht erreichbar.",
+    "postfach_adresse_unerlaubt": "Diesen Server kann nur der Betreiber als Postfach verbinden: Er liegt auf dem Rechner von nexmail selbst oder in einem Bereich, in dem kein Mailserver steht.",
     "postfach_schon_da": "Dieses Postfach ist schon eingerichtet.",
     "postfach_unbekannt": "Dieses Postfach gibt es nicht.",
     "postfach_weg": "Das Postfach gibt es nicht mehr.",

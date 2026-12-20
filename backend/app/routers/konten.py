@@ -13,9 +13,10 @@ Liste steht und nicht funktioniert, sieht aus wie ein Fehler von nexmail.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
 
@@ -29,7 +30,7 @@ from ..services import (
     postfachwache,
     wiedervorlage as wiedervorlagedienst,
 )
-from ..services import anmeldewache
+from ..services import anmeldebremse, anmeldewache, postfachnetz
 from ..services import aliase as aliasdienst
 from ..services.aliase import Alias
 from ..services.konten import Zugangsdaten
@@ -307,6 +308,56 @@ def _befund_antwort(befund) -> BefundAntwort:
     )
 
 
+# --- Wohin geprüft werden darf (seit 20.12.2026, ``services/postfachnetz``) ---------------------------------------- #
+
+
+def _warten(sekunden: float) -> None:
+    """Eigene Stelle, damit die Tests die Wartezeit sehen, ohne sie abzusitzen."""
+    time.sleep(sekunden)
+
+
+def _ziel_vorher(request: Request, person, daten: Zugangsdaten):
+    """Vor dem Verbindungstest eines gewöhnlichen Benutzers: Server, die er nie ansprechen darf, gleich ablehnen (400
+    ``postfach_adresse_unerlaubt``, ohne eine Verbindung), und an die Bremse. Gibt die Bremse und je Teil zurück, ob
+    sein Server im eigenen Netz liegt; beim Betreiber ``None``."""
+    if person.ist_betreiber:
+        return None
+    wache = anmeldebremse.torwaechter(request, "postfach-pruefen", person.benutzername)
+    try:
+        imap_art = postfachnetz.pruefen(daten.imap_server)
+        smtp_art = postfachnetz.pruefen(daten.smtp_server)
+    except postfachnetz.ZielFehler as fehler:
+        wache.fehlgeschlagen()
+        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+    return wache, imap_art == postfachnetz.HEIMNETZ, smtp_art == postfachnetz.HEIMNETZ
+
+
+def _ziel_nachher(lage, befund, daten: Zugangsdaten, beginn: float) -> None:
+    """Nach dem Test: Im eigenen Netz sagt ein Fehlschlag nur „nicht erreichbar oder kein Mailserver“, und zwar erst
+    nach der vollen Frist, damit weder der Satz noch die Dauer verrät, ob dort ein Port offen ist. Die Absage der
+    Anmeldung bleibt, wie sie ist (dann hat ein Mailserver geantwortet). Zählt den Versuch an der Bremse."""
+    if lage is None:
+        return
+    wache, imap_drinnen, smtp_drinnen = lage
+    vereinheitlicht = False
+    for teil, drinnen, server, port in (
+        (befund.imap, imap_drinnen, daten.imap_server, daten.imap_port),
+        (befund.smtp, smtp_drinnen, daten.smtp_server, daten.smtp_port),
+    ):
+        if drinnen and not teil.ok and teil.art != imapdienst.Fehlerart.ANMELDUNG:
+            teil.art = imapdienst.Fehlerart.NICHT_ERREICHBAR
+            teil.text = imapdienst.satz("im_eigenen_netz_nicht_erreichbar", server=server, port=port)
+            vereinheitlicht = True
+    if befund.ok:
+        wache.geschafft()
+    else:
+        wache.fehlgeschlagen()
+    if vereinheitlicht:
+        rest = beginn + kontendienst.PRUEF_ZEITGRENZE - time.monotonic()
+        if rest > 0:
+            _warten(rest)
+
+
 # --- Adressen ------------------------------------------------------------ #
 
 
@@ -352,7 +403,7 @@ def vorschlag(eingabe: NurAdresse, _: AngemeldeterBenutzer) -> VorschlagAntwort:
 
 @router.post("/pruefen", response_model=BefundAntwort)
 def pruefen(
-    eingabe: PruefEingabe, person: AngemeldeterBenutzer, db: DbSession
+    eingabe: PruefEingabe, person: AngemeldeterBenutzer, db: DbSession, request: Request
 ) -> BefundAntwort:
     """Beide Wege prüfen, ohne etwas zu speichern.
 
@@ -369,7 +420,10 @@ def pruefen(
         except kontendienst.KontoFehler as fehler:
             raise MeldungHttp.aus(fehler, status.HTTP_404_NOT_FOUND) from fehler
         _gespeicherte_passwoerter(konto, daten)
+    beginn = time.monotonic()
+    lage = _ziel_vorher(request, person, daten)
     befund = kontendienst.pruefen(daten, wo, token)
+    _ziel_nachher(lage, befund, daten, beginn)
     if eingabe.konto_id and not token:
         # Ohne Passwort weist der Server ab; der Grund ist dann hier bekannt.
         for teil, passwort in ((befund.imap, daten.imap_passwort), (befund.smtp, daten.smtp_passwort)):
@@ -434,7 +488,7 @@ def liste(person: AngemeldeterBenutzer, db: DbSession) -> list[KontoAntwort]:
 
 
 @router.post("", response_model=KontoAntwort, status_code=status.HTTP_201_CREATED)
-def anlegen(eingabe: Eingabe, person: AngemeldeterBenutzer, db: DbSession) -> KontoAntwort:
+def anlegen(eingabe: Eingabe, person: AngemeldeterBenutzer, db: DbSession, request: Request) -> KontoAntwort:
     """Anlegen — nach erfolgreicher Prüfung, und mit den Ordnern.
 
     ⚠️ Die Prüfung läuft hier **noch einmal**, auch wenn die Oberfläche sie
@@ -442,7 +496,11 @@ def anlegen(eingabe: Eingabe, person: AngemeldeterBenutzer, db: DbSession) -> Ko
     zweiten Werkzeug ein kaputtes Postfach an.
     """
     wo, token = _wie_anmelden(db, person, eingabe)
-    befund = kontendienst.pruefen(eingabe.als_zugangsdaten(), wo, token)
+    daten = eingabe.als_zugangsdaten()
+    beginn = time.monotonic()
+    lage = _ziel_vorher(request, person, daten)
+    befund = kontendienst.pruefen(daten, wo, token)
+    _ziel_nachher(lage, befund, daten, beginn)
 
     if not befund.ok:
         schlimm = befund.imap if not befund.imap.ok else befund.smtp
@@ -472,7 +530,25 @@ def aendern(
     ⚠️ **Ein leeres Passwortfeld heißt „unverändert".** Die Oberfläche kann ein
     gespeichertes Passwort nicht anzeigen; würde sie das leere Feld
     übernehmen, verlöre jeder seinen Zugang, der nur den Anzeigenamen ändert.
+
+    ⚠️ **Eine neue Serveradresse geht durch denselben Riegel wie beim Anlegen** (seit 20.12.2026,
+    ``postfachnetz``): Der Abgleich spräche sie danach an. Eine unveränderte bleibt, wie sie ist, auch eine, die heute
+    nicht mehr angenommen würde: Bestehende Postfächer laufen weiter.
     """
+    if not person.ist_betreiber:
+        try:
+            vorher = kontendienst.eines(db, person, konto_id)
+        except kontendienst.KontoFehler as fehler:
+            raise MeldungHttp.aus(fehler, status.HTTP_404_NOT_FOUND) from fehler
+        neu = [
+            server
+            for server, alt in ((eingabe.imap_server, vorher.imap_server), (eingabe.smtp_server, vorher.smtp_server))
+            if not _gleicher_server(alt, server)
+        ]
+        try:
+            postfachnetz.pruefen(*neu)
+        except postfachnetz.ZielFehler as fehler:
+            raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
     try:
         konto = kontendienst.aendern(db, person, konto_id, eingabe.als_zugangsdaten())
     # ⚠️ Der Aliasfehler gehört mit hierher. Er kommt aus demselben Aufruf,

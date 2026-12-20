@@ -1637,6 +1637,7 @@
     "postausgang_abgelehnt": "The outgoing server refused ({{code}}): {{grund}}",
     "postausgang_fehlt": "nexmail has no outgoing server of its own set up. It is under Server › Mail.",
     "postausgang_nicht_erreichbar": "The outgoing server {{server}}:{{port}} is unreachable.",
+    "postfach_adresse_unerlaubt": "Only the operator can connect this server as a mailbox: it lies on the machine nexmail runs on or in a range where no mail server is.",
     "postfach_schon_da": "That mailbox is already set up.",
     "postfach_unbekannt": "There is no such mailbox.",
     "postfach_weg": "That mailbox is gone.",
