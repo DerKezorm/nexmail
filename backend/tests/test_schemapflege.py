@@ -729,3 +729,37 @@ def test_eine_aeltere_fassung_mit_der_alten_kontakttabelle_kommt_in_einem_start_
     assert nachher["suche"] == vorher["suche"]
     with SessionLocal() as db:
         assert [k.name for k in db.query(Kontakt).order_by(Kontakt.id)] == ["Anna", "Bernd"]
+
+
+def test_ein_bestand_von_0403_kommt_durch_den_ganzen_start_mit_umbau_und_nachholen():
+    """Der echte Start, nicht nur ``init_db``: erst der Umbau der Kennungen, danach im selben Start das einmalige
+    Nachholen unzerlegter Mails (``abgleich.unzerlegte_neu_holen``), das Zeilen in ``anhang`` loescht und Mails
+    aendert. Es muss auf den umgebauten Tabellen laufen, und ein zweiter Start tut keins von beidem noch einmal."""
+    from fastapi.testclient import TestClient
+
+    from app.db import einstellung_lesen
+    from app.main import app
+    from app.models import Anhang, Nachricht
+
+    _bestand_von_0403()
+    with SessionLocal() as db:
+        db.add(Anhang(nachricht_id=2, teil_id="1", dateiname="Anhang-1.alternative", mime="multipart/alternative"))
+        db.query(Nachricht).filter(Nachricht.id == 2).update({"koerper_text": ""})
+        db.commit()
+
+    with TestClient(app):
+        pass
+
+    assert _ohne_autoincrement_in_sqlite() == []
+    with SessionLocal() as db:
+        assert einstellung_lesen(db, "unzerlegte_neu_geholt") == "1"
+        assert db.get(Nachricht, 2).koerper_geholt is None
+        assert [a.nachricht_id for a in db.query(Anhang)] == [5]
+    with engine.connect() as verbindung:
+        assert verbindung.execute(text("PRAGMA foreign_key_check")).all() == []
+    sicherungen = _sicherungen()
+
+    with TestClient(app):
+        pass
+
+    assert _sicherungen() == sicherungen
