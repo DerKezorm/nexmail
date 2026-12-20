@@ -1085,6 +1085,25 @@ _STETS_NACHFRAGEN = frozenset(
     }
 )
 
+def _keine_oberflaeche_unter_api(request: Request) -> None:
+    """404, oder 405 mit ``Allow``, wenn eine andere Route dieselbe Adresse mit anderer Methode kennt."""
+    from starlette.routing import Match
+
+    erlaubt: set[str] = set()
+    for route in app.router.routes:
+        methoden = getattr(route, "methods", None)
+        if not methoden or getattr(route, "endpoint", None) is oberflaeche:
+            continue
+        treffer, _ = route.matches(request.scope)
+        if treffer is Match.PARTIAL:
+            erlaubt |= methoden
+    if erlaubt:
+        raise HTTPException(
+            status_code=status.HTTP_405_METHOD_NOT_ALLOWED, headers={"Allow": ", ".join(sorted(erlaubt))}
+        )
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+
 _frontend = _statisches_verzeichnis()
 if _frontend is not None:
     # ⚠️ Einmal aufgeloest. ``_datei_im_haus`` vergleicht dagegen, und ein
@@ -1109,13 +1128,19 @@ if _frontend is not None:
     app.mount("/assets", StaticFiles(directory=_frontend / "assets"), name="assets")
 
     @app.get("/{pfad:path}", include_in_schema=False)
-    def oberflaeche(pfad: str):
+    def oberflaeche(pfad: str, request: Request):
         """Alles, was keine Schnittstelle ist, bekommt die Oberfläche.
 
         Eine einseitige Anwendung kennt ihre Adressen selbst; der Server darf
         bei ``/einstellungen`` nicht mit 404 antworten, sonst ist ein
         Neuladen mitten in der App ein Fehler.
+
+        ⚠️ **Unter ``/api/`` gibt es keine Oberfläche** (20.12.2026). Ein ``GET`` auf eine Adresse, die es dort nicht
+        oder nur als ``POST`` gibt, bekam mit 200 die Startseite, und ein Programm las HTML als Antwort. Dort gilt jetzt,
+        was ohne gebaute Oberfläche gilt: 404, bzw. 405 samt ``Allow``, als JSON.
         """
+        if pfad == "api" or pfad.startswith("api/"):
+            _keine_oberflaeche_unter_api(request)
         datei = _datei_im_haus(_wurzel, pfad) if pfad else None
         if datei is not None:
             if pfad in _STETS_NACHFRAGEN:
