@@ -790,6 +790,34 @@ def test_an_der_zeitgrenze_zwischen_zwei_ordnern_geht_es_beim_naechsten_weiter(d
     assert runden["INBOX"].weiter_bei == "Archiv"
 
 
+def test_ein_gescheiterter_nachhol_durchgang_ruht_bis_zum_takt(monkeypatch, nachholen_frei, caplog):
+    """Wirft ``einmal(nachholen=True)`` als Ganzes, kommt der Durchgang nicht jede Pause wieder."""
+    import logging
+
+    aufrufe: list[bool] = []
+
+    def scheitern(nachholen=False):
+        aufrufe.append(nachholen)
+        if nachholen:
+            raise RuntimeError("database is locked")
+        return {}
+
+    monkeypatch.setattr(takt, "einmal", scheitern)
+    takt._unfertig["postfach"] = takt.Nachholen()  # noqa: SLF001
+    caplog.set_level(logging.WARNING, logger="nexmail.takt")
+    faden = threading.Thread(target=takt._schleife, args=(1000,), daemon=True)  # noqa: SLF001
+    faden.start()
+    takt._wecken.set()  # noqa: SLF001
+    time.sleep(0.3)
+    takt._halt.set()  # noqa: SLF001
+    takt._wecken.set()  # noqa: SLF001
+    faden.join(5)
+    zeilen = [r for r in caplog.records if "catch-up round failed" in r.getMessage()]
+    assert aufrufe == [True]
+    assert len(zeilen) == 1
+    assert "postfach" in takt._unfertig  # noqa: SLF001 - der nächste Takt versucht es wieder
+
+
 def test_ein_weckruf_vor_der_zeit_dreht_keine_gewoehnliche_runde(db, konto, monkeypatch, nachholen_frei):
     """Ohne Unfertiges weckt ``_wecken`` die Schleife, aber über alle Postfächer geht es erst zum Takt."""
     runden = []

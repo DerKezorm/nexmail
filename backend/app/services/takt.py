@@ -681,6 +681,13 @@ def _schleife(takt: int) -> None:
                 einmal(nachholen=True)
             except Exception as fehler:  # noqa: BLE001
                 logger.warning("A background catch-up round failed: %s", fehler)
+                # ⚠️ **Scheitert der Durchgang als Ganzes** (die Datenbank
+                # antwortet nicht), hat er keinen Eintrag geändert, und alle
+                # wären gleich wieder fällig: eine Warnung je Sekunde. So ruhen
+                # sie bis zum Takt, und es bleibt bei einer Zeile je Takt.
+                with _unfertig_schloss:
+                    for eintrag in _unfertig.values():
+                        eintrag.nicht_vor = max(eintrag.nicht_vor, faellig)
             _leben()
             _halt.wait(NACHHOLEN_PAUSE_SEKUNDEN)
             continue
