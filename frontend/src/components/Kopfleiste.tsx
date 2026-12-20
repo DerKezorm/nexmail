@@ -45,6 +45,11 @@ interface Props {
   ansichtswahl?: ReactNode
 }
 
+/** So lang darf ein Suchbegriff sein, wie im Server (`Suchwunsch.text` in
+ *  `routers/suche.py`, ein Test dort hält beide aneinander). ⚠️ Darüber kam
+ *  ein 422 zurück, und die Liste sah aus wie „nichts gefunden“ (20.12.2026). */
+export const SUCHE_MAX = 500
+
 export function Kopfleiste({
   suche,
   aufSuche,
@@ -108,6 +113,7 @@ export function Kopfleiste({
         <SearchField
           shortcut={['k', 'f']}
           size="sm"
+          maxLength={SUCHE_MAX}
           value={suche}
           onValue={aufSuche}
           label={t('suche.platzhalter')}

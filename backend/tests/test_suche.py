@@ -363,3 +363,18 @@ def test_ein_zweiter_neubau_waehrend_des_ersten_bekommt_409(klient, monkeypatch)
     assert klient.post("/api/suche/index-neu-bauen").status_code == 200
     assert klient.post("/api/suche/index-neu-bauen").status_code == 200
     assert gerufen == [1, 1]
+
+
+def test_das_suchfeld_nimmt_so_viele_zeichen_wie_der_server():
+    """⚠️ Darüber antwortete der Server mit 422, und die Oberfläche zeigte
+    „nichts gefunden“ (20.12.2026). Beide Grenzen bleiben aneinander."""
+    import re
+    from pathlib import Path
+
+    from app.routers.suche import Suchwunsch
+
+    grenze = next(m.max_length for m in Suchwunsch.model_fields["text"].metadata if hasattr(m, "max_length"))
+    datei = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "Kopfleiste.tsx"
+    treffer = re.search(r"export const SUCHE_MAX = (\d+)", datei.read_text(encoding="utf-8"))
+    assert treffer, "SUCHE_MAX fehlt in Kopfleiste.tsx"
+    assert int(treffer.group(1)) == grenze

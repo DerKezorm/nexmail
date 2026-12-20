@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }))
 
-import { Kopfleiste } from './Kopfleiste'
+import { Kopfleiste, SUCHE_MAX } from './Kopfleiste'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -74,6 +74,10 @@ describe('Suche in der Kopfleiste (SearchField)', () => {
     const rahmen = box.querySelector('[data-part="search-field"]')!
     expect(rahmen.getAttribute('data-size')).toBe('sm')
     expect(rahmen.querySelector('select[aria-label="suche.bereich_label"]')).not.toBeNull()
+  })
+
+  it('nimmt nicht mehr Zeichen, als der Server sucht', () => {
+    expect(zeigen('').maxLength).toBe(SUCHE_MAX)
   })
 
   it('Strg+K und Strg+F springen in die Suche und markieren den Text', () => {
