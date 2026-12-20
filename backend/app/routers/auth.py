@@ -602,16 +602,29 @@ def zwei_faktor_starten(person: AngemeldeterBenutzer, db: DbSession) -> Anschalt
     return Anschalten(**_einrichtung(e).model_dump())
 
 
-@router.get("/zwei-faktor/einrichtung", response_model=Anschalten)
-def zwei_faktor_wartend(person: AngemeldeterBenutzer, db: DbSession) -> Anschalten:
+@router.get(
+    "/zwei-faktor/einrichtung",
+    response_model=Anschalten,
+    responses={204: {"description": "Nothing waits for its first code."}},
+)
+def zwei_faktor_wartend(person: AngemeldeterBenutzer, db: DbSession) -> Anschalten | Response:
     """Die Einrichtung, die auf ihren ersten Code wartet, noch einmal (Seite neu geladen, anderer Reiter): dasselbe
-    Geheimnis, dieselbe Frist (``factor.pending_setup``). 410 ``enrolment_expired``, wenn nichts wartet; die Seite
-    beginnt dann neu (``/zwei-faktor/starten``)."""
+    Geheimnis, dieselbe Frist (``factor.pending_setup``). 204, wenn nichts wartet; 410 ``enrolment_expired``, wenn
+    eine gewartet hat, aber zu lange. Die Seite beginnt dann neu (``/zwei-faktor/starten``).
+
+    ⚠️ **204 statt 410 fuer „nichts wartet“** (20.12.2026): Die Sicherheitsseite fragt bei jedem Besuch, und der
+    Vertrag des Bausteins liest „nichts wartet“ als leere Antwort; ein 410 schrieb dabei jedes Mal einen Fehler in die
+    Konsole des Browsers. Ob eine Einrichtung abgelaufen ist, weiss nur der Speicher (``pending_totp`` nennt sie samt
+    Frist auch nach deren Ende), ``pending_setup`` sagt in beiden Faellen ``None``.
+    """
     if person.totp_bestaetigt:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="zwei_faktor_schon_an")
-    wartet = nexkonten.factor.pending_setup(kontenstore.store_fuer(db), person.id, issuer=AUSSTELLER)
+    speicher = kontenstore.store_fuer(db)
+    wartet = nexkonten.factor.pending_setup(speicher, person.id, issuer=AUSSTELLER)
     if wartet is None:
-        raise HTTPException(status_code=status.HTTP_410_GONE, detail="enrolment_expired")
+        if speicher.pending_totp(person.id) is not None:
+            raise HTTPException(status_code=status.HTTP_410_GONE, detail="enrolment_expired")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
     return Anschalten(**_einrichtung(wartet).model_dump())
 
 

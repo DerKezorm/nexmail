@@ -315,12 +315,32 @@ def test_angebotene_adresse_uebernehmen_und_ablehnen(klient):
 
 def test_die_wartende_einrichtung_zeigt_denselben_qr_code_noch_einmal(klient):
     einrichten(klient)
-    assert klient.get("/api/auth/zwei-faktor/einrichtung").status_code == 410
+    leer = klient.get("/api/auth/zwei-faktor/einrichtung")
+    assert (leer.status_code, leer.content) == (204, b""), "Nichts wartet ist kein Fehler."
     start = klient.post("/api/auth/zwei-faktor/starten").json()
     assert start["gilt_bis"]
     nochmal = klient.get("/api/auth/zwei-faktor/einrichtung")
     assert nochmal.status_code == 200
     assert (nochmal.json()["geheimnis"], nochmal.json()["otpauth"]) == (start["geheimnis"], start["otpauth"])
+
+
+def test_eine_abgelaufene_einrichtung_bleibt_abgelaufen(klient):
+    """Seit 20.12.2026 antwortet „nichts wartet“ mit 204; eine Einrichtung, die zu lange wartete, bleibt 410."""
+    from datetime import timedelta
+
+    from app.models import utcnow
+
+    einrichten(klient)
+    assert klient.post("/api/auth/zwei-faktor/starten").status_code == 200
+    with SessionLocal() as db:
+        zeile = db.query(Benutzer).one()
+        assert zeile.totp_wartend
+        zeile.totp_wartend_bis = utcnow() - timedelta(minutes=1)
+        db.commit()
+    abgelaufen = klient.get("/api/auth/zwei-faktor/einrichtung")
+    assert (abgelaufen.status_code, abgelaufen.json()["detail"]) == (410, "enrolment_expired")
+    assert klient.post("/api/auth/zwei-faktor/starten").status_code == 200
+    assert klient.get("/api/auth/zwei-faktor/einrichtung").status_code == 200
 
 
 def test_abschalten_zaehlt_an_der_bremse_des_moduls(klient):
@@ -336,7 +356,7 @@ def test_abschalten_zaehlt_an_der_bremse_des_moduls(klient):
     anmeldebremse.zuruecksetzen()
     assert klient.post("/api/auth/zwei-faktor/aus", json={"passwort": PASSWORT}).status_code == 204
     assert klient.get("/api/auth/ich").json()["zwei_faktor_aktiv"] is False
-    assert klient.get("/api/auth/zwei-faktor/einrichtung").status_code == 410
+    assert klient.get("/api/auth/zwei-faktor/einrichtung").status_code == 204
 
 
 def test_passwort_vergessen_zaehlt_je_absender_im_modul(klient):

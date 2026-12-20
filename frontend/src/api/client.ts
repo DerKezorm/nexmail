@@ -478,9 +478,10 @@ export function zugangszeilen(z: Zugaenge): AccessRow[] {
 export function sicherheitsAufrufe(beiPasskeys?: (stand: PasskeyStand) => void, nachAenderung?: () => void): SecurityCalls {
   return {
     /* konten 0.3.4: Wartet schon eine Einrichtung (Seite neu geladen, anderer Reiter), kommt derselbe QR-Code noch
-       einmal; 410 heißt, nichts wartet, 409, der Faktor ist schon an. */
+       einmal; 204 heißt, nichts wartet (seit 20.12.2026, vorher 410), 410, sie wartete zu lange, 409, der Faktor ist
+       schon an. */
     totpWaiting: () =>
-      api.holen<Einrichtungsantwort>('/api/auth/zwei-faktor/einrichtung').then(alsEnrolment, (f: unknown) => {
+      api.holen<Einrichtungsantwort | undefined>('/api/auth/zwei-faktor/einrichtung').then((e) => (e ? alsEnrolment(e) : null), (f: unknown) => {
         if (f instanceof ApiFehler && (f.status === 410 || f.status === 409)) return null
         throw f
       }),
