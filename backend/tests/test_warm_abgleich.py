@@ -324,6 +324,29 @@ def test_ein_gescheiterter_neuaufbau_zaehlt_als_gescheiterte_anmeldung(db, konto
     assert not any("could not be synced" in r.getMessage() for r in caplog.records)
 
 
+def test_ein_toter_neuaufbau_ab_einem_ordner_endet_nicht_wie_fertig(db, konto, welt, monkeypatch):
+    """Die Vorab-Blicke schlucken den Fehler; die Runde darf trotzdem nicht als geprüft enden."""
+    from app.services import takt
+    from test_abgleich import _takt_freigeben
+
+    _takt_freigeben(takt)
+    monkeypatch.setattr(takt, "_ordnerblick_faellig", {})
+    _mensch_oeffnet(db, konto, "Archiv")
+    welt.einwerfen("Archiv", 2, "Neu im Archiv")
+    konto.letzter_fehler = "vorher"
+    db.commit()
+    geprueft = konto.zuletzt_geprueft
+    _tot_und_kein_aufbau(welt, monkeypatch)
+    monkeypatch.setattr(takt, "_unfertig", {konto.id: takt.Nachholen(weiter_bei="Archiv")})
+    monkeypatch.setattr(anmeldewache, "von_selbst_faellig", lambda _k: True)
+    stand = takt.einmal(nachholen=True)
+    assert stand["gescheitert"] == 1
+    db.refresh(konto)
+    assert konto.zuletzt_geprueft == geprueft
+    assert konto.letzter_fehler != ""
+    assert _da(db, "Neu im Archiv") == 0
+
+
 def test_die_huelle_ohne_leitung_wirft_weiter_den_verbindungsfehler(db, konto, welt, monkeypatch):
     _mensch_oeffnet(db, konto)
     _tot_und_kein_aufbau(welt, monkeypatch)

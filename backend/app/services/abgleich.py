@@ -28,7 +28,7 @@ import sys
 import threading
 import time
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.exc import InvalidRequestError, SQLAlchemyError
@@ -2130,6 +2130,15 @@ def konto_abgleichen(
                     if geheilt is not klient:
                         verbunden_seit = time.monotonic()
                     klient = geheilt
+            # ⚠️ **Eine tote Leitung ist keine fertige Runde.** Scheiterte der
+            # Neuaufbau einer geparkten Leitung in einem Vorab-Blick (Liste,
+            # STATUS), schluckt der den Fehler, und jeder Ordner sähe
+            # „unverändert“ aus; ab einem Ordner ohne Posteingang käme kein
+            # Abgleich mehr, der ihn bemerkte.
+            gescheitert = imapdienst.anmeldung(geliehen)
+            if isinstance(gescheitert, imapdienst.Verbindungsfehler):
+                db.rollback()
+                raise replace(gescheitert)
             konto.zuletzt_geprueft = utcnow()
             konto.letzter_fehler = ""
             konto.letzter_fehler_art = ""
