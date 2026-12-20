@@ -134,6 +134,23 @@ def kein_versandplan_nebenher(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def kein_mx_aus_dem_netz(monkeypatch):
+    """Die Anbieter-Suche schlägt zuletzt den MX nach (``anbieter._ueber_mx``). In Tests kennt der Namensdienst keinen
+    MX, statt echtes DNS zu fragen; wer den Weg prüft, ersetzt ``dns.resolver.resolve`` selbst
+    (``test_anbieter_netz.py``). Andere Abfragen (BIMI) bleiben, wie sie sind."""
+    import dns.resolver
+
+    echt = dns.resolver.resolve
+
+    def ohne_mx(name, rdtype="A", *a, **k):
+        if str(rdtype).upper() == "MX":
+            raise dns.resolver.NoNameservers()
+        return echt(name, rdtype, *a, **k)
+
+    monkeypatch.setattr(dns.resolver, "resolve", ohne_mx)
+
+
+@pytest.fixture(autouse=True)
 def keine_geparkten_verbindungen():
     """Die geparkten IMAP-Verbindungen leben im Arbeitsspeicher (``abgleich.HALTER``):
     zwischen zwei Tests keine stehen lassen."""

@@ -9,8 +9,10 @@ nicht geht. Deshalb fragt nexmail zuerst dieselben Quellen ab wie Thunderbird:
    genormten Stelle
 3. ``https://autoconfig.thunderbird.net/v1.1/<domaene>`` — die gepflegte
    Sammlung von Mozilla
+4. der MX der Domaene: Mozillas Sammlung mit der Grunddomaene des Mailservers
+   (eigene Domaene bei einem grossen Anbieter, ``_ueber_mx``)
 
-Erst wenn alles drei nichts liefert, greift die kleine eingebaute Tabelle. Und
+Erst wenn alles vier nichts liefert, greift die kleine eingebaute Tabelle. Und
 wenn auch die nichts weiss, traegt man die Daten von Hand ein — **das ist der
 Hauptweg, nicht der Notausgang.** Jedes IMAP-Postfach muss ohne Vorwissen von
 nexmail funktionieren.
@@ -277,7 +279,8 @@ def _ist_ip(domaene: str) -> bool:
 
 
 def autoconfig(adresse: str, eigenes_netz: bool = False) -> Vorschlag | None:
-    """Die drei Quellen der Reihe nach abfragen. ``eigenes_netz``: sucht der Betreiber (siehe ``_darf``).
+    """Die drei Quellen der Reihe nach abfragen, danach den MX (``_ueber_mx``). ``eigenes_netz``: sucht der Betreiber
+    (siehe ``_darf``).
 
     ⚠️ **Der Name einer Domaene, die innen liegt, geht nicht an Mozilla** (20.12.2026), auch nicht beim Betreiber,
     und eine IP-Adresse an Stelle der Domaene ebenso wenig: Sonst stuende der Name eines inneren Rechners in einem
@@ -318,7 +321,75 @@ def _quellen_fragen(adresse: str, domaene: str, suche: _Suche) -> Vorschlag | No
                 "Autoconfig found settings for %s at %s.", domaene, url.split("?")[0]
             )
             return vorschlag
-    return None
+    return _ueber_mx(domaene, suche)
+
+
+# --- Der MX als vierte Quelle -------------------------------------------- #
+
+#: Endungen, unter denen die Grunddomaene drei Teile hat (``anbieter.co.uk``). Bewusst klein und ohne die
+#: Public-Suffix-Liste (keine neue Abhaengigkeit): Eine fehlende Endung kostet nur einen leeren Abruf bei Mozilla.
+_ZWEISTUFIG = frozenset(
+    {
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk",
+        "com.au", "net.au", "org.au", "co.nz", "net.nz", "org.nz",
+        "co.jp", "ne.jp", "or.jp", "co.za", "co.in", "co.il", "co.kr",
+        "com.br", "com.ar", "com.mx", "com.tr", "com.cn", "com.tw", "com.hk", "com.sg",
+    }
+)  # fmt: skip
+
+
+def grunddomaene(rechner: str) -> str:
+    """``mx1.mail.anbieter.example`` -> ``anbieter.example``; bei bekannten zweistufigen Endungen drei Teile."""
+    teile = rechner.strip(".").lower().split(".")
+    if len(teile) < 2:
+        return ""
+    n = 3 if ".".join(teile[-2:]) in _ZWEISTUFIG else 2
+    return ".".join(teile[-n:]) if len(teile) >= n else ""
+
+
+def _mx_rechner(domaene: str) -> str:
+    """Der MX mit der kleinsten Praeferenz, oder ``""``. Fragt den Namensdienst des Systems (wie BIMI).
+
+    ⚠️ **Frist ``ZEITGRENZE``** fuer die ganze Abfrage samt Wiederholungen (``lifetime``); jeder DNS-Fehler, auch
+    Zeitablauf, ``NoAnswer`` und ``NXDOMAIN``, heisst still: kein MX.
+    """
+    import dns.exception
+    import dns.resolver
+
+    try:
+        antwort = dns.resolver.resolve(domaene, "MX", lifetime=ZEITGRENZE)
+    except (dns.exception.DNSException, OSError):
+        return ""
+    eintraege = sorted((r.preference, str(r.exchange).rstrip(".").lower()) for r in antwort)
+    return eintraege[0][1] if eintraege else ""
+
+
+def _ueber_mx(domaene: str, suche: _Suche) -> Vorschlag | None:
+    """Die vierte Quelle wie in Thunderbird: Mozillas Sammlung mit der Grunddomaene des MX-Rechners.
+
+    ⚠️ **Nur Mozilla, nur die Grunddomaene, nie die Adresse** (20.12.2026): kein ``autoconfig.<mx-domaene>`` mit
+    ``?emailaddress=``, sonst ginge die Mailadresse an einen weiteren fremden Rechner. Eine Domaene, die innen liegt,
+    oder eine IP wird gar nicht erst im DNS nachgeschlagen; ein MX-Rechner, der eine IP ist oder ins eigene Netz
+    aufloest, loest keinen Abruf aus (auch beim Betreiber nicht: Sein Name gehoert nicht in Mozillas Protokoll).
+    """
+    if suche.innen or _ist_ip(domaene):
+        return None
+    rechner = _mx_rechner(domaene)
+    if not rechner or "." not in rechner or not _KEIN_NAME.isdisjoint(rechner) or _ist_ip(rechner):
+        return None
+    try:
+        adresse_pruefen(f"https://{rechner}/")
+    except Abgelehnt:
+        return None
+    grund = grunddomaene(rechner)
+    if not grund or grund == domaene:
+        return None
+    url = f"https://autoconfig.thunderbird.net/v1.1/{grund}"
+    roh = _holen(url)
+    vorschlag = _aus_xml(roh) if roh is not None else None
+    if vorschlag is not None:
+        logger.info("Autoconfig found settings for %s at %s (via its MX).", domaene, url)
+    return vorschlag
 
 
 # --- Die kleine Rueckfallebene ------------------------------------------- #
