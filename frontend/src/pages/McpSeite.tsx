@@ -13,6 +13,7 @@
 import { useTranslation } from 'react-i18next'
 
 import { modulAnfrage } from '../api/client'
+import { verbindenAnfrage } from '../api/verbinden'
 import { mcpWorte } from '../lib/mcpWorte'
 import { appPfad, ohneBasis } from '../lib/basis'
 import { pfadteil } from '../lib/pfadteil'
@@ -42,9 +43,9 @@ export function McpSeite({ seite }: { seite: NonNullable<ReturnType<typeof mcpSe
     return (
       <div className="h-full overflow-auto" data-testid="verbinden-seite">
         {seite.art === 'verbinden' ? (
-          <VerbindenZustimmung app="nexmail" request={modulAnfrage} language={i18n.language} />
+          <VerbindenZustimmung app="nexmail" request={verbindenAnfrage} language={i18n.language} />
         ) : (
-          <VerbindenZurueck app="nexmail" request={modulAnfrage} done={appPfad('/settings/connections')} language={i18n.language} />
+          <VerbindenZurueck app="nexmail" request={verbindenAnfrage} done={appPfad('/settings/connections')} language={i18n.language} />
         )}
       </div>
     )

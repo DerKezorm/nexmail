@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, modulAnfrage } from '../api/client'
+import { verbindenAnfrage } from '../api/verbinden'
 import { InterfacesCard } from '../vendor/nexschluessel/InterfacesCard'
 import { McpOperatorSettings } from '../vendor/nexmcp'
 import { ConnectionsOperatorCard } from '../vendor/nexverbinden'
@@ -48,7 +49,7 @@ export function ServerVerbindungen({ dokuHref }: { dokuHref?: string }) {
   const { t } = useTranslation()
   return (
     <>
-      <ConnectionsOperatorCard app="nexmail" request={modulAnfrage} />
+      <ConnectionsOperatorCard app="nexmail" request={verbindenAnfrage} />
       {/* Modul immich: die eine Adresse des Immich und der Schalter für den Server, neben „Andere nex-Apps“. */}
       <ImmichServerKarte />
       {/* Modul schluessel: „Programmschnittstelle (API) für Mitglieder" und „iPhone-App erlauben" (ersetzt den Schalter

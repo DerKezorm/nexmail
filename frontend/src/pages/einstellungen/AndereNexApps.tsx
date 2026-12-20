@@ -7,7 +7,7 @@
  * von Hand bleibt dem Konto änderbar; nexmails alte Wege dafür nehmen weiter an (E55). */
 import { useTranslation } from 'react-i18next'
 
-import { modulAnfrage } from '../../api/client'
+import { verbindenAnfrage } from '../../api/verbinden'
 import { zeitpunkt } from '../../lib/format'
 import { ConnectionsArea } from '../../vendor/nexverbinden'
 import { NexApps } from './NexApps'
@@ -17,7 +17,7 @@ export function AndereNexApps({ betreiber }: { betreiber: boolean }) {
   return (
     <ConnectionsArea
       app="nexmail"
-      request={modulAnfrage}
+      request={verbindenAnfrage}
       operator={betreiber}
       manual={{ nextime: <NexApps nur="nextime" teil="hand" />, nextasks: <NexApps nur="nextasks" teil="hand" /> }}
       extra={(view) =>
