@@ -3,8 +3,8 @@
 ⚠️ **Hier steht kein Anbieter im Code.** Der Server kennt Adresse, Schlüssel
 und Modell; welche Kacheln die Oberfläche zum Vorausfüllen anbietet, ist ihre
 Sache. Wer die Liste in den Server schriebe, sperrte jeden Dienst aus, der
-morgen dazukommt — dieselbe Entscheidung wie bei ``lib/anbieter.ts`` für die
-Postfächer, wo „von Hand eintragen" der Hauptweg ist.
+morgen dazukommt — dieselbe Entscheidung wie bei den Postfächern
+(``services/anbieter.py``), wo „von Hand eintragen" der Hauptweg ist.
 """
 
 from __future__ import annotations

@@ -78,7 +78,6 @@ AUSNAHMEN = {
     # Die Anbieter-Tabellen nennen oeffentliche Maildienste (icloud.com, gmx.de).
     # Das sind keine persoenlichen Angaben, sondern der Zweck der Datei.
     "backend/app/services/anbieter.py",
-    "frontend/src/lib/anbieter.ts",
 }
 
 
