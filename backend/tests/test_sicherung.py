@@ -19,10 +19,12 @@ import pytest
 
 from app.config import get_settings
 from app.services import sicherung
-from conftest import einrichten
+from conftest import EINRICHTUNGSCODE, anmelden, einrichten, zweiten_benutzer_anlegen
 
 PASSWORT = "sehr-geheim-123"
 ARCHIVPASSWORT = "archiv-passwort-1"
+#: Das des Betreibers aus ``conftest.einrichten``; Erstellen und Einspielen verlangen es noch einmal.
+BETREIBERPASSWORT = "sehr-geheim-123"
 
 
 def _inhalt(daten: bytes) -> list[str]:
@@ -33,7 +35,7 @@ def _inhalt(daten: bytes) -> list[str]:
 
 def test_archiv_traegt_datenbank_und_manifest(klient):
     einrichten(klient)
-    antwort = klient.post("/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT})
+    antwort = klient.post("/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT})
     assert antwort.status_code == 200
     assert antwort.headers["content-type"] == "application/zip"
     assert "attachment" in antwort.headers["content-disposition"]
@@ -52,7 +54,7 @@ def test_archiv_ohne_passwort_gibt_es_nicht(klient):
 def test_ohne_anmeldung_kein_archiv(klient):
     einrichten(klient)
     klient.cookies.clear()
-    antwort = klient.post("/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT})
+    antwort = klient.post("/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT})
     assert antwort.status_code == 401
 
 
@@ -60,7 +62,7 @@ def test_rundlauf(klient, db):
     """Sichern, etwas ändern, einspielen — der Stand von vorher ist wieder da."""
     einrichten(klient)
     archiv = klient.post(
-        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     ).content
 
     klient.put("/api/einstellungen", json={"oeffentliche_adresse": "https://danach.example"})
@@ -72,7 +74,7 @@ def test_rundlauf(klient, db):
     antwort = klient.post(
         "/api/sicherung/einspielen",
         files={"datei": ("sicherung.zip", archiv, "application/zip")},
-        data={"passwort": ARCHIVPASSWORT},
+        data={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT},
     )
     assert antwort.status_code == 200, antwort.text
 
@@ -86,13 +88,13 @@ def test_rundlauf(klient, db):
 def test_falsches_passwort_sagt_das_auch(klient):
     einrichten(klient)
     archiv = klient.post(
-        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     ).content
 
     antwort = klient.post(
         "/api/sicherung/einspielen",
         files={"datei": ("sicherung.zip", archiv, "application/zip")},
-        data={"passwort": "ganz-anderes-passwort"},
+        data={"betreiber_passwort": BETREIBERPASSWORT, "passwort": "ganz-anderes-passwort"},
     )
     assert antwort.status_code == 400
     assert "archiv_passwort_falsch" == antwort.json()["detail"]
@@ -103,7 +105,7 @@ def test_keine_zip_datei(klient):
     antwort = klient.post(
         "/api/sicherung/einspielen",
         files={"datei": ("nicht.zip", b"das ist kein zip", "application/zip")},
-        data={"passwort": ARCHIVPASSWORT},
+        data={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT},
     )
     assert antwort.status_code == 400
 
@@ -117,7 +119,7 @@ def test_falscher_schluessel_ersetzt_nichts(klient):
     """
     einrichten(klient)
     archiv = klient.post(
-        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     ).content
 
     # In den Tests kommt der Schlüssel aus der Umgebung, liegt also nicht im
@@ -129,7 +131,7 @@ def test_falscher_schluessel_ersetzt_nichts(klient):
         antwort = klient.post(
             "/api/sicherung/einspielen",
             files={"datei": ("sicherung.zip", archiv, "application/zip")},
-            data={"passwort": ARCHIVPASSWORT},
+            data={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT},
         )
     finally:
         einstellungen.secret_key = vorher
@@ -188,7 +190,7 @@ def test_alles_im_datenverzeichnis_ist_entschieden(klient):
     (einstellungen.data_dir / "ausgang" / "wartet.eml").write_bytes(b"From: a@b.example")
 
     archiv = klient.post(
-        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     ).content
     im_archiv = set(_inhalt(archiv))
 
@@ -236,7 +238,7 @@ def test_ungesendete_post_ist_im_archiv(klient):
     )
 
     archiv = klient.post(
-        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     ).content
 
     assert "ausgang/abc123.eml" in _inhalt(archiv)
@@ -255,7 +257,7 @@ def test_anhaenge_sind_nicht_im_archiv(klient):
     (einstellungen.data_dir / "blobs" / "grosser-anhang").write_bytes(b"x" * 10_000)
 
     archiv = klient.post(
-        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     ).content
     assert not any("blobs" in n for n in _inhalt(archiv))
 
@@ -264,7 +266,7 @@ def test_manifest_nennt_was_fehlt(klient):
     """Wer das Archiv öffnet, soll ohne uns verstehen, was er hat."""
     einrichten(klient)
     archiv = klient.post(
-        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     ).content
 
     with pyzipper.AESZipFile(io.BytesIO(archiv)) as z:
@@ -294,7 +296,7 @@ def test_schluessel_wandert_ins_archiv(klient):
     einstellungen.secret_key = ""  # jetzt kommt er von der Platte
     try:
         archiv = klient.post(
-            "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+            "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
         ).content
         namen = _inhalt(archiv)
 
@@ -327,7 +329,7 @@ def test_hinweis_wenn_der_schluessel_aus_der_umgebung_kommt(klient):
     """
     einrichten(klient)
     archiv = klient.post(
-        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT}
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     ).content
 
     namen = _inhalt(archiv)
@@ -339,11 +341,112 @@ def test_hinweis_wenn_der_schluessel_aus_der_umgebung_kommt(klient):
     assert "NEXMAIL_SECRET_KEY" in text
 
 
+# --- Nur der Betreiber (seit 20.12.2026) ------------------------------------------------------------------------------
+#
+# ⚠️ Bis 0.40.3 verlangten Erstellen, Prüfen und Einspielen unter ``/api/sicherung`` nur eine Anmeldung: Jeder
+# Benutzer bekam die ganze Datenbank samt Schlüssel und konnte eine eigene einspielen, in der er Betreiber ist.
+
+
+def _gewoehnlicher(zweiter_klient, db):
+    _, geheimnis = zweiten_benutzer_anlegen(db)
+    anmelden(zweiter_klient, "zweiter", "auch-geheim-456", geheimnis)
+    return zweiter_klient
+
+
+def test_ein_gewoehnlicher_benutzer_erstellt_keine_sicherung(klient, zweiter_klient, db):
+    einrichten(klient)
+    fremder = _gewoehnlicher(zweiter_klient, db)
+    antwort = fremder.post(
+        "/api/sicherung/erstellen",
+        json={"passwort": ARCHIVPASSWORT, "betreiber_passwort": "auch-geheim-456"},
+    )
+    assert antwort.status_code == 403
+    assert antwort.json()["detail"] == "nur_betreiber"
+    assert "PK" not in antwort.text[:2]
+
+
+@pytest.mark.parametrize("pfad", ["/api/sicherung/pruefen", "/api/sicherung/einspielen"])
+def test_ein_gewoehnlicher_benutzer_prueft_und_spielt_nichts_ein(klient, zweiter_klient, db, pfad):
+    """Mit einem echten Archiv und den richtigen Passwörtern: Es liegt am Recht, nicht an der Eingabe."""
+    einrichten(klient)
+    archiv = klient.post(
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
+    ).content
+    fremder = _gewoehnlicher(zweiter_klient, db)
+    antwort = fremder.post(
+        pfad,
+        files={"datei": ("sicherung.zip", archiv, "application/zip")},
+        data={"passwort": ARCHIVPASSWORT, "betreiber_passwort": "auch-geheim-456"},
+    )
+    assert antwort.status_code == 403
+    assert antwort.json()["detail"] == "nur_betreiber"
+    # Und der zweite ist weiter da und weiter kein Betreiber: nichts wurde eingespielt.
+    ich = fremder.get("/api/auth/ich")
+    assert ich.status_code == 200 and ich.json()["ist_betreiber"] is False
+
+
+@pytest.mark.parametrize("bestaetigung", ["", "falsch-falsch-1"])
+def test_der_betreiber_bestaetigt_erstellen_mit_seinem_passwort(klient, bestaetigung):
+    einrichten(klient)
+    antwort = klient.post(
+        "/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT, "betreiber_passwort": bestaetigung}
+    )
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == {"code": "wrong_password"}
+
+
+def test_der_betreiber_bestaetigt_einspielen_mit_seinem_passwort(klient):
+    einrichten(klient)
+    archiv = klient.post(
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
+    ).content
+    klient.put("/api/einstellungen", json={"oeffentliche_adresse": "https://danach.example"})
+    antwort = klient.post(
+        "/api/sicherung/einspielen",
+        files={"datei": ("sicherung.zip", archiv, "application/zip")},
+        data={"passwort": ARCHIVPASSWORT, "betreiber_passwort": "falsch-falsch-1"},
+    )
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == {"code": "wrong_password"}
+    from app.db import SessionLocal, einstellung_lesen
+
+    with SessionLocal() as frisch:
+        assert einstellung_lesen(frisch, "oeffentliche_adresse") == "https://danach.example"
+
+
+def test_vor_der_einrichtung_geht_das_einspielen_weiter_ohne_anmeldung(klient):
+    """Eine frische Installation: kein Konto, also auch kein Betreiber, nur der Einrichtungscode."""
+    from sqlalchemy import text
+
+    from app.db import Base, engine, init_db
+
+    einrichten(klient)
+    archiv = klient.post(
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
+    ).content
+    # Wie ``conftest.frische_datenbank``: alles leer, als wäre die Installation neu.
+    Base.metadata.drop_all(bind=engine)
+    with engine.begin() as verbindung:
+        verbindung.execute(text("DROP TABLE IF EXISTS nachricht_fts"))
+    init_db()
+    klient.cookies.clear()
+    assert klient.get("/api/setup/status").json()["eingerichtet"] is False
+
+    antwort = klient.post(
+        "/api/sicherung/einspielen-vor-einrichtung",
+        files={"datei": ("sicherung.zip", archiv, "application/zip")},
+        data={"passwort": ARCHIVPASSWORT, "einrichtungscode": EINRICHTUNGSCODE},
+    )
+    assert antwort.status_code == 200, antwort.text
+    anmeldung = klient.post("/api/auth/anmelden", json={"benutzername": "betreiber", "passwort": BETREIBERPASSWORT})
+    assert anmeldung.status_code == 200
+
+
 @pytest.mark.parametrize("pfad", ["/api/sicherung/erstellen", "/api/sicherung/einspielen"])
 def test_beide_wege_wollen_eine_anmeldung(klient, pfad):
     einrichten(klient)
     klient.cookies.clear()
-    assert klient.post(pfad, json={"passwort": ARCHIVPASSWORT}).status_code == 401
+    assert klient.post(pfad, json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}).status_code == 401
 
 
 def test_die_groesse_wird_beim_lesen_gezaehlt_nicht_danach():

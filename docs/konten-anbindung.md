@@ -242,7 +242,8 @@ Die alten Adressen (`/einstellungen/…`, deutsche Namen wie `/settings/postfaec
 
 **Alte Wege, die bleiben:** `/api/apischluessel` (ruft `keys.make/change/revoke`, `switches.change`), `/api/v1`
 (`keys.authenticate` in `deps.api_zugriff`, alte Kennungen, ruhende Schlüssel 401 `second_factor_required`),
-`/api/protokoll`, `/api/sicherung/*`, `/api/benutzer/{id}/betreiber`, `/postausgang` und `/postausgang/probe`,
+`/api/protokoll`, `/api/sicherung/*` (seit 20.12.2026 auch Erstellen, Prüfen und Einspielen nur für den Betreiber, Erstellen,
+Einspielen und das Archiv mit seinem Passwort noch einmal), `/api/benutzer/{id}/betreiber`, `/postausgang` und `/postausgang/probe`,
 `/api/app/1` unverändert. Kein Schlüssel wird neu gehasht; neu ist nur die Spalte `api_schluessel.gesperrt`
 (eine ältere Fassung liest sie nicht, Rückweg im README von schluessel).
 

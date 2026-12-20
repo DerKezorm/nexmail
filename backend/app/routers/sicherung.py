@@ -13,7 +13,10 @@ eine Sicherung hat, will sie auf einer frischen Installation einspielen, und da
 gibt es noch kein Konto. Der Weg schließt zum selben Zeitpunkt wie das Anlegen
 des ersten Kontos: sobald **ein** Benutzer existiert.
 
-Danach führt derselbe Vorgang über die angemeldete Adresse. Zwei Endpunkte für
+Danach führt derselbe Vorgang über die angemeldete Adresse, und die gehört dem
+Betreiber (seit 20.12.2026; bis 0.40.3 genügte dort jede Anmeldung, ein Rest aus
+der Zeit mit einem Benutzer). Erstellen und Einspielen wollen wie die Wege des
+Moduls sein Passwort noch einmal (``betreiber_passwort``). Zwei Endpunkte für
 dieselbe Sache — das ist Absicht: Die Rechte sind verschieden, und ein
 Endpunkt, der „mal so, mal so" prüft, ist der Ort, an dem sich Fehler
 verstecken.
@@ -22,13 +25,14 @@ verstecken.
 from __future__ import annotations
 
 import logging
+from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
 from ..db import hat_benutzer
-from ..deps import AktiveSitzung, AngemeldeterBenutzer, Betreiber, DbSession
+from ..deps import AktiveSitzung, Betreiber, DbSession
 from ..models import Benutzer
 from ..services import sicherung, sicherung_haken, sicherungsliste
 from ..vendor import nexsicherung
@@ -45,8 +49,35 @@ router = APIRouter(prefix="/api/sicherung", tags=["sicherung"])
 MAX_BYTES = 512 * 1024 * 1024
 
 
+def betreiber_fuer_sicherung(request: Request, sitzung: AktiveSitzung, db: DbSession) -> Benutzer:
+    """Nur der Betreiber, und **ohne offene Verbindung der Anfrage**.
+
+    ⚠️ Wiederherstellen tauscht die Datenbank im laufenden Betrieb (restore = "now"). Hielte diese Anfrage noch eine
+    Verbindung auf die Datei, bliebe unter Linux ein Schreiber an einer gelöschten Datei zurück (siehe
+    ``db.datenbank_ersetzen``). Deshalb wird die Sitzung der Anfrage hier geschlossen; das Konto bleibt lesbar
+    (``expire_on_commit=False``)."""
+    person = sitzung.benutzer
+    if not person.ist_betreiber:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="nur_betreiber")
+    request.state.nexmail_angemeldet_um = sitzung.angelegt
+    db.close()
+    return person
+
+
+#: Seit 20.12.2026 auch an den alten Wegen Erstellen, Prüfen und Einspielen (vorher jeder angemeldete Benutzer).
+BetreiberSicherung = Annotated[Benutzer, Depends(betreiber_fuer_sicherung)]
+
+
 class Passwort(BaseModel):
     passwort: str = Field(min_length=8, max_length=200)
+
+
+class Herunterladen(Passwort):
+    """``passwort`` ist das des Archivs; ``betreiber_passwort`` das eigene noch einmal, wie beim Herunterladen über
+    ``/api/server/storage`` (eine gestohlene Sitzung allein trägt keine Sicherung hinaus). Ein Konto ohne Passwort
+    (Anbieter) braucht stattdessen eine frische Anmeldung."""
+
+    betreiber_passwort: str = Field(default="", max_length=200)
 
 
 class Ergebnis(BaseModel):
@@ -138,12 +169,17 @@ def _befund_bauen(roh: dict) -> Befund:
 
 
 @router.post("/erstellen")
-def erstellen(eingabe: Passwort, _: AngemeldeterBenutzer) -> Response:
+def erstellen(eingabe: Herunterladen, request: Request, person: BetreiberSicherung) -> Response:
     """Ein verschlüsseltes Archiv zum Herunterladen.
 
     Kein GET: Das Passwort stünde sonst in der Adresszeile und damit im
     Browserverlauf und in jedem Proxy-Protokoll.
+
+    ⚠️ **Nur der Betreiber, mit seinem Passwort noch einmal** (seit 20.12.2026; vorher jeder angemeldete Benutzer,
+    ein Überbleibsel aus der Zeit mit einem einzigen Benutzer). Das Archiv trägt die Postfächer aller Benutzer und ab
+    Werk den Schlüssel, der ihre Passwörter aufschließt.
     """
+    _bestaetigen(request, person, eingabe.betreiber_passwort)
     try:
         daten = sicherung.archiv(eingabe.passwort)
     except sicherung.SicherungFehler as fehler:
@@ -213,11 +249,12 @@ async def _einspielen(datei: UploadFile, passwort: str, adresse: str | None) -> 
 @router.post("/pruefen", response_model=Befund)
 async def pruefen_angemeldet(
     request: Request,
-    _: AngemeldeterBenutzer,
+    _: BetreiberSicherung,
     datei: UploadFile = File(...),
     passwort: str = Form(...),
 ) -> Befund:
-    """Was das Einspielen täte. **Es wird nichts angefasst.**"""
+    """Was das Einspielen täte. **Es wird nichts angefasst.** Nur der Betreiber (seit 20.12.2026), wie die Probe über
+    ``/api/server/storage``; ohne Passwortbestätigung wie dort."""
     return await _pruefen(request, datei, passwort)
 
 
@@ -254,13 +291,19 @@ async def pruefen_vor_einrichtung(
 
 @router.post("/einspielen", response_model=Ergebnis)
 async def einspielen_angemeldet(
-    _: AngemeldeterBenutzer,
+    request: Request,
+    person: BetreiberSicherung,
     db: DbSession,
     datei: UploadFile = File(...),
     passwort: str = Form(...),
     adresse: str = Form(""),
+    betreiber_passwort: str = Form("", max_length=200),
 ) -> Ergebnis:
     """Eine Sicherung über die bestehende Installation legen.
+
+    ⚠️ **Nur der Betreiber, mit seinem Passwort noch einmal** (seit 20.12.2026, wie das Wiederherstellen über
+    ``/api/server/storage``). Vorher durfte jeder angemeldete Benutzer eine Installation einspielen, in der er selbst
+    Betreiber ist.
 
     ⚠️ Danach sind alle Sitzungen weg — auch die eigene. Die Datenbank, in der
     sie standen, gibt es nicht mehr. Das ist kein Fehler, sondern die Folge,
@@ -276,6 +319,7 @@ async def einspielen_angemeldet(
     nicht die gerade entliehene Verbindung.
     """
     db.close()
+    _bestaetigen(request, person, betreiber_passwort)
     # Seit dem Modul sicherung auch hier: erst der jetzige Stand als Sicherung („vor einer Änderung"), dann das Archiv.
     daten = await _gelesen(datei)
     try:
@@ -390,11 +434,14 @@ def entfernen(name: str, _: Betreiber) -> Response:
 
 
 @router.post("/liste/{name}/archiv")
-def archiv_aus_punkt(name: str, eingabe: Passwort, _: Betreiber) -> Response:
+def archiv_aus_punkt(name: str, eingabe: Herunterladen, request: Request, person: BetreiberSicherung) -> Response:
     """Eine Sicherung als schlankes, verschlüsseltes Archiv herunterladen (der Haken ``download`` des Moduls).
 
     ⚠️ Was hinausgeht, ist **nicht** die Datei aus der Liste: Die Nachrichten bleiben draußen.
+
+    ⚠️ Seit 20.12.2026 mit dem Passwort des Betreibers noch einmal, wie ``/api/server/storage/backups/{name}/download``.
     """
+    _bestaetigen(request, person, eingabe.betreiber_passwort)
     try:
         quelle = nexsicherung.archives.path_of(name)
         datei = nexsicherung.current().hooks.download(quelle, archive_password=eingabe.passwort)
@@ -431,21 +478,6 @@ def zeitplan_setzen(eingabe: Zeitplan, _: Betreiber) -> Zeitplan:
 
 
 # --- Die Wege des Moduls (``/api/server/storage``) ------------------------------------------------------------------
-
-
-def betreiber_fuer_sicherung(request: Request, sitzung: AktiveSitzung, db: DbSession) -> Benutzer:
-    """Nur der Betreiber, und **ohne offene Verbindung der Anfrage**.
-
-    ⚠️ Wiederherstellen tauscht die Datenbank im laufenden Betrieb (restore = "now"). Hielte diese Anfrage noch eine
-    Verbindung auf die Datei, bliebe unter Linux ein Schreiber an einer gelöschten Datei zurück (siehe
-    ``db.datenbank_ersetzen``). Deshalb wird die Sitzung der Anfrage hier geschlossen; das Konto bleibt lesbar
-    (``expire_on_commit=False``)."""
-    person = sitzung.benutzer
-    if not person.ist_betreiber:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="nur_betreiber")
-    request.state.nexmail_angemeldet_um = sitzung.angelegt
-    db.close()
-    return person
 
 
 def _ablehnung(kennung: str) -> dict[str, str]:

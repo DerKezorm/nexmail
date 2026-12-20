@@ -226,6 +226,164 @@ def test_keine_route_wird_mit_fehlenden_abhaengigkeiten_aufgerufen():
     assert not fehler, fehler
 
 
+# --- Betreiber-Sachen -------------------------------------------------------------------------------------------------
+#
+# ⚠️ **Warum der Wächter oben das nicht sieht** (20.12.2026): Er kennt nur zwei Stufen, „irgendeine Sitzung“ und
+# „öffentlich“. ``AngemeldeterBenutzer`` zählt als Schutz, ob die Route einem Benutzer gehört oder der ganzen
+# Installation. So standen Erstellen, Prüfen und Einspielen einer Sicherung unter ``/api/sicherung`` seit 0.1.0 (damals
+# ein einziger Benutzer) für jeden Benutzer offen, während ihr Zwilling ``/api/server/storage`` den Betreiber verlangt.
+# Die Tests unten fragen deshalb wie ein Angreifer: als gewöhnlicher Benutzer, über die echte Route, und werten die
+# Antwort, nicht die Abhängigkeiten (ein Baustein darf seinen Betreiber-Riegel nennen, wie er will).
+
+#: Alles unter diesen Anfängen gehört der Installation, nicht einem Benutzer: nur der Betreiber.
+BETREIBER_BEREICHE = (
+    "/api/server/",
+    "/api/sicherung/",
+    "/api/protokoll",
+    "/api/logs",
+    "/api/benutzer",
+    "/api/oidc/admin/",
+    "/api/connections/admin/",
+    "/api/connections/mcp/admin",
+    "/api/connect/admin",
+    "/api/einstellungen/postausgang",
+    "/api/einstellungen/eigenes-netz",
+    "/api/einstellungen/webhook-mailtext",
+)
+
+#: Alte Wege, die die Oberfläche nicht mehr ruft, die aber am Server hängen, mit ihrem neuen Zwilling aus einem
+#: Baustein. Der alte Weg verlangt dasselbe Recht wie der neue. Ein Text statt eines Zwillings heißt: kein Zwilling,
+#: der Weg steht für sich (mit Grund), und gewöhnliche Benutzer dürfen ihn.
+ALTE_WEGE: dict[tuple[str, str], tuple[str, str] | str] = {
+    ("POST", "/api/sicherung/erstellen"): ("POST", "/api/server/storage/backups/{name}/download"),
+    ("POST", "/api/sicherung/pruefen"): ("POST", "/api/server/storage/backups/{name}/check"),
+    ("POST", "/api/sicherung/einspielen"): ("POST", "/api/server/storage/backups/{name}/restore"),
+    ("GET", "/api/sicherung/liste"): ("GET", "/api/server/storage/backups"),
+    ("POST", "/api/sicherung/liste"): ("POST", "/api/server/storage/backups"),
+    ("DELETE", "/api/sicherung/liste/{name}"): ("DELETE", "/api/server/storage/backups/{name}"),
+    ("POST", "/api/sicherung/liste/{name}/archiv"): ("POST", "/api/server/storage/backups/{name}/download"),
+    ("PUT", "/api/sicherung/zeitplan"): ("PUT", "/api/server/storage/backups/schedule"),
+    ("GET", "/api/apischluessel"): ("GET", "/api/connections/keys"),
+    ("POST", "/api/apischluessel"): ("POST", "/api/connections/keys"),
+    ("PUT", "/api/apischluessel/{schluessel_id}"): ("PATCH", "/api/connections/keys/{key}"),
+    ("DELETE", "/api/apischluessel/{schluessel_id}"): ("DELETE", "/api/connections/keys/{key}"),
+    ("GET", "/api/apischluessel/erlaubt"): "Nur ein Ja oder Nein: ob der Betreiber Schlüssel erlaubt.",
+    ("PUT", "/api/apischluessel/erlaubt"): ("PUT", "/api/connections/interfaces"),
+    ("POST", "/api/app-kopplung"): ("POST", "/api/app-pairing"),
+    ("GET", "/api/app-kopplung/erlaubt"): "Nur ein Ja oder Nein: ob der Betreiber die iPhone-App erlaubt.",
+    ("PUT", "/api/app-kopplung/erlaubt"): ("PUT", "/api/connections/interfaces"),
+    ("GET", "/api/app-kopplung/geraete"): ("GET", "/api/app-devices"),
+    ("GET", "/api/app-kopplung/{kennung}"): ("GET", "/api/app-pairing/{pairing_id}"),
+    ("DELETE", "/api/app-kopplung/{kennung}"): ("DELETE", "/api/app-pairing/{pairing_id}"),
+    ("GET", "/api/ueber"): ("GET", "/api/about/updates"),
+    ("POST", "/api/ueber/pruefen"): ("POST", "/api/about/updates/check"),
+    ("PUT", "/api/ueber/pruefen"): ("PUT", "/api/about/updates"),
+    ("GET", "/api/protokoll"): ("GET", "/api/logs"),
+    ("DELETE", "/api/protokoll"): ("DELETE", "/api/logs"),
+    ("GET", "/api/protokoll/stand"): ("GET", "/api/logs/level"),
+    ("PUT", "/api/protokoll/stufe"): ("PUT", "/api/logs/level"),
+    ("GET", "/api/protokoll/download"): ("GET", "/api/logs/download"),
+    ("GET", "/api/einstellungen/postausgang"): ("GET", "/api/server/mail"),
+    ("PUT", "/api/einstellungen/postausgang"): ("PUT", "/api/server/mail"),
+    ("POST", "/api/einstellungen/postausgang/probe"): ("POST", "/api/server/mail/test"),
+    ("GET", "/api/oidc/admin/anmeldung"): ("GET", "/api/server/sign-in"),
+    ("PUT", "/api/oidc/admin/anmeldung"): ("PUT", "/api/server/sign-in"),
+    ("POST", "/api/auth/ich/wasneu-gesehen"): ("POST", "/api/whats-new/seen"),
+    ("POST", "/api/ki/modelle"): ("POST", "/api/me/ai/models"),
+    ("POST", "/api/benutzer/{benutzer_id}/betreiber"): ("PUT", "/api/benutzer/{benutzer_id}/rolle"),
+}
+
+#: Wo die alten Wege liegen. Eine neue Route darunter muss in ``ALTE_WEGE``, sonst prüft sie niemand.
+ALTE_ANFAENGE = (
+    "/api/sicherung/",
+    "/api/apischluessel",
+    "/api/app-kopplung",
+    "/api/ueber",
+    "/api/protokoll",
+    "/api/einstellungen/postausgang",
+    "/api/oidc/admin/anmeldung",
+    "/api/auth/ich/wasneu-gesehen",
+    "/api/ki/modelle",
+    "/api/benutzer/{benutzer_id}/betreiber",
+)
+
+
+def _routen_unter(anfaenge: tuple[str, ...]) -> list[tuple[str, str]]:
+    return sorted(
+        (methode, r.path)
+        for r in _api_routen()
+        if r.path.startswith(anfaenge)
+        for methode in r.methods - {"HEAD"}
+    )
+
+
+def _fragen(klient, methode: str, pfad: str):
+    """Die Route aufrufen wie ein neugieriger Benutzer: Platzhalter mit ``1``, leerer Rumpf. Der Riegel des
+    Betreibers greift vor der Prüfung des Rumpfs (FastAPI löst die Abhängigkeiten zuerst), also genügt das."""
+    import re
+
+    adresse = re.sub(r"\{[^}]+\}", "1", pfad)
+    if methode in ("POST", "PUT", "PATCH"):
+        return klient.request(methode, adresse, json={})
+    return klient.request(methode, adresse)
+
+
+def _nur_betreiber(antwort) -> bool:
+    """Die Absage „nur der Betreiber“ (``deps.nur_betreiber`` und die Riegel der Bausteine), nicht irgendein 403
+    (die KI kann für einen Benutzer gesperrt sein, das ist etwas anderes)."""
+    if antwort.status_code != 403:
+        return False
+    try:
+        detail = antwort.json().get("detail")
+    except ValueError:
+        return False
+    if isinstance(detail, dict):
+        detail = detail.get("code")
+    return detail == "nur_betreiber"
+
+
+@pytest.fixture
+def gewoehnlicher(klient, zweiter_klient, db):
+    """Der Betreiber richtet ein, der zweite Browser gehört einem gewöhnlichen Benutzer."""
+    einrichten(klient)
+    _, geheimnis = zweiten_benutzer_anlegen(db)
+    anmelden(zweiter_klient, "zweiter", "auch-geheim-456", geheimnis)
+    return zweiter_klient
+
+
+def test_jeder_alte_weg_ist_mit_seinem_zwilling_verzeichnet():
+    """Vollständig in beide Richtungen: kein alter Weg ohne Eintrag, kein Eintrag ohne Route, und jeder Zwilling
+    gibt es wirklich."""
+    vorhanden = set(_routen_unter(("/api",)))
+    alte = {weg for weg in _routen_unter(ALTE_ANFAENGE) if weg[1] not in OEFFENTLICHE_PFADE}
+    assert alte - set(ALTE_WEGE) == set(), "Alte Wege ohne Eintrag in ALTE_WEGE"
+    assert set(ALTE_WEGE) - alte == set(), "Einträge in ALTE_WEGE ohne Route"
+    zwillinge = {z for z in ALTE_WEGE.values() if isinstance(z, tuple)}
+    assert zwillinge - vorhanden == set(), "Zwillinge, die es nicht gibt"
+    assert all(len(z) >= 30 for z in ALTE_WEGE.values() if isinstance(z, str))
+
+
+def test_ein_alter_weg_verlangt_dasselbe_recht_wie_sein_zwilling(gewoehnlicher):
+    """Als gewöhnlicher Benutzer: Sagt der neue Weg „nur der Betreiber“, sagt es der alte auch, und umgekehrt."""
+    abweichend = []
+    for (methode, pfad), zwilling in ALTE_WEGE.items():
+        alt = _nur_betreiber(_fragen(gewoehnlicher, methode, pfad))
+        neu = _nur_betreiber(_fragen(gewoehnlicher, *zwilling)) if isinstance(zwilling, tuple) else False
+        if alt != neu:
+            abweichend.append(f"{methode} {pfad}: nur Betreiber {alt}, Zwilling {zwilling}: {neu}")
+    assert abweichend == []
+
+
+def test_was_der_installation_gehoert_erreicht_nur_der_betreiber(gewoehnlicher):
+    """Jede Route in einem Betreiber-Bereich weist einen gewöhnlichen Benutzer ab, auch eine, die morgen dazukommt.
+    Ausgenommen ist nur, was vor der Einrichtung ohne Konto gehen muss (``OEFFENTLICHE_PFADE``, mit Grund); das
+    antwortet nach der Einrichtung jedem mit 404 (``test_konten_routen.py``)."""
+    wege = [w for w in _routen_unter(BETREIBER_BEREICHE) if w[1] not in OEFFENTLICHE_PFADE]
+    assert len(wege) > 60
+    offen = [f"{m} {p}" for m, p in wege if not _nur_betreiber(_fragen(gewoehnlicher, m, p))]
+    assert offen == []
+
+
 @pytest.mark.parametrize("pfad", ["/openapi.json", "/api/openapi.json", "/docs", "/redoc"])
 def test_keine_schnittstellenbeschreibung_ohne_anmeldung(klient, pfad):
     """FastAPIs eingebaute Beschreibung bleibt aus, auch ohne Anmeldung.

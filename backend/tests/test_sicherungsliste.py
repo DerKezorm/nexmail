@@ -18,6 +18,8 @@ from app.vendor import nexsicherung
 from conftest import anmelden, einrichten, zweiten_benutzer_anlegen
 
 ARCHIVPASSWORT = "archiv-passwort-1"
+#: Das des Betreibers aus ``conftest.einrichten``; das Herunterladen verlangt es noch einmal.
+BETREIBERPASSWORT = "sehr-geheim-123"
 
 
 def test_die_liste_ist_zuerst_leer(klient):
@@ -91,7 +93,7 @@ def test_ueber_die_adresse_kommt_auch_nichts_durch(klient):
         assert klient.delete(f"/api/sicherung/liste/{name}").status_code == 404
         assert (
             klient.post(
-                f"/api/sicherung/liste/{name}/archiv", json={"passwort": ARCHIVPASSWORT}
+                f"/api/sicherung/liste/{name}/archiv", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
             ).status_code
             == 400
         )
@@ -103,11 +105,22 @@ def test_der_download_ist_die_schlanke_fassung(klient):
     name = klient.post("/api/sicherung/liste", json={"kommentar": ""}).json()["name"]
 
     antwort = klient.post(
-        f"/api/sicherung/liste/{name}/archiv", json={"passwort": ARCHIVPASSWORT}
+        f"/api/sicherung/liste/{name}/archiv", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
     )
     assert antwort.status_code == 200, antwort.text
     assert antwort.headers["content-type"] == "application/zip"
     assert name[:-3] in antwort.headers["content-disposition"]
+
+
+def test_der_download_verlangt_das_passwort_des_betreibers(klient):
+    """Seit 20.12.2026 wie ``/api/server/storage/backups/{name}/download``: eine Sitzung allein genügt nicht."""
+    einrichten(klient)
+    name = klient.post("/api/sicherung/liste", json={"kommentar": ""}).json()["name"]
+    antwort = klient.post(
+        f"/api/sicherung/liste/{name}/archiv", json={"betreiber_passwort": "falsch-falsch-1", "passwort": ARCHIVPASSWORT}
+    )
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == {"code": "wrong_password"}
 
 
 def test_nur_der_betreiber_kommt_an_die_liste(klient, db):

@@ -30,6 +30,8 @@ from conftest import einrichten
 from test_konten import _eingabe, _guter_befund
 
 ARCHIVPASSWORT = "archiv-passwort-1"
+#: Das des Betreibers aus ``conftest.einrichten``; Erstellen und Einspielen verlangen es noch einmal.
+BETREIBERPASSWORT = "sehr-geheim-123"
 
 
 @pytest.fixture
@@ -79,7 +81,7 @@ def welt(klient, ohne_netz, db):
 
 
 def _archiv(klient) -> bytes:
-    antwort = klient.post("/api/sicherung/erstellen", json={"passwort": ARCHIVPASSWORT})
+    antwort = klient.post("/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT})
     assert antwort.status_code == 200, antwort.text
     return antwort.content
 
@@ -259,7 +261,7 @@ def test_einspielen_kann_die_neue_adresse_uebernehmen(klient, welt):
     antwort = klient.post(
         "/api/sicherung/einspielen",
         files={"datei": ("s.zip", archiv, "application/zip")},
-        data={"passwort": ARCHIVPASSWORT, "adresse": "https://neu.example"},
+        data={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT, "adresse": "https://neu.example"},
     )
     assert antwort.status_code == 200, antwort.text
 
@@ -278,7 +280,7 @@ def test_ohne_angabe_bleibt_die_adresse_aus_dem_archiv(klient, welt):
     klient.post(
         "/api/sicherung/einspielen",
         files={"datei": ("s.zip", archiv, "application/zip")},
-        data={"passwort": ARCHIVPASSWORT},
+        data={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT},
     )
 
     from app.db import SessionLocal, einstellung_lesen
