@@ -33,6 +33,7 @@ import {
   accountName,
   accountPicture,
   confirmLine,
+  DELETE_DAYS,
   DISPLAY_NAME_MAX,
   FACTOR_RESET_DEFAULTS,
   factorResetParts,
@@ -502,7 +503,11 @@ function Bestaetigen({
           : t('verwaltung.entfernen_ohne_zahlen')}
       </p>,
     )
-    for (const satz of removeLines(APP_CAPS)) zeilen.push(<p key={satz} className="m-0 text-sm">{t(satz)}</p>)
+    /* ⚠️ `account.askRemoveDays` gibt es nur in Mehrzahlformen (`_one`, `_other`): ohne `count` stand der Schlüssel
+       roh im Fenster (20.12.2026). Die Tage sind die des Moduls, wie in nexnotes. */
+    for (const satz of removeLines(APP_CAPS)) {
+      zeilen.push(<p key={satz} className="m-0 text-sm">{t(satz, { count: DELETE_DAYS })}</p>)
+    }
   }
   if (grund === 'account.factorReset') {
     for (const teil of factorResetParts({ passkeys })) {
