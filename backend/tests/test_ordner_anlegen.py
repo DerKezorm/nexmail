@@ -38,7 +38,9 @@ class ServerMitOrdnern(FalscherServer):
         self.pfade.append(pfad)
 
     def subscribe_folder(self, pfad):
-        self.abonniert.append(pfad)
+        # Wie ein echter Server: Ein zweites SUBSCRIBE ändert nichts.
+        if pfad not in self.abonniert:
+            self.abonniert.append(pfad)
 
     def capabilities(self):
         return [b"IMAP4rev1"]
@@ -270,7 +272,9 @@ def test_die_zahl_der_nachrichten_kommt_zurueck(db, welt):
 # --- Umbenennen ------------------------------------------------------------ #
 
 
-def _mit_umbenennen(server: ServerMitOrdnern) -> ServerMitOrdnern:
+def _mit_umbenennen(server: ServerMitOrdnern, abos_mitnehmen: bool = True) -> ServerMitOrdnern:
+    """``abos_mitnehmen=False`` ist Dovecot: ``RENAME`` nimmt die Unterordner
+    mit, die Abonnements bleiben am alten Pfad (gemessen am 20.12.2026)."""
     server.umbenannt = []
 
     def rename_folder(alt, neu):
@@ -281,12 +285,17 @@ def _mit_umbenennen(server: ServerMitOrdnern) -> ServerMitOrdnern:
             (neu + p[len(alt) :]) if p == alt or p.startswith(alt + "/") else p
             for p in server.pfade
         ]
-        server.abonniert = [
-            (neu + p[len(alt) :]) if p == alt or p.startswith(alt + "/") else p
-            for p in server.abonniert
-        ]
+        if abos_mitnehmen:
+            server.abonniert = [
+                (neu + p[len(alt) :]) if p == alt or p.startswith(alt + "/") else p
+                for p in server.abonniert
+            ]
+
+    def unsubscribe_folder(pfad):
+        server.abonniert = [p for p in server.abonniert if p != pfad]
 
     server.rename_folder = rename_folder
+    server.unsubscribe_folder = unsubscribe_folder
     return server
 
 
@@ -325,6 +334,53 @@ def test_unterordner_kommen_beim_umbenennen_mit(db, welt):
     pfade = sorted(o.pfad for o in konto.ordner)
     assert "Zuhause" in pfade
     assert "Zuhause/Rechnungen" in pfade
+
+
+def test_umbenennen_behaelt_die_unterordner_im_blick(db, welt):
+    """⚠️ Bis 20.12.2026 abonnierte nexmail nach dem Umbenennen nur den Ordner
+    selbst; seine Unterordner lagen beim Server weiter, aber nicht abonniert,
+    und verschwanden aus der Seitenleiste. Dovecot nimmt beim ``RENAME`` die
+    Abonnements nicht mit."""
+    server, konto = welt  # noqa: F811
+    _mit_umbenennen(server, abos_mitnehmen=False)
+    haus = ordnerdienst.anlegen(db, konto, "Haus")
+    ordnerdienst.anlegen(db, konto, "Rechnungen", haus)
+    tief = ordnerdienst.anlegen(db, konto, "2026", next(o for o in konto.ordner if o.pfad == "Haus/Rechnungen"))
+    assert tief.pfad == "Haus/Rechnungen/2026"
+
+    ordnerdienst.umbenennen(db, konto, haus, "Wohnung")
+
+    stand = {o.pfad: o.abonniert for o in konto.ordner}
+    assert stand == {"INBOX": True, "Wohnung": True, "Wohnung/Rechnungen": True, "Wohnung/Rechnungen/2026": True}
+    # Die alten Abonnements bleiben nicht als Leichen beim Server stehen.
+    assert sorted(server.abonniert) == ["INBOX", "Wohnung", "Wohnung/Rechnungen", "Wohnung/Rechnungen/2026"]
+
+
+def test_umbenennen_laesst_einen_gleich_beginnenden_nachbarn_in_ruhe(db, welt):
+    """„Haus2“ ist kein Unterordner von „Haus“."""
+    server, konto = welt  # noqa: F811
+    _mit_umbenennen(server, abos_mitnehmen=False)
+    haus = ordnerdienst.anlegen(db, konto, "Haus")
+    ordnerdienst.anlegen(db, konto, "Haus2")
+    ordnerdienst.umbenennen(db, konto, haus, "Wohnung")
+
+    assert sorted(server.abonniert) == ["Haus2", "INBOX", "Wohnung"]
+
+
+def test_umbenennen_laesst_einen_abbestellten_unterordner_abbestellt(db, welt):
+    """Wer einen Unterordner anderswo ausgeblendet hat, bekommt ihn nicht zurück."""
+    server, konto = welt  # noqa: F811
+    _mit_umbenennen(server, abos_mitnehmen=False)
+    haus = ordnerdienst.anlegen(db, konto, "Haus")
+    ordnerdienst.anlegen(db, konto, "Versteckt", haus)
+    server.abonniert.remove("Haus/Versteckt")
+    kontendienst.ordner_uebernehmen(db, konto, ordnerdienst.imapdienst.ordner_lesen(server))
+    db.commit()
+    db.refresh(konto)
+
+    ordnerdienst.umbenennen(db, konto, haus, "Wohnung")
+
+    assert "Wohnung/Versteckt" not in server.abonniert
 
 
 def test_ein_sonderordner_behaelt_seinen_namen(db, welt):

@@ -216,10 +216,27 @@ def umbenennen(db: Session, konto: Konto, ordner: Ordner, name: str) -> Ordner:
                     "ordner_umbenennen_abgewiesen", grund=str(fehler)[:200]
                 ) from fehler
 
-            try:
-                klient.subscribe_folder(neuer_pfad)
-            except Exception as fehler:  # noqa: BLE001
-                logger.info("The renamed folder could not be subscribed: %s", fehler)
+            # ⚠️ **Die Unterordner ziehen mit, ihre Abonnements nicht**
+            # (20.12.2026). ``RENAME`` nimmt bei Dovecot die Kinder mit, das
+            # Abonnement bleibt am alten Pfad. Bis dahin abonnierte nexmail nur
+            # den Ordner selbst; seine Unterordner fielen aus der Seitenleiste.
+            # Umgezogen wird, was vorher abonniert war; die alten Einträge gehen.
+            unter = ordner.pfad + trenner
+            umzug = [(ordner.pfad, neuer_pfad)] + [
+                (o.pfad, neuer_pfad + o.pfad[len(ordner.pfad):])
+                for o in konto.ordner
+                if o.pfad.startswith(unter) and o.abonniert
+            ]
+            for alt, neu in umzug:
+                try:
+                    klient.subscribe_folder(neu)
+                except Exception as fehler:  # noqa: BLE001
+                    logger.info("The renamed folder could not be subscribed: %s", fehler)
+                try:
+                    klient.unsubscribe_folder(alt)
+                except Exception as fehler:  # noqa: BLE001
+                    # Kein Abbruch: Ein Eintrag zu viel schadet nicht, der Pfad gibt es nicht mehr.
+                    logger.info("The old folder name could not be unsubscribed: %s", fehler)
 
             kontendienst.ordner_uebernehmen(db, konto, imapdienst.ordner_lesen(klient))
             db.commit()
