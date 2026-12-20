@@ -213,6 +213,7 @@
     "fehler_anmeldung_abgewiesen": "Der Mailserver hat Benutzername oder Passwort abgewiesen. Bitte das Passwort des Postfachs prüfen.",
     "fehler_anmeldung_oauth_abgewiesen": "Der Anbieter hat die Anmeldung zum Senden abgelehnt. Erlaube beim Anbieter das Senden über SMTP für dieses Konto, oder verbinde das Postfach unter Mein Konto › Sicherheit neu.",
     "fehler_oauth_nicht_angeboten": "Dieser Server bietet keine Anmeldung mit OAuth an. Stimmen Server und Port für den Postausgang?",
+    "fehler_zertifikat_ungueltig": "Das Zertifikat von „{{server}}“ ist nicht gültig oder passt nicht zum Namen des Servers. Stimmt die Adresse? Hat dein eigener Server eine eigene Zertifizierungsstelle, muss der Container sie kennen.",
     "abbrechen": "Versand abbrechen",
     "abbrechen_frage": "Die Nachricht wird nicht gesendet. Ihr Inhalt wird als Entwurf im Postfach abgelegt, es geht also nichts verloren.",
     "als_entwurf": "Als Entwurf ablegen",

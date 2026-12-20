@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import smtplib
+import ssl
 import threading
 from datetime import datetime, timedelta, timezone
 from email import message_from_bytes
@@ -181,7 +182,9 @@ def _antwort_fuers_protokoll(code: int, antwort: bytes | str) -> str:
     return _ADRESSE_IN_ANTWORT.sub(lambda t: adresse_kuerzen(t.group(0)), _antwort_text(code, antwort))
 
 
-def _ablehnung(fehler: Exception, oauth: bool = False) -> tuple[str, dict[str, str], bool] | None:
+def _ablehnung(
+    fehler: Exception, oauth: bool = False, server: str = ""
+) -> tuple[str, dict[str, str], bool] | None:
     """Art, Werte und ob es endgültig ist, für eine Ablehnung des Mailservers.
 
     ⚠️ **5xx ist endgültig, 4xx vorübergehend** (RFC 5321, 4.2.1). Bis
@@ -205,6 +208,9 @@ def _ablehnung(fehler: Exception, oauth: bool = False) -> tuple[str, dict[str, s
         return ("anmeldung_oauth_abgewiesen" if oauth else "anmeldung_abgewiesen"), {}, False
     if isinstance(fehler, Xoauth2NichtAngeboten):
         return "oauth_nicht_angeboten", {}, False
+    if isinstance(fehler, ssl.SSLCertVerificationError):
+        # Behebt der Betreiber (Adresse, Zertifizierungsstelle): nicht endgültig.
+        return "zertifikat_ungueltig", {"server": server}, False
     if isinstance(fehler, (smtplib.SMTPSenderRefused, smtplib.SMTPDataError)):
         code = int(fehler.smtp_code or 0)
         endgueltig = 500 <= code < 600
@@ -404,7 +410,7 @@ def versenden(db: Session, zeile: Ausgang) -> None:
             from . import anmeldewache
 
             anmeldewache.fehler_melden(db, konto, fehler, anmeldewache.SMTP)
-        ablehnung = _ablehnung(fehler, oauth=bool(konto.oauth_zugang_id))
+        ablehnung = _ablehnung(fehler, oauth=bool(konto.oauth_zugang_id), server=konto.smtp_server)
         endgueltig = ablehnung is not None and ablehnung[2]
         zeile.stand = "gescheitert" if endgueltig or zeile.versuche >= MAX_VERSUCHE else "wartet"
         zeile.letzter_fehler = (
@@ -513,9 +519,11 @@ def _xoauth2_anmelden(verbindung, benutzer: str, token: str) -> None:
     ⚠️ **Erst EHLO, dann AUTH (Issue #37).** ``starttls()`` vergisst die
     Begrüßung (RFC 3207), bei SSL auf Port 465 gab es noch keine, und
     ``docmd`` holt sie anders als ``login()`` nicht nach. Bis 0.40.3 ging das
-    AUTH deshalb ohne EHLO hinaus; Microsoft antwortet darauf mit 503, und die
-    galt hier als Erfolg. Der Verbindungstest meldete Erfolg, das Senden
-    scheiterte mit ``530 5.7.57 Client not authenticated``.
+    AUTH deshalb ohne EHLO hinaus. Ein strenger Server lehnt das mit 503 ab,
+    und die galt hier als Erfolg; so erklärt sich das gemeldete Bild (der
+    Verbindungstest meldete Erfolg, das Senden scheiterte mit ``530 5.7.57
+    Client not authenticated``). Nachgestellt mit einem strengen Nachbau
+    (``test_smtp_anmeldung.py``), nicht am Server des Melders.
 
     ⚠️ **Nur 235 ist eine Anmeldung.** ``smtplib.auth`` nimmt auch 503 als
     „schon angemeldet“; auf einer frischen Verbindung heißt 503 aber immer

@@ -213,6 +213,7 @@
     "fehler_anmeldung_abgewiesen": "The mail server rejected the user name or password. Please check the password of the mailbox.",
     "fehler_anmeldung_oauth_abgewiesen": "The provider refused the sign-in for sending. Allow sending over SMTP for this account at the provider, or reconnect the mailbox under My account › Security.",
     "fehler_oauth_nicht_angeboten": "This server does not offer signing in with OAuth. Are the server and port for outgoing mail right?",
+    "fehler_zertifikat_ungueltig": "The certificate of “{{server}}” is not valid or does not match the server's name. Is the address right? If your own server has its own certificate authority, the container has to know it.",
     "abbrechen": "Cancel sending",
     "abbrechen_frage": "The message will not be sent. Its content is kept as a draft in the mailbox, so nothing is lost.",
     "als_entwurf": "Save as draft",

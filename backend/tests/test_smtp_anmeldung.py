@@ -197,6 +197,9 @@ class StrengerSmtp:
                 return
             try:
                 self._bedienen(roh)
+            except (ConnectionResetError, BrokenPipeError):
+                # Der Gegenüber hat aufgelegt (etwa nach TLS-Bytes an einen Klartextserver).
+                pass
             except Exception as fehler:  # noqa: BLE001 - der Test sieht es in ``fehler``
                 self.fehler.append(fehler)
             finally:
@@ -553,6 +556,7 @@ def test_der_verbindungstest_lehnt_ein_ungueltiges_zertifikat_ab(
         )
 
     assert fehler.value.art == imapdienst.Fehlerart.VERSCHLUESSELUNG
+    assert fehler.value.kennung == "zertifikat_ungueltig"
     assert server.abgebrochene_handschlaege(1) == 1
     _kein_auth(server)
 
@@ -574,7 +578,10 @@ def test_senden_geht_nicht_an_ein_ungueltiges_zertifikat(
         senden.versenden(db, zeile)
 
     db.refresh(zeile)
-    assert zeile.stand != "gesendet"
+    assert zeile.stand == "wartet"
+    _, art, werte = senden.fehler_lesen(zeile.letzter_fehler)
+    assert art == "zertifikat_ungueltig"
+    assert werte == {"server": "127.0.0.1"}
     assert server.abgebrochene_handschlaege(1) == 1
     _kein_auth(server)
 
@@ -693,7 +700,9 @@ def test_der_verbindungstest_nennt_den_weg_der_anmeldung(strenger, optionen, tok
     assert "example.org" not in fehler.value.text
 
 
-@pytest.mark.parametrize("art", ["anmeldung_abgewiesen", "anmeldung_oauth_abgewiesen", "oauth_nicht_angeboten"])
+@pytest.mark.parametrize(
+    "art", ["anmeldung_abgewiesen", "anmeldung_oauth_abgewiesen", "oauth_nicht_angeboten", "zertifikat_ungueltig"]
+)
 def test_jede_art_der_anmeldung_hat_ihren_satz_in_der_oberflaeche(art):
     """Die Oberfläche setzt ``ausgang.fehler_<art>`` zusammen; fehlt der
     Schlüssel, stünde dort nur der englische Satz des Servers."""
@@ -702,3 +711,36 @@ def test_jede_art_der_anmeldung_hat_ihren_satz_in_der_oberflaeche(art):
         katalog = json.loads((ordner / f"{sprache}.json").read_text(encoding="utf-8"))
         assert katalog["ausgang"].get(f"fehler_{art}"), (sprache, art)
     assert art in imapdienst.SAETZE
+
+
+# --- Ein abgelehntes Zertifikat ist kein vertauschter Port ------------------ #
+
+
+@pytest.mark.parametrize("welches", ["fremdes_zertifikat", "falscher_name"])
+def test_imap_nennt_ein_ungueltiges_zertifikat(strenger, request, welches):
+    """Für den Handschlag reicht ein TLS-Server; IMAP spricht danach niemand."""
+    server = strenger(mit_zertifikat=request.getfixturevalue(welches), sicherheit="ssl")
+
+    with pytest.raises(imapdienst.Verbindungsfehler) as fehler:
+        imapdienst.verbinden("127.0.0.1", server.port, "ssl", "kim@example.org", "richtig")
+
+    assert fehler.value.art == imapdienst.Fehlerart.VERSCHLUESSELUNG
+    assert fehler.value.kennung == "zertifikat_ungueltig"
+    assert fehler.value.werte == {"server": "127.0.0.1"}
+    assert server.abgebrochene_handschlaege(1) == 1
+
+
+@pytest.mark.parametrize("weg", ["smtp", "imap"])
+def test_ein_klartextserver_auf_dem_ssl_port_behaelt_den_alten_satz(strenger, weg):
+    """Kein Zertifikatsfehler, sondern vertauschte Verschlüsselung."""
+    server = strenger(sicherheit="starttls", benutzer="kim@example.org", passwort="richtig")
+
+    with pytest.raises(imapdienst.Verbindungsfehler) as fehler:
+        if weg == "smtp":
+            imapdienst.smtp_pruefen("127.0.0.1", server.port, "ssl", "kim@example.org", "richtig")
+        else:
+            imapdienst.verbinden("127.0.0.1", server.port, "ssl", "kim@example.org", "richtig")
+
+    assert fehler.value.art == imapdienst.Fehlerart.VERSCHLUESSELUNG
+    assert fehler.value.kennung == "verschluesselung"
+    _kein_auth(server)

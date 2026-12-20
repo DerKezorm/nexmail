@@ -470,6 +470,12 @@ normal Apple password is refused, and iCloud reports that with the same message
 it uses for a typo. nexmail says so in the connection test, so you do not spend
 ten minutes doubting your password.
 
+nexmail checks the certificate of every mail server, for IMAP and for SMTP on
+both ports 587 and 465. If your own server uses a certificate from your own
+certificate authority, mount a file into the container that holds it together
+with the usual authorities (such as a copy of `/etc/ssl/certs/ca-certificates.crt`
+with yours appended) and point `SSL_CERT_FILE` at that file.
+
 **One connection per mailbox, kept warm while you work.** After a click that
 talks to your mail server (open, move, delete, mark), nexmail keeps that one
 connection signed in for `NEXMAIL_IMAP_WARM_SEKUNDEN` (default 60), so the next

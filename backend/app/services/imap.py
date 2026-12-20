@@ -161,6 +161,12 @@ SAETZE: dict[str, dict[str, str]] = {
         "en": "Something answers on port {port}, but not with the expected "
         "encryption. Usually SSL/TLS and STARTTLS are swapped.",
     },
+    "zertifikat_ungueltig": {
+        "de": "Das Zertifikat von „{server}“ ist nicht gültig oder passt nicht zum Namen des Servers. Stimmt die "
+        "Adresse? Hat dein eigener Server eine eigene Zertifizierungsstelle, muss der Container sie kennen.",
+        "en": "The certificate of “{server}” is not valid or does not match the server's name. Is the address "
+        "right? If your own server has its own certificate authority, the container has to know it.",
+    },
     "keine_antwort": {
         "de": "„{server}“ antwortet auf Port {port} nicht. Blockiert eine "
         "Firewall, oder ist der Port ein anderer?",
@@ -290,6 +296,12 @@ def _deuten(fehler: Exception, server: str, port: int) -> Verbindungsfehler:
 
     if isinstance(fehler, socket.gaierror):
         return Verbindungsfehler(Fehlerart.NICHT_ERREICHBAR, "server_unbekannt", roh, werte={"server": server})
+    # ⚠️ Ein abgelehntes Zertifikat ist kein vertauschter Port (seit 20.12.2026,
+    # als SMTP auf 465 zu prüfen begann). Erkannt an der Ausnahme, nie am Text.
+    if isinstance(fehler, ssl.SSLCertVerificationError):
+        return Verbindungsfehler(
+            Fehlerart.VERSCHLUESSELUNG, "zertifikat_ungueltig", roh, werte={"server": server}
+        )
     if isinstance(fehler, ssl.SSLError):
         return Verbindungsfehler(Fehlerart.VERSCHLUESSELUNG, "verschluesselung", roh, werte={"port": port})
     if isinstance(fehler, (socket.timeout, TimeoutError)):
