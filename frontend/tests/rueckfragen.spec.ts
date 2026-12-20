@@ -176,6 +176,10 @@ test('Postfach entfernen nennt, was mitgeht; Abbrechen lässt es stehen, Bestät
   await expect(kachel).toHaveCount(1)
   const frage = page.getByRole('dialog').filter({ hasText: 'Aus nexmail verschwinden damit' })
 
+  const entfernt: string[] = []
+  page.on('request', (r) => {
+    if (r.method() === 'DELETE' && r.url().includes('/api/konten/')) entfernt.push(r.url())
+  })
   await kachel.getByRole('button', { name: 'Entfernen' }).click()
   await expect(frage).toBeVisible()
   await expect(frage).toContainText(`Postfach „${konto.anzeigename}“ entfernen?`)
@@ -187,6 +191,7 @@ test('Postfach entfernen nennt, was mitgeht; Abbrechen lässt es stehen, Bestät
 
   await frage.getByRole('button', { name: 'Abbrechen' }).click()
   await expect(frage).toHaveCount(0)
+  expect(entfernt, 'Abbrechen hat trotzdem entfernt.').toEqual([])
   expect((await konten(page)).map((k) => k.id), 'Nach „Abbrechen“ fehlt das Postfach am Server.').toContain(konto.id)
   await expect(kachel).toHaveCount(1)
 
