@@ -403,6 +403,26 @@ It prints a link that sets a new password, once, valid for a day.
 The full compose file with every option and the reasoning behind each one is
 [`docker-compose.yml`](docker-compose.yml) in this repository.
 
+### Updating from 0.40 or earlier
+
+The first start after this update rebuilds the database once, so that a new
+message, folder or contact never gets the id of a deleted one. Every row,
+index and the search index stay as they are. How long it takes depends on the
+size: about 5 seconds for 50,000 messages, about a minute for 500,000 on a
+fast disk. It needs free space of about two and a half times the database
+next to it, and the file stays about the size of the message table larger,
+space nexmail reuses for new mail. An automatic backup is taken first; taking
+a restore point of your own before the update is still a good idea.
+
+With too little free space, or when the rebuild would take longer than five
+minutes, nexmail starts as before and says so in its log with the numbers.
+To rebuild then, set `NEXMAIL_KENNUNGEN_UMBAUEN=true` for one start, give that
+start the time (past ten minutes Docker shows it as unhealthy until it is
+done, so pause anything that restarts unhealthy containers), and remove the
+variable again. If a rebuild is interrupted twice or fails, nexmail starts
+with the old tables and leaves the rebuild to the variable or the next
+version.
+
 ### Your mailbox credentials
 
 nexmail asks for them **in its own interface and nowhere else**. You add
