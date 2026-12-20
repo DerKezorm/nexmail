@@ -162,9 +162,15 @@ export function anzeigename(p: Person): string {
 
 /** Zwei Buchstaben fuer den Kreis vor der Nachricht. */
 export function initialen(p: Person): string {
+  /* ⚠️ **Nach Zeichen zählen, nicht nach UTF-16-Einheiten, und nur Teile, die
+     mit Buchstabe oder Ziffer beginnen** (20.12.2026). „Kai 🚴 Reuter“ ergab
+     „K“ plus eine halbe Emoji-Hälfte, gezeichnet als „K�“. */
   const quelle = p.name || p.adresse
-  const teile = quelle.split(/[\s.@_-]+/).filter(Boolean)
+  const teile = quelle
+    .split(/[\s.@_-]+/)
+    .map((teil) => Array.from(teil.replace(/^[^\p{L}\p{N}]+/u, '')))
+    .filter((zeichen) => zeichen.length > 0)
   if (teile.length === 0) return '?'
-  if (teile.length === 1) return teile[0]!.slice(0, 2).toUpperCase()
+  if (teile.length === 1) return teile[0]!.slice(0, 2).join('').toUpperCase()
   return (teile[0]![0]! + teile[1]![0]!).toUpperCase()
 }
