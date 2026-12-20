@@ -564,7 +564,12 @@ def stand_lesen(klient, pfad: str) -> dict[bytes, int] | None:
         stand = {bytes(k): int(v) for k, v in roh.items()}
     except (TypeError, ValueError):
         return None
-    return stand if b"HIGHESTMODSEQ" in stand and b"UIDVALIDITY" in stand else None
+    # ⚠️ **0 ist kein Stand** (RFC 7162, 3.1.2.1): So meldet ein Server einen
+    # Ordner ohne dauerhafte Mod-Sequenzen, und ein Fähnchen vom Telefon hebt
+    # ihn nicht. Dann bleiben nur die Zahlen, und die übersähen es.
+    if stand.get(b"HIGHESTMODSEQ", 0) <= 0 or b"UIDVALIDITY" not in stand:
+        return None
+    return stand
 
 
 def unveraendert_seit_abgleich(ordner: Ordner, stand: dict[bytes, int] | None) -> bool:

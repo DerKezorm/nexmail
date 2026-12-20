@@ -479,6 +479,14 @@ def test_ohne_condstore_gleicht_der_takt_jedes_mal_ab(db, konto, modseq):
     assert "STATUS" not in modseq.befehle
 
 
+def test_highestmodseq_null_ist_kein_beweis(db, konto, modseq):
+    """RFC 7162: 0 heißt, der Ordner hat keine dauerhaften Mod-Sequenzen; ein Fähnchen hebt ihn nicht."""
+    modseq.modseq = 0
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert _inbox_geoeffnet(modseq) == 2
+
+
 def test_eine_falsche_zahl_hier_gleicht_trotzdem_ab(db, konto, modseq):
     """Der Server änderte nichts, aber hier steht etwas anderes (ein ``STORE`` ging schief)."""
     zeile = db.query(Nachricht).filter_by(betreff="Eins").one()
