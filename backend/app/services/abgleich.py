@@ -566,11 +566,10 @@ def stand_lesen(klient, pfad: str) -> dict[bytes, int] | None:
         if not imapdienst.status_verlaesslich(klient, pfad):
             return None
         roh = klient.folder_status(pfad, STAND_FELDER)
-    except imapdienst.imaplib.IMAP4.abort:
-        # Die Leitung ist hin: Das muss der Abgleich selbst merken, nicht
-        # ein stiller Vorab-Blick.
-        raise
     except Exception as fehler:  # noqa: BLE001 - dann eben der volle Abgleich
+        # Auch ein Abriss (``IMAP4.abort``): Dann merkt es der Abgleich des
+        # Ordners gleich selbst und heilt wie bei jedem Abriss, statt dass die
+        # Runde mit der rohen Ausnahme endet.
         logger.debug("STATUS with HIGHESTMODSEQ of %s failed: %s", pfad, fehler)
         return None
     try:

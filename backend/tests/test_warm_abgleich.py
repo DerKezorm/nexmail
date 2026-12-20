@@ -270,6 +270,15 @@ def _einmal_tot(welt, monkeypatch, befehl="list_folders"):
     monkeypatch.setattr(welt, befehl, tot)
 
 
+def test_ein_abriss_beim_vorab_status_heilt_wie_jeder_abriss(db, konto, welt, monkeypatch):
+    """Kein roher ``abort`` aus der Runde: Der Abgleich des Ordners merkt es selbst."""
+    welt.einwerfen("INBOX", 2, "Zwei")
+    welt.aendern()
+    _einmal_tot(welt, monkeypatch, "folder_status")
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert _da(db, "Zwei") == 1
+
+
 def test_ein_gescheiterter_neuaufbau_zaehlt_als_gescheiterte_anmeldung(db, konto, welt, monkeypatch, caplog):
     _mensch_oeffnet(db, konto)
     server = anmeldewache._servername(konto, anmeldewache.IMAP)  # noqa: SLF001
