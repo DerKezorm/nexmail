@@ -328,6 +328,32 @@ def _kontakt_umbauen() -> bool:
     return True
 
 
+def _aufgabe_umbauen(schon_gesichert: bool) -> bool:
+    """Die Eindeutigkeit ``uq_aufgabe_mail`` aus der Tabelle in einen Teilindex heben (20.12.2026).
+
+    Bis 0.40.3 stand sie als ``UNIQUE (benutzer_id, message_id)`` in der Tabelle; eine zweite Aufgabe aus einer Mail
+    ohne ``Message-ID`` scheiterte daran. Eine Tabelle ohne ``AUTOINCREMENT`` baut ``umbau.nachruesten`` ohnehin
+    aus dem Modell neu und nimmt die Bedingung dabei mit; hier bleibt nur der Rest: eine Tabelle, die schon
+    ``AUTOINCREMENT`` traegt (eine Vorabfassung) oder die der Umbau ausgelassen hat, aber trotzdem noch die alte
+    Bedingung. Dieselbe Erkennung wie bei ``_kontakt_umbauen``: am ``CREATE TABLE``, nicht an einer Marke.
+    """
+    from . import umbau
+    from .models import Aufgabe
+
+    with engine.connect() as verbindung:
+        anlage = verbindung.execute(
+            text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'aufgabe'")
+        ).scalar()
+    if not anlage or "UQ_AUFGABE_MAIL" not in anlage.upper() or "AUTOINCREMENT" not in anlage.upper():
+        # Ohne ``AUTOINCREMENT`` entscheidet ``umbau`` (mit seinem Vermerk, seinen Versuchen, seiner Sicherung).
+        return False
+    logger.info("Rebuilding table aufgabe: tasks from messages without a Message-ID ...")
+    if not schon_gesichert:
+        _sichern()
+    umbau._umbauen(Aufgabe.__table__)  # noqa: SLF001 - derselbe Weg wie beim Umbau der Kennungen
+    return True
+
+
 def _vorgabe_als_sql(spalte) -> str:
     """Der Vorgabewert einer Spalte als SQL-Literal, fuer ein rohes INSERT."""
     vorgabe = spalte.default.arg if spalte.default is not None else None
@@ -390,6 +416,12 @@ def init_db() -> None:
         umgebaut = []
     if umgebaut:
         logger.info("Schema updated, ids are never given out twice in: %s", ", ".join(umgebaut))
+        gesichert = True
+    try:
+        if _aufgabe_umbauen(gesichert):
+            logger.info("Schema updated, table aufgabe rebuilt (tasks from messages without a Message-ID).")
+    except Exception:  # noqa: BLE001
+        logger.exception("Rebuilding table aufgabe failed; nexmail starts with the table as it is.")
 
     # ⚠️ **Nach den Spalten.** Ein Index kann auf einer Spalte stehen,
     # die es eine Zeile weiter oben noch nicht gab.

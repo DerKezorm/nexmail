@@ -146,22 +146,33 @@ def alle(
     return heraus
 
 
+def vorhandene(db: Session, benutzer: Benutzer, nachricht: Nachricht) -> Aufgabe | None:
+    """Die Aufgabe, die es zu dieser Mail schon gibt, auch eine versteckte oder nur gesendete.
+
+    ⚠️ **Ohne ``Message-ID`` zaehlt die Zeile** (20.12.2026). Sonst sah jede
+    Mail ohne Kennung aus wie jede andere ohne: Die zweite Aufgabe daraus
+    scheiterte an der Eindeutigkeit, und dieselbe Mail zweimal gab ein Doppel.
+    Zieht eine solche Mail um, findet die Zeile sie nicht mehr; dann entsteht
+    eine zweite Aufgabe, wie es ohne bestaendige Kennung nicht anders geht.
+    """
+    abfrage = select(Aufgabe).where(Aufgabe.benutzer_id == benutzer.id)
+    if nachricht.message_id:
+        abfrage = abfrage.where(Aufgabe.message_id == nachricht.message_id)
+    else:
+        abfrage = abfrage.where(Aufgabe.message_id == "", Aufgabe.nachricht_id == nachricht.id)
+    return db.execute(abfrage.order_by(Aufgabe.id)).scalars().first()
+
+
 def anlegen(db: Session, benutzer: Benutzer, nachricht_id: int) -> Aufgabe:
     nachricht = db.get(Nachricht, nachricht_id)
     if nachricht is None or nachricht.benutzer_id != benutzer.id:
         raise AufgabenFehler("nachricht_unbekannt")
 
-    if nachricht.message_id:
-        schon = db.execute(
-            select(Aufgabe).where(
-                Aufgabe.benutzer_id == benutzer.id,
-                Aufgabe.message_id == nachricht.message_id,
-            )
-        ).scalars().first()
-        if schon is not None:
-            # ⚠️ Kein Fehler. Zweimal „zu Aufgabe machen" ist ein Verklicken,
-            # keine Ausnahme — und eine Fehlermeldung dafuer waere Schikane.
-            return schon
+    schon = vorhandene(db, benutzer, nachricht)
+    if schon is not None:
+        # ⚠️ Kein Fehler. Zweimal „zu Aufgabe machen" ist ein Verklicken,
+        # keine Ausnahme — und eine Fehlermeldung dafuer waere Schikane.
+        return schon
 
     # Neue Aufgaben kommen nach oben: Was man gerade vorgemerkt hat, ist das,
     # woran man denkt.

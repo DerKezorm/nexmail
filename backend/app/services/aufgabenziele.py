@@ -600,13 +600,8 @@ def _beschreibung(nachricht: Nachricht, link: str) -> str:
 
 
 def _vorhanden(db: Session, person: Benutzer, nachricht: Nachricht) -> Aufgabe | None:
-    if not nachricht.message_id:
-        return None
-    return db.scalars(
-        select(Aufgabe).where(
-            Aufgabe.benutzer_id == person.id, Aufgabe.message_id == nachricht.message_id
-        )
-    ).first()
+    # ⚠️ Auch ohne ``Message-ID`` (20.12.2026): sonst ging dieselbe Mail zweimal hinaus.
+    return aufgaben.vorhandene(db, person, nachricht)
 
 
 def _als_zeitpunkt(tag: date | None) -> datetime | None:

@@ -248,3 +248,54 @@ def test_faelligkeit_kommt_zurueck(klient, welt):
     antwort = klient.patch(f"/api/aufgaben/{a['id']}", json={"faellig": wann, "faellig_setzen": True})
     assert antwort.status_code == 200
     assert antwort.json()["faellig"] is not None
+
+
+# --- Mails ohne Message-ID ---------------------------------------------------- #
+#
+# ⚠️ Es gibt sie (Systemmails, alte Server, kaputte Absender). Bis zum 20.12.2026
+# gab die zweite davon beim „Zu Aufgabe machen" 500: Die Eindeutigkeit ueber
+# ``(benutzer_id, message_id)`` sah zweimal die leere Kennung.
+
+
+@pytest.fixture
+def ohne_kennung(welt, db):
+    """Zwei Mails ohne ``Message-ID`` im Posteingang der Welt."""
+    konto_id, posteingang, _ = welt
+    ids = []
+    for n in range(2):
+        m = Nachricht(
+            benutzer_id=posteingang.konto.benutzer_id,
+            konto_id=konto_id,
+            ordner_id=posteingang.id,
+            uid=200 + n,
+            message_id="",
+            betreff=f"Ohne Kennung {n}",
+            von_adresse="system@example.org",
+            datum=datetime(2026, 9, 2, 12, n, tzinfo=timezone.utc),
+        )
+        db.add(m)
+        db.flush()
+        ids.append(m.id)
+    db.commit()
+    return ids
+
+
+def test_zwei_mails_ohne_message_id_geben_zwei_aufgaben(klient, ohne_kennung):
+    erste = klient.post("/api/aufgaben", json={"nachricht_id": ohne_kennung[0]})
+    zweite = klient.post("/api/aufgaben", json={"nachricht_id": ohne_kennung[1]})
+
+    assert erste.status_code == 201, erste.text
+    assert zweite.status_code == 201, zweite.text
+    assert erste.json()["id"] != zweite.json()["id"]
+    assert sorted(z["betreff"] for z in klient.get("/api/aufgaben").json()) == ["Ohne Kennung 0", "Ohne Kennung 1"]
+
+
+def test_dieselbe_mail_ohne_message_id_zweimal_gibt_eine_aufgabe(klient, ohne_kennung):
+    erste = klient.post("/api/aufgaben", json={"nachricht_id": ohne_kennung[0]})
+    zweite = klient.post("/api/aufgaben", json={"nachricht_id": ohne_kennung[0]})
+
+    assert erste.status_code == 201, erste.text
+    assert zweite.status_code in (200, 201), zweite.text
+    assert erste.json()["id"] == zweite.json()["id"]
+    assert len(klient.get("/api/aufgaben").json()) == 1
+

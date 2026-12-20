@@ -367,7 +367,9 @@ def test_ein_bestand_von_0403_wird_beim_start_umgebaut_und_behaelt_alles():
     nachher = _stand()
     assert nachher["suche"] == vorher["suche"]
     assert nachher["ausloeser"] == vorher["ausloeser"]
-    assert nachher["indizes"] == vorher["indizes"]
+    # Dazu kommt genau der Teilindex, der die alte Tabellenbedingung der Aufgaben ersetzt (20.12.2026).
+    assert {n: q for n, q in nachher["indizes"].items() if n != "uq_aufgabe_mail"} == vorher["indizes"]
+    assert "uq_aufgabe_mail" in nachher["indizes"]
     for schluessel, zeilen in vorher.items():
         # Einstellungen und den Datenschluessel schreibt jeder erste Start.
         if schluessel.startswith("zeilen:") and schluessel not in ("zeilen:einstellung", "zeilen:geheimnis"):
@@ -944,3 +946,74 @@ def test_reicht_der_platz_nur_fuer_die_kleinen_tabellen_werden_die_umgebaut(monk
     monkeypatch.undo()
     init_db()
     assert _ohne_autoincrement_in_sqlite() == []
+
+
+# --- Aufgaben aus Mails ohne Message-ID (20.12.2026) ------------------------ #
+#
+# ⚠️ Bis 0.40.3 stand ``UNIQUE (benutzer_id, message_id)`` in der Tabelle; die zweite Aufgabe aus einer Mail ohne
+# Kennung gab 500. Seitdem ein Teilindex; der Bestand muss ihn beim Start bekommen.
+
+
+def _zwei_aufgaben_ohne_kennung() -> None:
+    from app.models import Aufgabe
+
+    with SessionLocal() as db:
+        person_id = db.execute(text("SELECT id FROM benutzer")).scalar()
+        db.add_all([
+            Aufgabe(benutzer_id=person_id, nachricht_id=1, message_id=""),
+            Aufgabe(benutzer_id=person_id, nachricht_id=2, message_id=""),
+        ])
+        db.commit()
+
+
+def test_ein_bestand_von_0403_nimmt_danach_zwei_aufgaben_ohne_message_id():
+    _bestand_von_0403()
+    assert "UQ_AUFGABE_MAIL" in _anlage("aufgabe").upper()
+
+    init_db()
+
+    assert "UQ_AUFGABE_MAIL" not in _anlage("aufgabe").upper()
+    assert "uq_aufgabe_mail" in _indizes("aufgabe")
+    _zwei_aufgaben_ohne_kennung()
+    with SessionLocal() as db:
+        # Die alte Aufgabe mit Kennung bleibt, und die Eindeutigkeit gilt fuer Kennungen weiter.
+        person_id = db.execute(text("SELECT id FROM benutzer")).scalar()
+        assert db.execute(text("SELECT count(*) FROM aufgabe")).scalar() == 3
+        from app.models import Aufgabe
+
+        db.add(Aufgabe(benutzer_id=person_id, nachricht_id=7, message_id="<m7@example.org>"))
+        with pytest.raises(IntegrityError):
+            db.commit()
+
+
+def test_eine_aufgabentabelle_mit_autoincrement_und_alter_bedingung_wird_auch_umgebaut():
+    """Eine Vorabfassung: ``AUTOINCREMENT`` schon da, die Tabellenbedingung noch. ``umbau`` sieht sie nicht an."""
+    _bestand_von_0403()
+    init_db()
+    alt = _alte_anlage("aufgabe").replace("id INTEGER NOT NULL,", "id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,", 1)
+    alt = alt.replace("PRIMARY KEY (id), ", "", 1)
+    assert "AUTOINCREMENT" in alt and "PRIMARY KEY (id)" not in alt
+    engine.dispose()
+    roh = sqlite3.connect(_einstellungen.db_path)
+    try:
+        zeilen = roh.execute("SELECT id, benutzer_id, message_id FROM aufgabe").fetchall()
+        roh.execute("DROP TABLE aufgabe")
+        roh.execute(alt)
+        for kennung, person_id, message_id in zeilen:
+            roh.execute(
+                "INSERT INTO aufgabe (id, benutzer_id, konto_id, message_id, betreff, von_name, von_adresse, "
+                "reihenfolge, angelegt, fern_art, fern_id, fern_url, fern_liste, fern_geloescht, nur_gesendet) "
+                "VALUES (?, ?, '', ?, '', '', '', 0, '2026-12-01 00:00:00', '', '', '', '', 0, 0)",
+                (kennung, person_id, message_id),
+            )
+        roh.commit()
+    finally:
+        roh.close()
+    assert "UQ_AUFGABE_MAIL" in _anlage("aufgabe").upper()
+
+    init_db()
+
+    assert "UQ_AUFGABE_MAIL" not in _anlage("aufgabe").upper()
+    assert "AUTOINCREMENT" in _anlage("aufgabe").upper()
+    _zwei_aufgaben_ohne_kennung()
+    init_db()  # ein zweiter Start baut nichts mehr um

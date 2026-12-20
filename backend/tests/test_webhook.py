@@ -527,3 +527,29 @@ def test_der_generische_weg_nimmt_keinen_webhook(klient, welt, empfaenger):  # n
     antwort = klient.post("/api/aufgabenziele", json={"art": "webhook", "zugang": ADRESSE})
     assert antwort.json()["detail"] == "aufgabenart_unbekannt"
     assert empfaenger.aufrufe == []
+
+
+def test_mails_ohne_message_id_gehen_je_einmal_hinaus(klient, verbunden, welt, empfaenger, db):  # noqa: F811
+    """Zwei Mails ohne ``Message-ID``: zwei Aufgaben; dieselbe zweimal: einmal gesendet (wie mit Kennung)."""
+    konto_id, posteingang, _ = welt
+    ids = []
+    for n in range(2):
+        m = Nachricht(
+            benutzer_id=posteingang.konto.benutzer_id, konto_id=konto_id, ordner_id=posteingang.id,
+            uid=300 + n, message_id="", betreff=f"Ohne Kennung {n}", von_adresse="system@example.org",
+            datum=datetime(2026, 9, 3, 12, n, tzinfo=timezone.utc),
+        )
+        db.add(m)
+        db.flush()
+        ids.append(m.id)
+    db.commit()
+
+    erste = _anlegen(klient, ids[0], _ziel(verbunden))
+    zweite = _anlegen(klient, ids[1], _ziel(verbunden))
+    nochmal = _anlegen(klient, ids[0], _ziel(verbunden))
+
+    assert (erste.status_code, zweite.status_code, nochmal.status_code) == (200, 200, 200), zweite.text
+    assert erste.json()["aufgabe"]["id"] != zweite.json()["aufgabe"]["id"]
+    assert nochmal.json()["aufgabe"]["id"] == erste.json()["aufgabe"]["id"]
+    assert nochmal.json()["neu"] is False
+    assert len(empfaenger.rumpfe("task.created")) == 2

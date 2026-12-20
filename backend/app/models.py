@@ -1605,7 +1605,20 @@ class Aufgabe(Base):
         # ⚠️ Dieselbe Mail nicht zweimal in der Liste. Ohne das entstehen
         # Doppel, sobald jemand den Menuepunkt zweimal trifft — und abhaken
         # muss man dann beide.
-        UniqueConstraint("benutzer_id", "message_id", name="uq_aufgabe_mail"),
+        #
+        # ⚠️ **Ein Teilindex, keine Tabellenbedingung** (20.12.2026), wie bei
+        # ``kontakt``: Mails ohne ``Message-ID`` gibt es, und die alte
+        # ``UNIQUE (benutzer_id, message_id)`` liess je Benutzer genau EINE
+        # Aufgabe aus einer solchen zu; die zweite gab 500. Dieselbe Mail ohne
+        # Kennung erkennt ``aufgaben.vorhandene`` an der Zeile. Bestehende
+        # Tabellen hebt der Umbau beim Start (``umbau``, ``db._aufgabe_umbauen``).
+        Index(
+            "uq_aufgabe_mail",
+            "benutzer_id",
+            "message_id",
+            unique=True,
+            sqlite_where=text("message_id <> ''"),
+        ),
     )
 
 
