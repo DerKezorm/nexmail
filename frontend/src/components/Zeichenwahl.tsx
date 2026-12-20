@@ -3,6 +3,10 @@
  * ⚠️ **Vorne steht jeweils die Vorgabe:** „Automatisch“ (die sechs geprüften
  * Postfachfarben, die nexmail selbst vergibt) und „Kein Symbol“ (dann bleibt
  * der Punkt). Wer nichts wählt, sieht nexmail wie bisher.
+ *
+ * Die Namen der Symbole kommen wie in nextasks aus dem Katalog (`konto.symbolname`,
+ * übernommen aus nextasks `look.icons`); bis 20.12.2026 stand der englische
+ * Lucide-Name als `aria-label` auch in der deutschen Oberfläche.
  */
 import { createElement, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -125,8 +129,8 @@ export function Zeichenwahl({ farbe, farbton, symbol, aufFarbton, aufSymbol }: P
               key={s.name}
               type="button"
               aria-pressed={symbol === s.name}
-              aria-label={s.name}
-              title={s.name}
+              aria-label={t(`konto.symbolname.${s.name}`, { defaultValue: s.name })}
+              title={t(`konto.symbolname.${s.name}`, { defaultValue: s.name })}
               onClick={() => aufSymbol(s.name)}
               className={
                 'flex h-9 items-center justify-center rounded-md border ' +
