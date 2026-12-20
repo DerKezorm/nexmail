@@ -275,10 +275,11 @@ export function KalenderPage({ rahmen }: SeitenProps) {
   const [postfaecher, setPostfaecher] = useState<Konto[]>([])
   const [termine, setTermine] = useState<TerminZeile[]>([])
   const [fehler, setFehler] = useState('')
-  /* ⚠️ **Was beim Verschicken einer Einladung schiefging, steht für sich** (20.12.2026). `fehler` leert das Laden der
-     Termine (ein Ladefehler ist dann vorbei), und nach dem Speichern lädt der Kalender gleich neu: Die Meldung „ging
-     nicht hinaus“ war weg, bevor man sie sah. Diese bleibt, bis man sie schließt. */
-  const [versandfehler, setVersandfehler] = useState('')
+  /* ⚠️ **Was bei einer Handlung schiefging, steht für sich** (20.12.2026). `fehler` leert das Laden der Termine (ein
+     Ladefehler ist dann vorbei), und nach einer Handlung lädt der Kalender gleich neu: Die Meldung „ging nicht hinaus“
+     beim Einladen, „abgelehnt“ beim Verschieben oder Ein- und Ausblenden war weg, bevor man sie sah. Diese bleibt, bis
+     man sie schließt oder etwas Neues anfängt (`neueHandlung`). */
+  const [bleibend, setBleibend] = useState('')
   /* ⚠️ **nextime kann fehlen, ohne dass der Kalender fehlt** (MAIL-1 EC-1):
      Dann stehen die eigenen Kalender da, und an der Gruppe „nextime" steht,
      warum der Rest fehlt. Kein roter Balken über der ganzen Seite. */
@@ -324,14 +325,24 @@ export function KalenderPage({ rahmen }: SeitenProps) {
 
   /** ⚠️ **Der Server nennt eine Kennung, die Oberfläche übersetzt.** Eine rohe
    *  Meldung durchzureichen hieße: auf Englisch bleibt sie deutsch. */
-  const melden = useCallback(
+  const satzZu = useCallback(
     (f: unknown) => {
       const kennung = f instanceof ApiFehler ? f.detail : ''
       const schluessel = `kalender.fehler_${kennung}`
-      setFehler(i18n.exists(schluessel) ? t(schluessel) : t('kalender.fehler_allgemein'))
+      return i18n.exists(schluessel) ? t(schluessel) : t('kalender.fehler_allgemein')
     },
     [i18n, t],
   )
+  /** Eine Handlung ging nicht: Die Meldung bleibt über das Neuladen hinaus stehen. */
+  const melden = useCallback((f: unknown) => setBleibend(satzZu(f)), [satzZu])
+  /** Das Laden ging nicht: Die Meldung geht mit dem nächsten gelungenen Laden. */
+  const ladefehler = useCallback((f: unknown) => setFehler(satzZu(f)), [satzZu])
+  /** Wer etwas Neues anfängt, braucht die Meldung der vorigen Handlung nicht mehr. */
+  const neueHandlung = () => setBleibend('')
+  const neuerTermin = (ab: NonNullable<typeof neuAb>) => {
+    neueHandlung()
+    setNeuAb(ab)
+  }
 
   const stammLaden = useCallback(async () => {
     try {
@@ -389,9 +400,9 @@ export function KalenderPage({ rahmen }: SeitenProps) {
       )
       if (dort.nextimeFehler) setNextimeFehler(dort.nextimeFehler)
     } catch (f) {
-      melden(f)
+      ladefehler(f)
     }
-  }, [kalender, sichtbare, von, bis, melden])
+  }, [kalender, sichtbare, von, bis, ladefehler])
 
   /* Die Suche läuft beim Tippen, mit einer kurzen Pause dazwischen.
    *
@@ -417,14 +428,14 @@ export function KalenderPage({ rahmen }: SeitenProps) {
           if (gilt) setSuche(e)
         })
         .catch((f) => {
-          if (gilt) melden(f)
+          if (gilt) ladefehler(f)
         })
     }, 250)
     return () => {
       gilt = false
       clearTimeout(uhr)
     }
-  }, [wort, sichtbare, melden])
+  }, [wort, sichtbare, ladefehler])
 
   useEffect(() => {
     void stammLaden()
@@ -468,6 +479,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
   const oeffnen = useCallback(
     (termin: TerminZeile) => {
       if (termin.fern?.nurBelegt) return
+      setBleibend('')
       if (!termin.fern) {
         setOffen(termin)
         return
@@ -481,6 +493,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
 
   async function jetztAbgleichen() {
     if (gleichtAb) return
+    neueHandlung()
     setGleichtAb(true)
     try {
       const bericht = await kalenderAbgleichen()
@@ -507,6 +520,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
    *  am Telefon gehen denselben Weg. Sofort umschalten, damit der Haken nicht
    *  hakt; die gezählte Wahrheit holt der nächste Abruf. */
   async function sichtbarSetzen(k: KalenderZeile, an: boolean) {
+    neueHandlung()
     setKalender((alt) => (alt ?? []).map((x) => (x.id === k.id ? { ...x, sichtbar: an } : x)))
     try {
       await kalenderAendern(k.id, { sichtbar: an })
@@ -554,6 +568,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
    * behauptete etwas, das nirgends steht.
    */
   function verschieben(termin: TerminZeile, wohin: Zeitraum) {
+    neueHandlung()
     mitUmfang(termin, 'aendern', (umfang) => {
       void (async () => {
         try {
@@ -598,11 +613,9 @@ export function KalenderPage({ rahmen }: SeitenProps) {
     })
     if (!ja) return
     try {
-      setVersandfehler(einladungsmeldung(t, await einladungVersenden(terminId)))
+      setBleibend(einladungsmeldung(t, await einladungVersenden(terminId)))
     } catch (f) {
-      const kennung = f instanceof ApiFehler ? f.detail : ''
-      const schluessel = `kalender.fehler_${kennung}`
-      setVersandfehler(i18n.exists(schluessel) ? t(schluessel) : t('kalender.fehler_allgemein'))
+      melden(f)
     }
   }
 
@@ -745,7 +758,9 @@ export function KalenderPage({ rahmen }: SeitenProps) {
               onContextMenu={(e) => {
                 e.preventDefault()
                 const eintraege = kalenderMenue(k)
-                if (eintraege.length) setMenue({ x: e.clientX, y: e.clientY, eintraege })
+                if (!eintraege.length) return
+                neueHandlung()
+                setMenue({ x: e.clientX, y: e.clientY, eintraege })
               }}
             >
               <span aria-hidden className={`size-2.5 shrink-0 rounded-sm ${kalenderPunkt(k)}`} />
@@ -796,7 +811,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
             variant="primary"
             iconLeft={<CalendarPlus className="size-4" />}
             disabled={!(kalender ?? []).some((k) => !k.nurLesen)}
-            onClick={() => setNeuAb({ beginn: naechsteVolleStunde(), ganztaegig: false })}
+            onClick={() => neuerTermin({ beginn: naechsteVolleStunde(), ganztaegig: false })}
           >
             {t('kalender.neuer_termin')}
           </Button>
@@ -828,7 +843,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
           leer={kalender !== null && kalender.length === 0}
           aufTermin={oeffnen}
           aufNeu={(d) =>
-            setNeuAb({
+            neuerTermin({
               beginn:
                 d.toDateString() === new Date().toDateString()
                   ? naechsteVolleStunde()
@@ -1010,7 +1025,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
             termine={termine}
             kalender={nachId}
             aufTermin={oeffnen}
-            aufLeer={(d) => setNeuAb({ beginn: d, ganztaegig: true })}
+            aufLeer={(d) => neuerTermin({ beginn: d, ganztaegig: true })}
             aufVerschieben={verschieben}
           />
         ) : (
@@ -1020,7 +1035,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
             termine={termine}
             kalender={nachId}
             aufTermin={oeffnen}
-            aufLeer={(d) => setNeuAb({ beginn: d, ganztaegig: false })}
+            aufLeer={(d) => neuerTermin({ beginn: d, ganztaegig: false })}
             aufVerschieben={verschieben}
           />
         )}
@@ -1095,7 +1110,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
         />
       )}
 
-      {stand && !fehler && (
+      {stand && !fehler && !bleibend && (
         <div
           role="status"
           className="fixed bottom-5 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-surface-1 px-4 py-2 shadow-[var(--shadow-3)]"
@@ -1112,7 +1127,7 @@ export function KalenderPage({ rahmen }: SeitenProps) {
         </div>
       )}
 
-      {fehler && !versandfehler && (
+      {fehler && !bleibend && (
         <div
           role="alert"
           className="fixed bottom-5 left-1/2 z-[71] flex -translate-x-1/2 items-center gap-3 rounded-lg border border-danger bg-surface-1 px-4 py-2 shadow-[var(--shadow-3)]"
@@ -1121,17 +1136,17 @@ export function KalenderPage({ rahmen }: SeitenProps) {
         </div>
       )}
 
-      {versandfehler && (
+      {bleibend && (
         <div
           role="alert"
-          data-testid="einladung-versandfehler"
+          data-testid="kalender-meldung"
           className="fixed bottom-5 left-1/2 z-[71] flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg border border-danger bg-surface-1 px-4 py-2 shadow-[var(--shadow-3)]"
         >
-          <span className="min-w-0 text-[13px] text-fg-1">{versandfehler}</span>
+          <span className="min-w-0 text-[13px] text-fg-1">{bleibend}</span>
           <button
             type="button"
             className="shrink-0 text-[12px] text-fg-4 hover:text-fg-1"
-            onClick={() => setVersandfehler('')}
+            onClick={() => setBleibend('')}
           >
             {t('aktion.schliessen')}
           </button>
