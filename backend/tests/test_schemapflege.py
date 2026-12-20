@@ -1049,3 +1049,30 @@ def test_zugangsdaten_in_der_herkunft_eines_bestands_von_0403_werden_beim_start_
         assert (k1.herkunft, k1.name, k1.url) == ("dav.example.org:8443", "https://dav.example.org:8443/cal/a.ics", mit)
         assert (k2.herkunft, k2.name) == ("iCloud", "Arbeit")
         assert (b1.herkunft, b1.name, b1.url) == ("dav.example.org", "Privat", "https://vera:geheim-2@dav.example.org/b/")
+
+
+def test_ein_frei_gewaehlter_name_mit_schraegstrichen_und_at_uebersteht_den_start():
+    """Nur ein Name, der wie eine Adresse beginnt, wird gekuerzt; „Team // anna@example.org“ hat jemand so gewollt."""
+    from app.models import Adressbuch, Kalender
+
+    _bestand_von_0403()
+    frei = "Team // anna@example.org"
+    mit = "webcal://anna:geheim-1@dav.example.org/cal/a.ics"
+    with SessionLocal() as db:
+        person_id = db.execute(text("SELECT id FROM benutzer")).scalar()
+        db.add_all([
+            Kalender(id="k1", benutzer_id=person_id, name=frei, art="ics", herkunft="dav.example.org",
+                     url="https://dav.example.org/cal/b.ics"),
+            Kalender(id="k2", benutzer_id=person_id, name=mit, art="ics", herkunft="dav.example.org", url=mit),
+            Adressbuch(id="b1", benutzer_id=person_id, name="Verein // kasse@example.org", art="carddav",
+                       herkunft="nexfolk", url="https://dav.example.org/b/"),
+        ])
+        db.commit()
+
+    init_db()
+    init_db()
+
+    with SessionLocal() as db:
+        assert db.get(Kalender, "k1").name == frei
+        assert db.get(Kalender, "k2").name == "webcal://dav.example.org/cal/a.ics"
+        assert db.get(Adressbuch, "b1").name == "Verein // kasse@example.org"

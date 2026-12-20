@@ -9,6 +9,7 @@ Steht so auch in der README; hier, weil es hier passiert.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import sqlite3
 import warnings
@@ -382,6 +383,10 @@ def _aufgabe_umbauen(schon_gesichert: bool) -> bool:
     return True
 
 
+#: Ein Name, der wie eine Adresse beginnt: Schema, dann ``://``.
+_ADRESSE_VORN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
 def _herkunft_bereinigen() -> int:
     """Zugangsdaten aus ``herkunft`` (und aus einem Namen, der nur die Adresse ist) vorhandener Kalender und
     Adressbuecher nehmen (20.12.2026). Gibt die Zahl der geaenderten Zeilen zurueck.
@@ -404,7 +409,8 @@ def _herkunft_bereinigen() -> int:
                 text(f"SELECT id, herkunft, name FROM {tabelle} WHERE herkunft LIKE '%@%' OR name LIKE '%//%@%'")
             ).all():
                 neue_herkunft = adresse.rechner(herkunft) if "@" in (herkunft or "") else herkunft
-                neuer_name = adresse.ohne_zugang(name) if "//" in (name or "") else name
+                # Nur ein Name, der eine Adresse ist (Schema vorn); „Team // anna@example.org“ hat jemand so gewollt.
+                neuer_name = adresse.ohne_zugang(name) if _ADRESSE_VORN.match(name or "") else name
                 if (neue_herkunft, neuer_name) == (herkunft, name):
                     continue
                 verbindung.execute(
