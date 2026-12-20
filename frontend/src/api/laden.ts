@@ -1224,9 +1224,20 @@ export async function eigeneKalender(): Promise<KalenderZeile[]> {
   return (await api.holen<ApiKalender[]>('/api/kalender')).map(kalenderZeile)
 }
 
+/** Ob nextime verbunden ist.
+ *
+ * ⚠️ **Erst fragen, dann holen.** Ohne Verbindung antwortet
+ * `/api/nextime/kalender` mit 404 (die iPhone-App liest es so, die Antwort
+ * bleibt), und der Browser schrieb das bei jedem Öffnen des Kalenders als
+ * roten Fehler in die Konsole, obwohl nichts kaputt war. */
+async function nextimeVerbunden(): Promise<boolean> {
+  return (await api.holen<{ verbunden: boolean }>('/api/nextime/verbindung')).verbunden
+}
+
 /** Nur die nextime-Kalender; `[]`, wenn nextime nicht verbunden ist. */
 export async function nextimeKalender(): Promise<KalenderZeile[]> {
   try {
+    if (!(await nextimeVerbunden())) return []
     return (await api.holen<ApiKalender[]>('/api/nextime/kalender')).map(kalenderZeile)
   } catch (f) {
     if (f instanceof ApiFehler && f.status === 404) return []
@@ -1269,7 +1280,7 @@ export async function kalenderMitNextime(): Promise<{
 }> {
   const [eigene, fern] = await Promise.allSettled([
     api.holen<ApiKalender[]>('/api/kalender'),
-    api.holen<ApiKalender[]>('/api/nextime/kalender'),
+    nextimeVerbunden().then((ja) => (ja ? api.holen<ApiKalender[]>('/api/nextime/kalender') : [])),
   ])
   if (eigene.status === 'rejected') throw eigene.reason
   const kalender = eigene.value.map(kalenderZeile)

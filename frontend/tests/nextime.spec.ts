@@ -99,6 +99,10 @@ test('Die Karte verbindet nextime mit Adresse und Schlüssel (AC-1, AC-2)', asyn
 test('Kalender aus nextime stehen in ihren Gruppen, und Speichern schickt nur Geändertes (AC-3, AC-6)', async ({ page }) => {
   const heute = new Date()
   const geaendert: unknown[] = []
+  // Der Kalender fragt erst, ob nextime verbunden ist, und holt erst dann die Kalender.
+  await page.route('**/api/nextime/verbindung', (route) =>
+    route.fulfill({ json: { verbunden: true, adresse: 'https://zeit.example.com', name: 'Robin', version: '0.2.0', letzter_fehler: '' } }),
+  )
   await page.route('**/api/nextime/kalender', (route) => route.fulfill({ json: KALENDER }))
   await page.route('**/api/nextime/stand', (route) => route.fulfill({ json: { version: 'v1' } }))
   await page.route('**/api/nextime/termine?*', (route) => route.fulfill({ json: [termin(heute, {})] }))
