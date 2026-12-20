@@ -312,11 +312,14 @@ def _schreibtempo_messen() -> float:
     return PROBE_BYTES / dauer
 
 
-def _rechenzeit_messen(tabelle) -> float:
-    """Sekunden, die SQLite fuer das Umkopieren dieser Tabelle samt Indizes rechnet, ohne die Platte.
+def _umbauzeit_messen(tabelle) -> float:
+    """Sekunden fuer den Umbau dieser Tabelle, gemessen an einem Fuenfzigstel und hochgerechnet.
 
-    Gemessen an ``PROBE_ZEILEN`` Zeilen, umkopiert in eine Datenbank im Speicher, wie ``_umbauen`` es tut (erst die
-    Zeilen, dann die Indizes), und auf die ganze Tabelle hochgerechnet.
+    ⚠️ **Auf der echten Datenbank, in einer Transaktion, die zurueckgerollt wird.** Eine Stichprobe im Speicher und
+    eine Schreibprobe daneben schaetzten am 20.12.2026 bei 500.000 Mails 18 s, es wurden 63 s: Es fehlten das Journal,
+    in das SQLite eine grosse Transaktion auslagert, und das Sortieren fuer die Indizes. Hier laeuft dasselbe wie in
+    ``_umbauen`` (erst die Zeilen in eine neue Tabelle, dann die Indizes), nur mit weniger Zeilen und ohne ``COMMIT``.
+    Kleine Tabellen kosten nichts und werden nicht gemessen.
     """
     from sqlalchemy.schema import CreateIndex
 
@@ -326,39 +329,41 @@ def _rechenzeit_messen(tabelle) -> float:
     verbindung = _treiberverbindung()
     try:
         plan = _plan(verbindung, tabelle)
-        if not plan["zeilen"]:
+        if plan["zeilen"] <= PROBE_ZEILEN:
             return 0.0
-        neu = plan["neu"]
-        verbindung.execute("ATTACH ':memory:' AS probe")
-        anlage = plan["anlage"].replace(f'CREATE TABLE "{neu}"', f'CREATE TABLE probe."{neu}"', 1)
+        neu, probe = plan["neu"], f"{name}__probe"
+        stichprobe = max(PROBE_ZEILEN, plan["zeilen"] // PROBE_TEIL)
+        anlage = plan["anlage"].replace(f'CREATE TABLE "{neu}"', f'CREATE TABLE "{probe}"', 1)
         indizes = []
         for index in tabelle.indexes:
             sql = str(CreateIndex(index).compile(dialect=engine.dialect))
             kopf, _, rest = sql.partition(" ON ")
-            spalten = rest.partition(" (")[2]
             befehl, _, index_name = kopf.rpartition(" ")
-            indizes.append(f'{befehl} probe.{index_name} ON "{neu}" ({spalten}')
-        beginn = time.monotonic()
-        verbindung.execute(anlage)
-        verbindung.execute(
-            f'INSERT INTO probe."{neu}" ({", ".join(plan["ziel"])}) SELECT {", ".join(plan["quelle"])} '
-            f'FROM "{name}" ORDER BY "{plan["kennung"]}" LIMIT {PROBE_ZEILEN}'
-        )
-        for sql in indizes:
-            verbindung.execute(sql)
-        dauer = time.monotonic() - beginn
-        stichprobe = verbindung.execute(f'SELECT count(*) FROM probe."{neu}"').fetchone()[0]
-        return dauer * plan["zeilen"] / max(stichprobe, 1)
+            indizes.append(f'{befehl} "{index_name}__probe" ON "{probe}" ({rest.partition(" (")[2]}')
+        verbindung.execute("BEGIN IMMEDIATE")
+        try:
+            beginn = time.monotonic()
+            verbindung.execute(anlage)
+            verbindung.execute(
+                f'INSERT INTO "{probe}" ({", ".join(plan["ziel"])}) SELECT {", ".join(plan["quelle"])} '
+                f'FROM "{name}" ORDER BY "{plan["kennung"]}" LIMIT {stichprobe}'
+            )
+            for sql in indizes:
+                verbindung.execute(sql)
+            dauer = time.monotonic() - beginn
+        finally:
+            if verbindung.in_transaction:
+                verbindung.execute("ROLLBACK")
+        return dauer * plan["zeilen"] / stichprobe
     finally:
         verbindung.close()
 
 
 def _dauer_schaetzen(groessen: dict, sichern: bool, offen: list) -> float:
-    """Sekunden fuer Sicherung und Umbau: Rechnen plus Schreiben, mit einem Zuschlag.
+    """Sekunden fuer Sicherung und Umbau, mit einem Zuschlag.
 
-    Erst mit vorsichtigen Annahmen; sprengt das ``BUDGET_SEKUNDEN``, wird gemessen (beides zusammen unter einer
-    Sekunde auf schneller Platte, rund drei bei 20 MB/s). ⚠️ **Nur die Platte zu messen, reicht nicht:** Am
-    20.12.2026 schrieb die Platte 1,7 GB/s, der Umbau von 500.000 Mails dauerte trotzdem 56 s, fast ganz Rechnen.
+    Erst mit vorsichtigen Annahmen; sprengt das ``BUDGET_SEKUNDEN``, wird gemessen: die Sicherung mit einer
+    Schreibprobe, der Umbau an einem Fuenfzigstel der Tabelle (``_umbauzeit_messen``).
     """
     belegt = groessen["belegt"]
     geschrieben = (belegt if sichern else 0) + belegt * SCHREIBFAKTOR
@@ -366,18 +371,19 @@ def _dauer_schaetzen(groessen: dict, sichern: bool, offen: list) -> float:
     if dauer <= BUDGET_SEKUNDEN:
         return dauer
     try:
-        rechnen = sum(_rechenzeit_messen(t) for t in offen)
+        umbau = sum(_umbauzeit_messen(t) for t in offen)
     except (sqlite3.Error, NichtUmbauen):
-        rechnen = belegt / ANNAHME_RECHNEN_BYTES_JE_SEKUNDE
-    return ZUSCHLAG * (rechnen + geschrieben / _schreibtempo_messen())
+        return dauer
+    return ZUSCHLAG * (umbau + ((belegt + groessen["wal"]) / _schreibtempo_messen() if sichern else 0))
 
 
 #: Vorsichtige Annahme fuer das Rechnen, solange nichts gemessen ist: Bytes der Datenbank je Sekunde (gemessen am
-#: 20.12.2026 auf einem schnellen Rechner: 60 MB/s; ein kleines NAS rechnet drei- bis viermal langsamer).
+#: 20.12.2026 auf einem schnellen Rechner: 55 MB/s; ein kleines NAS rechnet drei- bis viermal langsamer).
 ANNAHME_RECHNEN_BYTES_JE_SEKUNDE = 15 * 2**20
-#: So viele Zeilen umfasst die Stichprobe fuer das Rechnen.
+#: Gemessen wird an diesem Teil der Zeilen, mindestens an ``PROBE_ZEILEN``.
+PROBE_TEIL = 50
 PROBE_ZEILEN = 5000
-#: Zuschlag auf die gemessene Dauer: Stichprobe und Probe sind kurz, der Umbau ist lang.
+#: Zuschlag auf die gemessene Dauer: Die Indizes einer grossen Tabelle zu sortieren, kostet je Zeile etwas mehr.
 ZUSCHLAG = 1.5
 
 

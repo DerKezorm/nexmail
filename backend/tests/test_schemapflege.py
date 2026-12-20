@@ -617,8 +617,8 @@ def test_ein_umbau_laenger_als_das_startfenster_wartet_auf_die_variable(monkeypa
 
 
 def test_die_messung_vor_einem_grossen_umbau_laeuft_wirklich_und_hinterlaesst_nichts(monkeypatch, caplog):
-    """Die Stichprobe kopiert Zeilen und Indizes in eine Datenbank im Speicher, die Schreibprobe eine Datei in den
-    Datenordner. Beides muss gegen die echte Tabelle durchlaufen und darf nichts liegen lassen."""
+    """Die Stichprobe kopiert Zeilen und Indizes in eine Tabelle, die zurueckgerollt wird, die Schreibprobe eine Datei
+    in den Datenordner. Beides muss gegen die echte Tabelle durchlaufen und darf nichts liegen lassen."""
     from app import umbau
 
     _bestand_von_0403()
@@ -628,21 +628,24 @@ def test_die_messung_vor_einem_grossen_umbau_laeuft_wirklich_und_hinterlaesst_ni
     monkeypatch.setattr(umbau, "ANNAHME_BYTES_JE_SEKUNDE", 1)
     monkeypatch.setattr(umbau, "ANNAHME_RECHNEN_BYTES_JE_SEKUNDE", 1)
     gemessen = []
-    echte = umbau._rechenzeit_messen
+    echte = umbau._umbauzeit_messen
 
     def mitzaehlen(tabelle) -> float:
         dauer = echte(tabelle)
         gemessen.append((tabelle.name, dauer))
         return dauer
 
-    monkeypatch.setattr(umbau, "_rechenzeit_messen", mitzaehlen)
+    monkeypatch.setattr(umbau, "PROBE_ZEILEN", 2)
+    monkeypatch.setattr(umbau, "_umbauzeit_messen", mitzaehlen)
 
     init_db()
 
     assert dict(gemessen)["nachricht"] > 0
     assert _ohne_autoincrement_in_sqlite() == []
     with engine.connect() as verbindung:
-        assert not verbindung.execute(text("SELECT name FROM sqlite_master WHERE name GLOB '*__neu'")).all()
+        assert not verbindung.execute(
+            text("SELECT name FROM sqlite_master WHERE name GLOB '*__neu*' OR name GLOB '*__probe*'")
+        ).all()
     assert _stand()["indizes"] == ohne_messung
     assert not (_einstellungen.data_dir / ".schreibprobe").exists()
     assert "would take about" not in caplog.text
