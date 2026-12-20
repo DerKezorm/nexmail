@@ -391,8 +391,11 @@ ANNAHME_RECHNEN_BYTES_JE_SEKUNDE = 15 * 2**20
 #: Gemessen wird an diesem Teil der Zeilen, mindestens an ``PROBE_ZEILEN``.
 PROBE_TEIL = 50
 PROBE_ZEILEN = 5000
-#: Zuschlag auf die gemessene Dauer: Die Indizes einer grossen Tabelle zu sortieren, kostet je Zeile etwas mehr.
-ZUSCHLAG = 1.5
+#: Zuschlag auf die gemessene Dauer. Gemessen am 20.12.2026 bei 500.000 Mails: Der echte Umbau brauchte das 2,6-Fache
+#: der hochgerechneten Stichprobe auf schneller Platte (59 s), das 2-Fache bei 20 MB/s (8 min); dazu kommen das
+#: Sortieren fuer die Indizes der ganzen Tabelle und das Loeschen der alten. Lieber zu lang geschaetzt als ein Start,
+#: der das Fenster sprengt.
+ZUSCHLAG = 3.0
 
 
 # --- Der Ablauf ----------------------------------------------------------- #
