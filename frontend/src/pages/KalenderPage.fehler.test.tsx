@@ -111,4 +111,19 @@ describe('Fehlermeldung im Kalender', () => {
     expect(laden.termineMitNextime).toHaveBeenCalledTimes(2)
     expect(meldungen()).toEqual([])
   })
+
+  it('ein Ladefehler geht auch, wenn danach kein Kalender mehr zu sehen ist', async () => {
+    laden.termineMitNextime.mockRejectedValueOnce(new ApiFehler(500, 'x'))
+    await act(async () => root.render(<KalenderPage rahmen={rahmen} />))
+    await ruhe()
+    expect(meldungen().join(' ')).toContain('kalender.fehler_allgemein')
+
+    // Den einzigen Kalender ausblenden: Es gibt nichts mehr zu laden, also auch keinen Ladefehler mehr.
+    laden.kalenderAendern.mockResolvedValue({})
+    await act(async () => box.querySelector<HTMLElement>('[role="checkbox"], input[type="checkbox"]')!.click())
+    await ruhe()
+    expect(laden.kalenderAendern).toHaveBeenCalledWith('1', { sichtbar: false })
+    expect(laden.termineMitNextime).toHaveBeenCalledTimes(1)
+    expect(meldungen()).toEqual([])
+  })
 })

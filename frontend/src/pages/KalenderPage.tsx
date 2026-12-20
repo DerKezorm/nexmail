@@ -371,7 +371,12 @@ export function KalenderPage({ rahmen }: SeitenProps) {
   const termineHolen = useCallback(async () => {
     if (kalender === null) return
     if (sichtbare.length === 0) {
+      /* ⚠️ Nichts zu laden heißt auch: kein Ladefehler mehr (20.12.2026). Bis dahin blieb die Meldung eines
+         gescheiterten Ladens stehen, wenn man danach alle Kalender ausblendete. Die Laufnummer verwirft zugleich
+         eine Antwort, die noch für die vorher sichtbaren Kalender unterwegs ist. */
+      ++termineLauf.current
       setTermine([])
+      setFehler('')
       return
     }
     const nr = ++termineLauf.current
