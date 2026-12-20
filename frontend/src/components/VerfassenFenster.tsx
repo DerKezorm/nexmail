@@ -1160,7 +1160,11 @@ export function VerfassenFenster({
           </p>
         )}
 
-        <div className="flex shrink-0 items-center gap-2 border-t border-line-subtle px-4 py-3">
+        {/* ⚠️ **Bricht um, statt abzuschneiden** (20.12.2026): Bei 420 px lag die
+            Leiste 685 px breit hinter `overflow-hidden`, und Vorlage, Wichtigkeit
+            und Verwerfen waren nicht zu erreichen. Dasselbe Muster wie die
+            Knopfreihe `Buttons` aus nexui und die Fußzeile ihrer Dialoge. */}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line-subtle px-4 py-3">
           <Button
             variant="primary"
             iconLeft={<Send className="size-4" />}
