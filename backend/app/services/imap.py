@@ -25,6 +25,7 @@ import re
 import smtplib
 import socket
 import ssl
+import sys
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -122,7 +123,11 @@ imaplib._MAXLINE = max(imaplib._MAXLINE, ZEILE_HOECHSTENS)
 
 #: ⚠️ **Eine Verbindung je Postfach.** Apple begrenzt die Zahl gleichzeitiger
 #: IMAP-Verbindungen und wirft darüber hinaus einfach heraus. Der Wert steht
-#: hier, damit später niemand „nur mal kurz" eine zweite aufmacht.
+#: hier, damit später niemand „nur mal kurz" eine zweite aufmacht. Das gilt
+#: auch für die warmen Verbindungen (20.12.2026, ``GelieheneVerbindung``):
+#: Geparkt wird die eine, nur unter dem Schloss des Postfachs, nie eine
+#: zweite daneben. Die einzige bewusste Ausnahme ist die IDLE-Wache
+#: (``postfachwache.py``), ab Werk aus.
 VERBINDUNGEN_JE_KONTO = 1
 
 
@@ -607,7 +612,335 @@ __all__ = [
 ]
 
 
-def fuer_konto(db, konto, app_passwort_wo: str = "") -> IMAPClient:
+# --- Warme Verbindungen (20.12.2026) ------------------------------------ #
+#
+# ⚠️ **Wozu.** Bis 0.40.3 baute jede Handlung eine Verbindung auf (TCP, TLS,
+# Gruß, Anmeldung, Befehl, ``LOGOUT``): fünf bis acht Umläufe zum Mailserver
+# je Klick, bei 50 ms Netzlaufzeit 0,4 bis 0,6 s, davon 80 bis 90 % Netz. Wer
+# gerade arbeitet, benutzt jetzt dieselbe eine Verbindung weiter.
+#
+# Die Regeln, alle an dieser Stelle durchgesetzt, nicht in den Aufrufern:
+#
+# * Geliehen und geparkt wird nur, wer das Schloss des Postfachs hält
+#   (``abgleich.Verbindungshalter.haelt_hier``). Also nie zwei Verbindungen
+#   je Postfach, nie zwei Fäden an derselben.
+# * Jede Ausnahme, die den Block verlässt, und jeder Abriss der Leitung
+#   unterwegs wirft die Verbindung weg (gekappt, ohne ``LOGOUT``-Umlauf).
+#   Eine Absage des Servers (``NO``/``BAD``) lässt sie heil: Antwort und
+#   Befehl gehörten zusammen.
+# * Eine geparkte Verbindung, die der Server inzwischen geschlossen hat
+#   (Leerlauf-Frist, Neustart, Netz weg), wird beim ersten Befehl erkannt und
+#   einmal still ersetzt, nie zu einem Fehler für den Benutzer. Die Probe hat
+#   eine kurze Frist (``PROBE_FRIST``), damit nichts in ihr hängt.
+# * Kein ``CLOSE``: Auf einem schreibend gewählten Ordner löschte es still
+#   alles mit ``\Deleted``. Jeder Aufrufer wählt seinen Ordner selbst.
+
+#: ⚠️ **Ob gerade ein Mensch handelt.** Setzt ``middleware.WarmMiddleware``
+#: für jede HTTP-Anfrage (Browser, ``/api/app/1``, ``/api/v1``, MCP). Nur dann
+#: wird eine Verbindung danach ``warm_sekunden()`` warm gehalten. Fäden im
+#: Hintergrund (Takt, Vorladen, Regeln) haben den Wert nicht: Sie benutzen eine
+#: geparkte Verbindung, verlängern ihre Frist aber nicht, sonst hielte der Takt
+#: sie ewig offen.
+WARM_HALTEN: ContextVar[bool] = ContextVar("imap_warm_halten", default=False)
+
+#: So lange darf die Probe einer geparkten Verbindung höchstens warten.
+#: ⚠️ Kurz, weil hinter ihr ein Mensch wartet: Ist die Leitung still weg (Netz,
+#: Router), wartete er sonst die volle ``ZEITGRENZE``. Scheitert sie, wird neu
+#: aufgebaut, mit der gewöhnlichen Frist.
+PROBE_FRIST = 5.0
+
+#: Ab so langer Parkzeit geht vor einem Befehl, der nicht wiederholbar ist,
+#: ein ``NOOP`` als Probe hinaus.
+PROBE_AB_SEKUNDEN = 1.0
+
+#: Befehle, die sich nach einem Abriss gefahrlos auf einer neuen Verbindung
+#: wiederholen lassen. Ist der erste Befehl auf einer geparkten Verbindung
+#: einer davon, ist er selbst die Probe: kein zusätzlicher Umlauf. ``APPEND``,
+#: ``STORE``, ``MOVE`` und ``EXPUNGE`` gehören ausdrücklich nicht dazu: Ein
+#: Abriss nach dem Senden ließe offen, ob der Server sie schon ausgeführt hat.
+WIEDERHOLBAR = frozenset(
+    {
+        "select_folder",
+        "folder_status",
+        "folder_exists",
+        "list_folders",
+        "list_sub_folders",
+        "namespace",
+        "capabilities",
+        "noop",
+        "search",
+        "fetch",
+        "get_flags",
+    }
+)
+
+
+def warm_sekunden() -> int:
+    """``NEXMAIL_IMAP_WARM_SEKUNDEN``: 0 heißt Verhalten wie bis 0.40.3."""
+    from ..config import get_settings
+
+    return get_settings().imap_warm_sekunden
+
+
+def zugangsmerkmal(konto) -> str:
+    """Woran eine geparkte Verbindung erkennt, dass die Zugangsdaten noch gelten.
+
+    Server, Port, Verschlüsselung, Benutzer und ein Hash des Passworts (bzw.
+    die Zustimmung, über die angemeldet wurde). Ändert sich eins davon, wird
+    die alte Verbindung nicht wiederverwendet. Nur im Speicher.
+    """
+    import hashlib
+
+    if konto.oauth_zugang_id:
+        geheim = f"oauth:{konto.oauth_zugang_id}"
+    else:
+        from . import konten as kontendienst
+
+        geheim = "pw:" + kontendienst.passwoerter_lesen(konto)[0]
+    teile = (konto.imap_server, str(konto.imap_port), konto.imap_sicherheit, konto.imap_benutzer, geheim)
+    return hashlib.sha256("\0".join(str(t) for t in teile).encode()).hexdigest()
+
+
+def wegwerfen(klient) -> None:
+    """Eine Verbindung sofort aufgeben: Leitung kappen und schließen, ohne ``LOGOUT``-Umlauf."""
+    leitung_kappen(klient)
+    try:
+        klient.shutdown()
+    except Exception:  # noqa: BLE001 - beim Wegwerfen ist alles verzeihlich
+        pass
+
+
+def abmelden(klient, frist: float | None = None) -> None:
+    """``LOGOUT`` mit kurzer Frist; scheitert es, wird gekappt."""
+    try:
+        if frist is not None:
+            _frist_setzen(klient, frist)
+        klient.logout()
+    except Exception:  # noqa: BLE001 - abmelden ist Höflichkeit, kein Muss
+        wegwerfen(klient)
+
+
+def _frist_setzen(klient, frist: float | None) -> float | None:
+    """Die Lesefrist der Leitung setzen; gibt die alte zurück (``None``: nicht möglich)."""
+    try:
+        sock = klient.socket()
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(sock, socket.socket):
+        return None
+    alt = sock.gettimeout()
+    sock.settimeout(frist)
+    return alt
+
+
+def _etwas_angekommen(klient) -> bool:
+    """Liegt auf der geparkten Leitung schon etwas (``BYE``, Dateiende, Abriss)?
+
+    Ohne Umlauf: ein ``select`` mit Frist 0. Ein Server, der eine ruhende
+    Verbindung schließt, schickt ``BYE`` oder das Dateiende; beides ist hier
+    lesbar, bevor ein Befehl hinausgeht.
+    """
+    try:
+        sock = klient.socket()
+    except Exception:  # noqa: BLE001
+        return False
+    if not isinstance(sock, socket.socket):
+        return False
+    try:
+        if isinstance(sock, ssl.SSLSocket) and sock.pending():
+            return True
+        import select as _select
+
+        lesbar, _, kaputt = _select.select([sock], [], [sock], 0)
+    except (OSError, ValueError):
+        return True
+    return bool(lesbar or kaputt)
+
+
+def _leitung_heil_nach(fehler: BaseException) -> bool:
+    """Ist die Verbindung nach dieser Ausnahme noch brauchbar?
+
+    Nur bei einer Absage des Servers (``NO``/``BAD``, ``imaplib.IMAP4.error``
+    ohne ``abort``): Dann kam die Antwort vollständig. Alles andere (Abriss,
+    Frist, Fehler beim Lesen) kann Reste in der Leitung lassen.
+    """
+    return isinstance(fehler, imaplib.IMAP4.error) and not isinstance(fehler, imaplib.IMAP4.abort)
+
+
+def _ohne_offene_befehle(klient) -> bool:
+    """Wartet die Verbindung noch auf eine Antwort? Dann ist sie nicht zu parken."""
+    roh = getattr(klient, "_imap", None)
+    if roh is None:
+        return True
+    if getattr(roh, "state", "") == "LOGOUT":
+        return False
+    return not getattr(roh, "tagged_commands", None)
+
+
+class GelieheneVerbindung:
+    """Eine Verbindung aus ``fuer_konto``, die beim ``logout()`` parkt statt abzumelden.
+
+    Reicht jeden Befehl an den rohen Klienten durch. Was sie dabei ändert:
+
+    * **Erster Befehl auf einer geparkten Verbindung:** Ist er wiederholbar
+      (``WIEDERHOLBAR``), ist er selbst die Probe, mit kurzer Frist; reißt die
+      Leitung, wird einmal neu aufgebaut und wiederholt. Sonst geht nach mehr
+      als ``PROBE_AB_SEKUNDEN`` Parkzeit ein ``NOOP`` voraus. Lag schon etwas
+      auf der Leitung (``BYE``), immer erst die Probe.
+    * **Ein Abriss unterwegs** (alles außer einer Absage des Servers) merkt
+      sich die Verbindung als kaputt; sie wird danach nicht geparkt.
+    * ``logout()``: parkt, wenn der Block ohne Ausnahme endet, dieser Faden das
+      Schloss hält und die Frist es erlaubt; sonst wie bisher abmelden, nach
+      einer Ausnahme kappen.
+    * ``shutdown()``: kappt und gibt sie auf.
+    """
+
+    def __init__(self, klient, konto_id, merkmal, aufgebaut, warm_bis, seit, aufbauen) -> None:
+        d = self.__dict__
+        d["_leih_klient"] = klient
+        d["_leih_konto"] = konto_id
+        d["_leih_merkmal"] = merkmal
+        d["_leih_aufgebaut"] = aufgebaut
+        d["_leih_warm_bis"] = warm_bis
+        d["_leih_seit"] = seit
+        d["_leih_aufbauen"] = aufbauen
+        #: Noch kein Befehl seit dem Herausnehmen aus dem Park.
+        d["_leih_ungeprueft"] = seit is not None
+        d["_leih_kaputt"] = False
+        d["_leih_zu"] = False
+
+    # -- Durchreichen ------------------------------------------------------ #
+
+    def __getattr__(self, name):
+        klient = self.__dict__["_leih_klient"]
+        if klient is None:
+            raise AttributeError(name)
+        wert = getattr(klient, name)
+        if name.startswith("_") or not callable(wert):
+            return wert
+
+        def befehl(*args, **kwargs):
+            return self._leih_befehl(name, args, kwargs)
+
+        return befehl
+
+    def __setattr__(self, name, wert) -> None:
+        if name.startswith("_leih_"):
+            self.__dict__[name] = wert
+        else:
+            setattr(self._leih_klient, name, wert)
+
+    def __repr__(self) -> str:
+        return f"<GelieheneVerbindung {self._leih_konto} {self._leih_klient!r}>"
+
+    def _leih_befehl(self, name, args, kwargs):
+        if self._leih_ungeprueft:
+            self._leih_ungeprueft = False
+            return self._leih_erster_befehl(name, args, kwargs)
+        return self._leih_durch(name, args, kwargs)
+
+    def _leih_durch(self, name, args, kwargs):
+        try:
+            return getattr(self._leih_klient, name)(*args, **kwargs)
+        except BaseException as fehler:
+            if not _leitung_heil_nach(fehler):
+                self._leih_kaputt = True
+            raise
+
+    def _leih_erster_befehl(self, name, args, kwargs):
+        from . import abgleich
+
+        klient = self._leih_klient
+        angekommen = _etwas_angekommen(klient)
+        if name in WIEDERHOLBAR and not angekommen:
+            alt = _frist_setzen(klient, PROBE_FRIST)
+            try:
+                return getattr(klient, name)(*args, **kwargs)
+            except (imaplib.IMAP4.abort, OSError) as fehler:
+                self._leih_ersetzen(fehler)
+                return self._leih_durch(name, args, kwargs)
+            except BaseException as fehler:
+                if not _leitung_heil_nach(fehler):
+                    self._leih_kaputt = True
+                raise
+            finally:
+                if self._leih_klient is klient and alt is not None:
+                    _frist_setzen(klient, alt)
+        gelegen = abgleich.HALTER.uhr() - self._leih_seit
+        if angekommen or gelegen > PROBE_AB_SEKUNDEN:
+            alt = _frist_setzen(klient, PROBE_FRIST)
+            try:
+                klient.noop()
+            except Exception as fehler:  # noqa: BLE001 - jede Absage heißt: diese Leitung ist hin
+                self._leih_ersetzen(fehler)
+            else:
+                if alt is not None:
+                    _frist_setzen(klient, alt)
+        return self._leih_durch(name, args, kwargs)
+
+    def _leih_ersetzen(self, fehler: BaseException) -> None:
+        """Die geparkte Leitung war tot: einmal still neu aufbauen."""
+        from . import abgleich
+
+        logger.info("A parked IMAP connection was gone (%s); reconnecting.", type(fehler).__name__)
+        alt = self._leih_klient
+        self._leih_klient = None
+        self._leih_kaputt = True
+        wegwerfen(alt)
+        # Eine Verbindungsfehler-Ausnahme geht hinaus wie bei einem frischen Aufbau.
+        self._leih_klient = self._leih_aufbauen()
+        self._leih_kaputt = False
+        self._leih_aufgebaut = abgleich.HALTER.uhr()
+
+    # -- Ende -------------------------------------------------------------- #
+
+    def logout(self):
+        """Parken, wenn alles dafür spricht; sonst abmelden wie bisher (nach einer Ausnahme: kappen)."""
+        from . import abgleich
+
+        if self._leih_zu:
+            return None
+        self._leih_zu = True
+        klient = self._leih_klient
+        if klient is None:
+            return None
+        if self._leih_kaputt or sys.exception() is not None:
+            wegwerfen(klient)
+            return None
+        halter = abgleich.HALTER
+        sekunden = warm_sekunden()
+        if sekunden <= 0 or not halter.haelt_hier(self._leih_konto) or not _ohne_offene_befehle(klient):
+            return klient.logout()
+        jetzt = halter.uhr()
+        warm_bis = jetzt + sekunden if WARM_HALTEN.get() else self._leih_warm_bis
+        if (
+            warm_bis is None
+            or warm_bis <= jetzt
+            or jetzt - self._leih_aufgebaut >= abgleich.HOECHSTALTER_SEKUNDEN
+        ):
+            return klient.logout()
+        halter.parken(
+            self._leih_konto,
+            abgleich.Geparkt(
+                klient=klient,
+                merkmal=self._leih_merkmal,
+                aufgebaut=self._leih_aufgebaut,
+                warm_bis=warm_bis,
+                seit=jetzt,
+            ),
+        )
+        return None
+
+    def shutdown(self) -> None:
+        if self._leih_zu:
+            return
+        self._leih_zu = True
+        klient = self._leih_klient
+        if klient is not None:
+            wegwerfen(klient)
+
+
+def fuer_konto(db, konto, app_passwort_wo: str = ""):
     """Die Verbindung zu einem Postfach — mit Passwort **oder** mit Token.
 
     ⚠️ **Jede IMAP-Verbindung geht hier durch, und das ist der Punkt.** Vorher
@@ -619,7 +952,49 @@ def fuer_konto(db, konto, app_passwort_wo: str = "") -> IMAPClient:
     ⚠️ **Das Zugriffstoken wird hier frisch geholt**, nicht im Aufrufer. Es
     lebt eine Stunde; wer es weiterreicht, faehrt bei einem langen Vorgang
     (Import, Export) irgendwann mit einem abgelaufenen.
+
+    ⚠️ **Unter dem Schloss des Postfachs kommt eine warme Verbindung zurück**
+    (20.12.2026, ``NEXMAIL_IMAP_WARM_SEKUNDEN``): Liegt eine geparkte bereit,
+    gibt es die statt einer neuen Anmeldung, und ``logout()`` der Rückgabe
+    parkt sie wieder, statt abzumelden. Die Aufrufer bleiben, wie sie sind
+    (``klient = fuer_konto(…)`` … ``finally: klient.logout()``). Wer das
+    Schloss nicht hält, bekommt wie bisher eine eigene, frische Verbindung;
+    Einzelheiten bei ``GelieheneVerbindung``.
     """
+
+    def aufbauen():
+        return _aufbauen(db, konto, app_passwort_wo)
+
+    if warm_sekunden() <= 0:
+        return aufbauen()
+    from . import abgleich
+
+    halter = abgleich.HALTER
+    if not halter.haelt_hier(konto.id):
+        return aufbauen()
+    merkmal = zugangsmerkmal(konto)
+    eintrag = halter.herausnehmen(konto.id)
+    if eintrag is not None:
+        alter = halter.uhr() - eintrag.aufgebaut
+        if eintrag.merkmal != merkmal or alter >= abgleich.HOECHSTALTER_SEKUNDEN:
+            wegwerfen(eintrag.klient)
+            eintrag = None
+    if eintrag is not None:
+        # ⚠️ **Wie eine neue gemerkt**, damit die Takt-Wache auch eine
+        # wiederverwendete Verbindung kappen kann (Issue #30).
+        merker = VERBINDUNGEN_MERKEN.get()
+        if merker is not None:
+            merker.append(eintrag.klient)
+        logger.debug("Reusing the parked IMAP connection (parked %.1f s).", halter.uhr() - eintrag.seit)
+        return GelieheneVerbindung(
+            eintrag.klient, konto.id, merkmal, eintrag.aufgebaut, eintrag.warm_bis, eintrag.seit, aufbauen
+        )
+    klient = aufbauen()
+    return GelieheneVerbindung(klient, konto.id, merkmal, halter.uhr(), None, None, aufbauen)
+
+
+def _aufbauen(db, konto, app_passwort_wo: str = "") -> IMAPClient:
+    """Eine neue, angemeldete Verbindung zu einem Postfach (der Weg bis 0.40.3)."""
     from . import konten as kontendienst
 
     token = zugriffstoken_fuer_konto(db, konto)

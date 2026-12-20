@@ -27,6 +27,7 @@ from .deps import DbSession, angemeldet, nur_betreiber, nur_geraet
 from . import anfragesprache
 from .middleware import (
     AppFristMiddleware,
+    WarmMiddleware,
     BasisPfadMiddleware,
     HerkunftMiddleware,
     OberflaechePackenMiddleware,
@@ -571,6 +572,11 @@ async def lebenslauf(_: FastAPI):
     from .services import postfachwache
 
     postfachwache.starten()
+    # Der Aufräumer der warmen IMAP-Verbindungen (``NEXMAIL_IMAP_WARM_SEKUNDEN``): meldet ab, was nach der letzten
+    # Handlung eines Menschen abgelaufen ist. Beim Herunterfahren kappt er alle sofort, ohne ``LOGOUT``-Umlauf.
+    from .services import abgleich as verbindungshalter
+
+    verbindungshalter.aufraeumer_starten()
 
     # Der Wächter des Protokolls (Modul log): beendet eine tiefe Stufe nach ihrer Zeit, jede Minute, auch wenn der
     # Abgleich-Takt aus ist; räumt einmal am Tag ältere Dateien weg.
@@ -589,6 +595,7 @@ async def lebenslauf(_: FastAPI):
         protokoll_waechter.cancel()
         postfachwache.anhalten()
         taktdienst.anhalten()
+        verbindungshalter.aufraeumer_anhalten()
 
 
 app = FastAPI(
@@ -1166,6 +1173,8 @@ app.add_middleware(SicherheitskopfMiddleware)
 # die, die eine Ausnahme auslöst. Ohne das fehlte ausgerechnet beim Absturz
 # die Vorgangsnummer.
 app.add_middleware(AppFristMiddleware)
+# Jede Anfrage ist ein Mensch oder ein Gerät: ihre IMAP-Verbindung bleibt danach warm (``imap.WARM_HALTEN``).
+app.add_middleware(WarmMiddleware)
 # Die Sprache der Oberfläche für Sätze, die der Server selbst baut (Issue #27).
 app.add_middleware(anfragesprache.SprachMiddleware)
 app.add_middleware(VorgangMiddleware)

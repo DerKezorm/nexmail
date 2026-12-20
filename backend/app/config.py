@@ -101,6 +101,13 @@ class Settings(BaseSettings):
     # nextime verbinden oder testen, Abmelden mit einem Klick.
     fremdaufrufe_je_stunde: int = 60
 
+    # Wie lange eine IMAP-Verbindung nach der letzten Handlung eines Menschen
+    # angemeldet bleibt, damit die nächste sie weiterbenutzt (Sekunden).
+    # ⚠️ **0 heißt: wie bis 0.40.3**, jede Handlung meldet sich an und ab.
+    # Eine Minute deckt das Aufräumen am Stück ab und hält im Ruhezustand
+    # keine Verbindung offen; Takt und Vorladen verlängern sie nicht.
+    imap_warm_sekunden: int = 60
+
     # --- Umbau beim Update -----------------------------------------------------
 
     # ⚠️ **Der bewusste Weg, den Umbau fuer eindeutige Kennungen doch anzustossen** (``app/umbau.py``, 20.12.2026).
@@ -218,6 +225,11 @@ class Settings(BaseSettings):
     def _mindestens_einer(cls, wert: int) -> int:
         """Null oder weniger hiesse „nie“ und sperrte die Funktion still; einer je Stunde ist die Untergrenze."""
         return max(1, wert)
+
+    @field_validator("imap_warm_sekunden", mode="after")
+    @classmethod
+    def _warm_nicht_negativ(cls, wert: int) -> int:
+        return max(0, wert)
 
     @field_validator("zwei_faktor_aus", "second_factor_off", "kennungen_umbauen", mode="before")
     @classmethod

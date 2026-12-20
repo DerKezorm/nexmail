@@ -469,6 +469,14 @@ normal Apple password is refused, and iCloud reports that with the same message
 it uses for a typo. nexmail says so in the connection test, so you do not spend
 ten minutes doubting your password.
 
+**One connection per mailbox, kept warm while you work.** After a click that
+talks to your mail server (open, move, delete, mark), nexmail keeps that one
+connection signed in for `NEXMAIL_IMAP_WARM_SEKUNDEN` (default 60), so the next
+click skips connecting and signing in again. The background sync uses such a
+connection when it finds one but never extends it; a minute after your last
+action it is signed out, and at rest nexmail keeps no connection open. Set it
+to `0` to sign in and out for every action, as earlier versions did.
+
 ### What to back up
 
 Everything is under `/data`:

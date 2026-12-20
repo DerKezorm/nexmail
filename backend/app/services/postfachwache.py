@@ -13,6 +13,10 @@ bestimmten Zahl heraus. Deshalb gilt:
 * **Der Takt bleibt das Netz darunter.** Stirbt die Wache oder kann der Server
   kein IDLE, kommt die Post mit dem nächsten Takt wie immer.
 * ``NEXMAIL_TAKT_SEKUNDEN=0`` heißt „nicht dauernd Post holen", also keine Wache.
+* **Nie die warme Verbindung** (20.12.2026). Die Wache verbindet ohne das
+  Schloss des Postfachs; ``imap.fuer_konto`` leiht und parkt nur unter dem
+  Schloss. Sie bekommt deshalb immer eine eigene, frische Verbindung, und ihre
+  IDLE-Leitung landet nie im Park.
 
 ⚠️ **Nur ``EXISTS``.** Eine geänderte Markierung (``FETCH``) oder ein Löschen
 (``EXPUNGE``) ist keine neue Post, und jede eigene Handlung löste es aus. Das

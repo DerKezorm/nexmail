@@ -205,8 +205,53 @@ def noch_vorhanden(db: Session, nachrichten: list[Nachricht]) -> list[Nachricht]
     return bleiben
 
 
+@dataclass
+class Geparkt:
+    """Eine angemeldete Verbindung, die zwischen zwei Handlungen wartet."""
+
+    #: Der rohe Klient (``imap.IMAPClient``), nie die geliehene Hülle.
+    klient: object
+    #: Woran die Zugangsdaten zu erkennen sind (``imap.zugangsmerkmal``).
+    merkmal: str
+    #: Wann sie aufgebaut wurde (Uhr ``Verbindungshalter.uhr``).
+    aufgebaut: float
+    #: Bis wann sie warm bleibt. Nur eine Handlung eines Menschen schiebt das hinaus.
+    warm_bis: float
+    #: Seit wann sie hier liegt.
+    seit: float
+
+
+#: ⚠️ **Höchstalter einer geparkten Verbindung, gezählt ab dem Aufbau.** Wer
+#: ununterbrochen klickt, hält sie sonst beliebig lange offen; Gmail brach
+#: lange Verbindungen im Betrieb alle 15 bis 30 Minuten ab (Issue #9), und
+#: ein OAuth-Zugriffstoken lebt eine Stunde. Zehn Minuten liegen weit davor.
+HOECHSTALTER_SEKUNDEN = 600.0
+
+#: Wie oft der Aufräumer nach abgelaufenen Verbindungen sieht.
+AUFRAEUMEN_SEKUNDEN = 5.0
+
+#: So lange darf das Abmelden einer abgelaufenen Verbindung höchstens dauern.
+#: ⚠️ Der Aufräumer hält dabei das Schloss des Postfachs: Ein schweigender
+#: Server darf damit niemanden länger aufhalten als diese Frist.
+ABMELDEN_FRIST = 2.0
+
+
 class Verbindungshalter:
-    """Die eine Verbindung je Konto, mit Schloss.
+    """Das Schloss je Konto, und die eine Verbindung, die zwischen zwei Handlungen wartet.
+
+    ⚠️ **Eine Verbindung je Postfach, auch mit dem Parken (20.12.2026).** Bis
+    0.40.3 hielt der Halter trotz seines Namens keine Verbindung: Jede
+    Handlung baute eine auf (TCP, TLS, Gruß, Anmeldung) und meldete sich
+    danach ab, fünf bis acht Umläufe zum Mailserver je Klick. Jetzt legt
+    ``imap.fuer_konto`` eine Verbindung nach einer Handlung hier ab, statt sie
+    abzumelden, und die nächste Handlung desselben Postfachs nimmt sie. Es
+    bleibt bei einer: Geparkt und geliehen wird nur unter dem Schloss des
+    Postfachs, und eine geparkte Verbindung ist in dieser Zeit die einzige.
+
+    ⚠️ **Im Ruhezustand hält nexmail keine Verbindung.** Warm bleibt sie nur
+    ``NEXMAIL_IMAP_WARM_SEKUNDEN`` nach der letzten Handlung eines Menschen;
+    Takt, Vorladen und Regeln benutzen eine geparkte, verlängern aber nicht.
+    Danach meldet der Aufräumer sie ab (``aufraeumen``).
 
     Bewusst kein Vorrat mehrerer Verbindungen: Apple lässt genau eine zu, und
     ein Vorrat, der bei einem Anbieter funktioniert und beim nächsten zum
@@ -216,10 +261,133 @@ class Verbindungshalter:
     def __init__(self) -> None:
         self._schloesser: dict[str, Kontoschloss] = {}
         self._verwaltung = threading.Lock()
+        self._geparkt: dict[str, Geparkt] = {}
+        #: Die Uhr des Parkens; Tests stellen sie, statt zu warten.
+        self.uhr = time.monotonic
 
     def schloss(self, konto_id: str) -> Kontoschloss:
         with self._verwaltung:
             return self._schloesser.setdefault(konto_id, Kontoschloss())
+
+    def haelt_hier(self, konto_id: str) -> bool:
+        """Hält dieser Faden gerade das Schloss dieses Postfachs?
+
+        ⚠️ **Die Bedingung fürs Leihen und fürs Parken.** Wer ohne Schloss
+        verbindet (die IDLE-Wache, der Verbindungstest beim Anlegen), bekommt
+        nie eine geparkte Verbindung und parkt nie: Sonst wären es zwei, oder
+        die eine ginge in ein IDLE, aus dem sie nie zurückkommt.
+        """
+        with self._verwaltung:
+            schloss = self._schloesser.get(konto_id)
+        return schloss is not None and schloss.gehalten_hier()
+
+    def herausnehmen(self, konto_id: str) -> Geparkt | None:
+        """Die geparkte Verbindung dieses Postfachs nehmen, falls es eine gibt."""
+        with self._verwaltung:
+            return self._geparkt.pop(konto_id, None)
+
+    def parken(self, konto_id: str, eintrag: Geparkt) -> None:
+        """Eine Verbindung für die nächste Handlung ablegen. Nur unter dem Schloss."""
+        with self._verwaltung:
+            alt = self._geparkt.pop(konto_id, None)
+            self._geparkt[konto_id] = eintrag
+        if alt is not None and alt.klient is not eintrag.klient:
+            # Kann unter dem Schloss nicht vorkommen; wenn doch, nie zwei.
+            imapdienst.wegwerfen(alt.klient)
+
+    def verwerfen(self, konto_id: str) -> bool:
+        """Die geparkte Verbindung eines Postfachs sofort kappen (entfernt, Zugang geändert)."""
+        eintrag = self.herausnehmen(konto_id)
+        if eintrag is None:
+            return False
+        imapdienst.wegwerfen(eintrag.klient)
+        return True
+
+    def geparkt(self) -> dict[str, Geparkt]:
+        """Was gerade geparkt ist (für Tests und Protokoll), als Kopie."""
+        with self._verwaltung:
+            return dict(self._geparkt)
+
+    def aufraeumen(self) -> int:
+        """Abgelaufene geparkte Verbindungen abmelden. Gibt zurück, wie viele.
+
+        ⚠️ **Stellt sich nie an.** Das Schloss nur mit ``wenn_frei``: Hält es
+        gerade jemand, ist die Verbindung ohnehin nicht geparkt oder gleich
+        wieder in Gebrauch; die nächste Runde sieht wieder hin. Abgemeldet wird
+        außerhalb der Verwaltungssperre (sonst wartete jedes ``schloss`` auf
+        den Mailserver) und mit der kurzen Frist ``ABMELDEN_FRIST``.
+        """
+        jetzt = self.uhr()
+        with self._verwaltung:
+            faellig = [
+                konto_id
+                for konto_id, e in self._geparkt.items()
+                if e.warm_bis <= jetzt or jetzt - e.aufgebaut >= HOECHSTALTER_SEKUNDEN
+            ]
+        abgemeldet = 0
+        for konto_id in faellig:
+            schloss = self.schloss(konto_id)
+            if not schloss.wenn_frei():
+                continue
+            try:
+                with self._verwaltung:
+                    e = self._geparkt.get(konto_id)
+                    jetzt = self.uhr()
+                    if e is None or (e.warm_bis > jetzt and jetzt - e.aufgebaut < HOECHSTALTER_SEKUNDEN):
+                        continue
+                    del self._geparkt[konto_id]
+                imapdienst.abmelden(e.klient, frist=ABMELDEN_FRIST)
+                abgemeldet += 1
+            finally:
+                schloss.__exit__(None, None, None)
+        return abgemeldet
+
+    def alle_kappen(self) -> int:
+        """Beim Herunterfahren: jede geparkte Verbindung sofort kappen, ohne ``LOGOUT``.
+
+        ⚠️ ``docker stop`` lässt zehn Sekunden (Falle „EREIGNIS_WARTEN = 8“);
+        ein Abmelden je Postfach bei einem schweigenden Server kostete mehr.
+        """
+        with self._verwaltung:
+            alle = list(self._geparkt.values())
+            self._geparkt.clear()
+        for e in alle:
+            imapdienst.wegwerfen(e.klient)
+        return len(alle)
+
+
+_aufraeumfaden: threading.Thread | None = None
+_aufraeumen_halt = threading.Event()
+
+
+def _aufraeumschleife() -> None:
+    while not _aufraeumen_halt.wait(AUFRAEUMEN_SEKUNDEN):
+        try:
+            HALTER.aufraeumen()
+        except Exception as fehler:  # noqa: BLE001
+            # Der Faden darf nie sterben - sonst blieben warme Verbindungen offen.
+            logger.warning("The IMAP connection sweep failed a round: %s", fehler)
+
+
+def aufraeumer_starten() -> None:
+    """Den Aufräumer der warmen Verbindungen anwerfen (``main.lebenslauf``)."""
+    global _aufraeumfaden
+
+    if imapdienst.warm_sekunden() <= 0:
+        return
+    if _aufraeumfaden is not None and _aufraeumfaden.is_alive():
+        return
+    _aufraeumen_halt.clear()
+    _aufraeumfaden = threading.Thread(
+        target=_aufraeumschleife, name="nexmail-verbindungen", daemon=True
+    )
+    _aufraeumfaden.start()
+
+
+def aufraeumer_anhalten() -> int:
+    """Den Aufräumer anhalten und alle geparkten Verbindungen kappen."""
+    _aufraeumen_halt.set()
+    return HALTER.alle_kappen()
 
 
 #: Ab wie vielen Sekunden Warten auf das Schloss eines Postfachs ins Protokoll
@@ -244,6 +412,12 @@ class Kontoschloss:
         #: Wie viele gerade auf das Schloss warten (``wird_gewartet``).
         self._wartende = 0
         self._zaehlen = threading.Lock()
+        #: Der Faden, der das Schloss hält (``threading.get_ident``), sonst ``None``.
+        self._besitzer: int | None = None
+
+    def gehalten_hier(self) -> bool:
+        """Hält der laufende Faden dieses Schloss? Bedingung fürs Parken (``Verbindungshalter``)."""
+        return self._besitzer == threading.get_ident() and self._schloss.locked()
 
     def wird_gewartet(self) -> bool:
         """Wartet gerade jemand auf dieses Schloss?
@@ -265,6 +439,7 @@ class Kontoschloss:
         """
         if not self._schloss.acquire(blocking=False):
             return False
+        self._besitzer = threading.get_ident()
         self._halter = _wer(sys._getframe(1))
         self._seit = time.monotonic()
         return True
@@ -302,11 +477,13 @@ class Kontoschloss:
                     halter or "?",
                     beginn - seit if seit else 0.0,
                 )
+        self._besitzer = threading.get_ident()
         self._halter = _wer(sys._getframe(1))
         self._seit = time.monotonic()
         return self
 
     def __exit__(self, *_fehler) -> None:
+        self._besitzer = None
         self._halter = ""
         self._seit = 0.0
         self._schloss.release()
@@ -1216,10 +1393,12 @@ _unterwegs_fehler: dict[int, Exception] = {}
 _unterwegs_schloss = threading.Lock()
 
 
-def _koerper_im_faden(nachricht_id: int) -> None:
+def _koerper_im_faden(nachricht_id: int, warm: bool = False) -> None:
     from ..db import SessionLocal
 
     SCHLOSS_FRIST.set(HINTERGRUND_FRIST)
+    # Auf diesen Faden wartet ein Mensch: Seine Verbindung bleibt danach warm.
+    imapdienst.WARM_HALTEN.set(warm)
     try:
         with SessionLocal() as db:
             nachricht = db.get(Nachricht, nachricht_id)
@@ -1262,7 +1441,7 @@ def koerper_mit_frist(nachricht_id: int, frist: float) -> None:
             _unterwegs_fehler.pop(nachricht_id, None)
             faden = threading.Thread(
                 target=_koerper_im_faden,
-                args=(nachricht_id,),
+                args=(nachricht_id, imapdienst.WARM_HALTEN.get()),
                 name="nexmail-koerper",
                 daemon=True,
             )
@@ -1370,10 +1549,14 @@ def ordner_nachziehen(konto_id: str, ordner_id: int) -> bool:
         _ordner_unterwegs.add(ordner_id)
         _ordner_zuletzt[ordner_id] = jetzt
 
+    # Wer den Ordner öffnet, ist ein Mensch: Die Verbindung danach bleibt warm.
+    warm = imapdienst.WARM_HALTEN.get()
+
     def lauf() -> None:
         from ..db import SessionLocal
 
         token = SCHLOSS_FRIST.set(HINTERGRUND_FRIST)
+        warm_marke = imapdienst.WARM_HALTEN.set(warm)
         try:
             for _ in range(ORDNER_OEFFNEN_RUNDEN):
                 with SessionLocal() as db:
@@ -1407,6 +1590,7 @@ def ordner_nachziehen(konto_id: str, ordner_id: int) -> bool:
         except Exception as fehler:  # noqa: BLE001 - niemand wartet darauf
             logger.info("Bringing folder %s up to date did not finish: %s", ordner_id, fehler)
         finally:
+            imapdienst.WARM_HALTEN.reset(warm_marke)
             SCHLOSS_FRIST.reset(token)
             with _unterwegs_schloss:
                 _ordner_unterwegs.discard(ordner_id)

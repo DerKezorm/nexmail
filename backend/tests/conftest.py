@@ -30,6 +30,10 @@ os.environ["NEXMAIL_CLIENT_IP"] = ""
 # Verbindungen aufmacht, waere die unangenehmste Sorte Flackern: Er schlaegt
 # irgendwo zu, wo niemand ihn erwartet.
 os.environ["NEXMAIL_TAKT_SEKUNDEN"] = "0"
+# ⚠️ Keine warmen IMAP-Verbindungen in der bestehenden Reihe: Ihre Doppelgänger
+# zählen Anmeldungen und Abmeldungen je Handlung. ``test_warme_verbindung.py``
+# schaltet sie je Test wieder ein.
+os.environ["NEXMAIL_IMAP_WARM_SEKUNDEN"] = "0"
 #: Der Einrichtungscode der Tests (Kontenmodul): fest, damit ``einrichten`` ihn kennt.
 EINRICHTUNGSCODE = "test-einrichtung-code"
 os.environ["NEXMAIL_SETUP_TOKEN"] = EINRICHTUNGSCODE
@@ -117,6 +121,17 @@ def ziel_sofort_nachziehen(monkeypatch):
     monkeypatch.setattr(vorladen, "_einzeln_unterwegs", set())
     monkeypatch.setattr(abgleich, "_ordner_zuletzt", {})
     monkeypatch.setattr(abgleich, "_ordner_unterwegs", set())
+
+
+@pytest.fixture(autouse=True)
+def keine_geparkten_verbindungen():
+    """Die geparkten IMAP-Verbindungen leben im Arbeitsspeicher (``abgleich.HALTER``):
+    zwischen zwei Tests keine stehen lassen."""
+    from app.services import abgleich
+
+    abgleich.HALTER.alle_kappen()
+    yield
+    abgleich.HALTER.alle_kappen()
 
 
 @pytest.fixture(autouse=True)

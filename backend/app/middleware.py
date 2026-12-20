@@ -196,6 +196,30 @@ class AppFristMiddleware:
             abgleich.SCHLOSS_FRIST.reset(schloss)
 
 
+class WarmMiddleware:
+    """Eine Anfrage ist ein Mensch (oder ein Gerät): Ihre IMAP-Verbindung bleibt danach warm.
+
+    ⚠️ **Hier und nicht in einer Abhängigkeit**, aus demselben Grund wie bei
+    ``AppFristMiddleware``. Fäden im Hintergrund haben den Wert nicht und
+    verlängern deshalb keine warme Verbindung (``imap.WARM_HALTEN``).
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        from .services import imap
+
+        marke = imap.WARM_HALTEN.set(True)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            imap.WARM_HALTEN.reset(marke)
+
+
 class VorgangMiddleware:
     """Jede Anfrage bekommt eine Nummer — und die steht in jeder Log-Zeile.
 

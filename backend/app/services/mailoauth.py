@@ -394,7 +394,11 @@ def entfernen(db: Session, person: Benutzer, zugang_id: str) -> None:
     # ⚠️ Vor dem Loeschen merken: Nach dem ``commit`` ist die Zeile weg, und
     # ein Zugriff auf ``zugang.art`` schluege dann fehl.
     art, wie_viele = zugang.art, (len(konten), len(kalender), len(buecher))
+    from .abgleich import HALTER
+
     for konto in konten:
+        # Eine warme Verbindung über diese Zustimmung fliegt mit hinaus (20.12.2026).
+        HALTER.verwerfen(konto.id)
         db.delete(konto)
     for eintrag in kalender:
         db.delete(eintrag)

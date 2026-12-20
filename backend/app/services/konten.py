@@ -293,6 +293,11 @@ def aendern(db: Session, benutzer: Benutzer, konto_id: str, daten: Zugangsdaten)
         )
 
     db.commit()
+    # ⚠️ **Eine warme Verbindung mit den alten Zugangsdaten fliegt sofort hinaus**
+    # (20.12.2026); ``imap.zugangsmerkmal`` fängt es zusätzlich beim nächsten Leihen.
+    from .abgleich import HALTER
+
+    HALTER.verwerfen(konto.id)
     logger.info("A mailbox was changed.")
     return konto
 
@@ -404,8 +409,12 @@ def entfernen(
         ):
             db.delete(kalender)
             wie_viele += 1
+    kennung = konto.id
     db.delete(konto)
     db.commit()
+    from .abgleich import HALTER
+
+    HALTER.verwerfen(kennung)
     logger.info("A mailbox was removed, along with %d calendar(s).", wie_viele)
 
 

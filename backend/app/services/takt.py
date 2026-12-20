@@ -8,6 +8,16 @@ wieder auf; dieselbe Verbindung, die auch ein Klick auf „Aktualisieren"
 benutzt, und dasselbe Schloss. Wer den Preis zahlen will, schaltet IDLE je
 Postfach ein (``postfachwache.py``); der Takt läuft trotzdem als Netz darunter.
 
+⚠️ **Daran ändern die warmen Verbindungen nichts (20.12.2026,
+``NEXMAIL_IMAP_WARM_SEKUNDEN``).** Warm bleibt eine Verbindung nur eine Minute
+nach der letzten Handlung eines Menschen, und nur unter dem Schloss; der Takt
+benutzt eine solche, wenn er sie vorfindet, verlängert sie aber nicht. Im
+Ruhezustand ist also weiter keine offen, und eine Handlung muss nichts
+unterbrechen: Wer sie hält, hält auch das Schloss. Jede Leitung behält ihre
+Fristen (``imap.ZEITGRENZE``, die Probe ``imap.PROBE_FRIST``), eine geparkte
+trägt sich beim Leihen in ``VERBINDUNGEN_MERKEN`` ein, damit die Wache unten
+auch sie kappen kann.
+
 ⚠️ **Jede Runde der Posteingang, alle ``ORDNER_BLICK_SEKUNDEN`` auch der Rest**
 (Issue #35). Bis 0.39.0 holte der Takt nur den Posteingang, und der Kommentar
 hier versprach, dass „alles andere“ beim Öffnen des Ordners kommt. Das war nie

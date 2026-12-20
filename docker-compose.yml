@@ -112,6 +112,12 @@ services:
       # and never without a backup), then remove it again.
       NEXMAIL_KENNUNGEN_UMBAUEN: ${NEXMAIL_KENNUNGEN_UMBAUEN:-}
 
+      # How long an IMAP connection stays signed in after your last action, so
+      # the next click reuses it instead of signing in again (seconds). The
+      # background sync uses such a connection but never extends it; at rest
+      # nexmail keeps none open. 0 signs in and out for every action.
+      NEXMAIL_IMAP_WARM_SEKUNDEN: ${NEXMAIL_IMAP_WARM_SEKUNDEN:-60}
+
       # Display time zone, e.g. Europe/Berlin.
       # ⚠️ **A container runs in UTC**, you do not. Without this the interface
       # uses the browser's zone — on your phone abroad, the wrong one. It can
