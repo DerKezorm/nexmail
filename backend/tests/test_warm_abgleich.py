@@ -270,6 +270,30 @@ def _einmal_tot(welt, monkeypatch, befehl="list_folders"):
     monkeypatch.setattr(welt, befehl, tot)
 
 
+def test_scheitert_das_melden_wird_die_leitung_trotzdem_abgegeben(db, konto, welt, monkeypatch):
+    _mensch_oeffnet(db, konto)
+    _einmal_tot(welt, monkeypatch)
+
+    lage = {"gemeldet": False, "danach_gekappt": 0}
+
+    def kaputt(*_a, **_k):
+        lage["gemeldet"] = True
+        raise RuntimeError("Sitzung gesperrt")
+
+    echt_wegwerfen = imapdienst.wegwerfen
+
+    def wegwerfen(klient):
+        lage["danach_gekappt"] += lage["gemeldet"]
+        echt_wegwerfen(klient)
+
+    monkeypatch.setattr(anmeldewache, "melden", kaputt)
+    monkeypatch.setattr(imapdienst, "wegwerfen", wegwerfen)
+    with pytest.raises(RuntimeError):
+        abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert lage["danach_gekappt"] == 1
+    assert konto.id not in abgleich.HALTER.geparkt()
+
+
 def test_ein_abriss_beim_vorab_status_heilt_wie_jeder_abriss(db, konto, welt, monkeypatch):
     """Kein roher ``abort`` aus der Runde: Der Abgleich des Ordners merkt es selbst."""
     welt.einwerfen("INBOX", 2, "Zwei")

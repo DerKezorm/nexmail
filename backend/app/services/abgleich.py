@@ -2090,15 +2090,19 @@ def konto_abgleichen(
             konto.letzter_fehler_art = ""
             db.commit()
         finally:
-            nachher = imapdienst.anmeldung(geliehen)
-            if isinstance(nachher, imapdienst.Verbindungsfehler):
-                _stoerung_merken(db, konto, nachher)
-            elif nachher == "neu":
-                _stoerung_merken(db, konto, None)
             try:
-                klient.logout()
-            except Exception:  # noqa: BLE001
-                pass
+                nachher = imapdienst.anmeldung(geliehen)
+                if isinstance(nachher, imapdienst.Verbindungsfehler):
+                    _stoerung_merken(db, konto, nachher)
+                elif nachher == "neu":
+                    _stoerung_merken(db, konto, None)
+            finally:
+                # Auch wenn das Melden scheitert (Sitzung nach einem
+                # Datenbankfehler): die Leitung nie offen liegen lassen.
+                try:
+                    klient.logout()
+                except Exception:  # noqa: BLE001
+                    pass
 
     # ⚠️ **Regeln laufen hier, nach dem Abgleich — und nur auf Neues.**
     # Innerhalb des Schlosses ginge es nicht: Eine Regel, die verschiebt,
