@@ -435,9 +435,14 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
         )
         return []
     if not erzwingen and zustand["laeufe"] >= VERSUCHE:
+        # ``begonnen`` nennt die Tabellen, in denen ein Lauf stehen blieb (seit 20.12.2026 auch in der Zeile); leer
+        # heisst, er kam nie bis zur ersten Tabelle (Platz, Pruefen, Messen, Sicherung).
+        stehen = [f"{name} ({zahl}x)" for name, zahl in sorted(begonnen.items())]
         logger.warning(
-            "The tables for unique ids are not rebuilt: the rebuild did not finish %s times. %s",
-            zustand["laeufe"], _WEG,
+            "The tables for unique ids are not rebuilt: the rebuild did not finish %s times, %s. %s",
+            zustand["laeufe"],
+            "it stopped in table " + ", ".join(stehen) if stehen else "it stopped before the first table",
+            _WEG,
         )
         return []
 

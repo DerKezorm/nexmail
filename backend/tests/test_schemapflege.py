@@ -538,6 +538,7 @@ def test_zwei_unfertige_versuche_dann_startet_nexmail_mit_der_alten_tabelle(monk
 
     assert "Rebuilding table nachricht" not in caplog.text
     assert caplog.text.count("the rebuild did not finish 2 times") == 1, "Eine Zeile je Start."
+    assert "it stopped in table nachricht (2x)" in caplog.text, "Die Zeile nennt die Tabelle, in der er stehen blieb."
     assert [t.name for t in umbau.ohne_autoincrement()] == ["nachricht"]
     assert len(_sicherungen()) == 1
     assert _stand()["zeilen:nachricht"] == vorher["zeilen:nachricht"]
@@ -847,7 +848,7 @@ def test_ein_fehler_vor_der_schleife_laesst_den_start_laufen_und_wiederholt_sich
     init_db()
 
     assert len(aufrufe) == 2
-    assert "the rebuild did not finish 2 times" in caplog.text
+    assert "the rebuild did not finish 2 times, it stopped before the first table" in caplog.text
 
 
 def _nachricht_ist_gross(monkeypatch):
