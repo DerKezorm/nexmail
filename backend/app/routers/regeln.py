@@ -251,6 +251,9 @@ def signatur_aendern(
         return _signatur(
             signaturdienst.aendern(db, person, signatur_id, **eingabe.model_dump())
         )
+    except signaturdienst.SignaturbildFehler as fehler:
+        # Die Anfrage passt nicht, nicht die Kennung: 400 wie beim Anlegen.
+        raise MeldungHttp.aus(fehler) from fehler
     except signaturdienst.SignaturFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_404_NOT_FOUND) from fehler
 

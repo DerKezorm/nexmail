@@ -29,6 +29,21 @@ class SignaturFehler(Meldung, RuntimeError):
     """Etwas, das der Betreiber lesen soll."""
 
 
+class SignaturbildFehler(SignaturFehler):
+    """Ein eingebettetes Bild passt nicht (Art, Größe, Zahl): 400, auch beim Ändern."""
+
+
+def _bilder_pruefen(html: str) -> None:
+    # ⚠️ Ablehnen statt stumm entfernen (20.12.2026), siehe ``bereinigen.eingebettete_bilder_pruefen``.
+    befund = bereinigen.eingebettete_bilder_pruefen(html)
+    if befund == "zu_gross":
+        raise SignaturbildFehler("signatur_bild_zu_gross", kb=bereinigen.EINGEBETTET_KB)
+    if befund == "zu_viele":
+        raise SignaturbildFehler("signatur_bild_zu_viele", hoechstens=bereinigen.EINGEBETTET_HOECHSTENS)
+    if befund:
+        raise SignaturbildFehler("signatur_bild_keine_bilddatei")
+
+
 def meine(db: Session, person: Benutzer) -> list[Signatur]:
     return list(
         db.execute(
@@ -66,6 +81,7 @@ def anlegen(
 ) -> Signatur:
     if not name.strip():
         raise SignaturFehler("signatur_name_fehlt")
+    _bilder_pruefen(html)
 
     eintrag = Signatur(
         benutzer_id=person.id,
@@ -89,6 +105,7 @@ def aendern(db: Session, person: Benutzer, signatur_id: int, **felder) -> Signat
             raise SignaturFehler("signatur_name_fehlt")
         eintrag.name = str(felder["name"]).strip()
     if "html" in felder and felder["html"] is not None:
+        _bilder_pruefen(str(felder["html"]))
         eintrag.html = bereinigen.fuer_signatur(str(felder["html"]))
     if "konto_id" in felder and felder["konto_id"] is not None:
         eintrag.konto_id = str(felder["konto_id"])
@@ -123,4 +140,4 @@ def _nur_eine_standard(db: Session, person: Benutzer, gewaehlt: Signatur) -> Non
             andere.standard = False
 
 
-__all__ = ["SignaturFehler", "aendern", "anlegen", "entfernen", "fuer_konto", "meine"]
+__all__ = ["SignaturFehler", "SignaturbildFehler", "aendern", "anlegen", "entfernen", "fuer_konto", "meine"]

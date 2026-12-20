@@ -70,3 +70,75 @@ def test_mehrere_logos_bekommen_je_eine_eigene_kennung():
     )
     kennungen = [t["Content-ID"] for t in message_from_bytes(roh).walk() if t.get("Content-ID")]
     assert len(kennungen) == len(set(kennungen)) == 2
+
+
+# --- Ablehnen statt stumm entfernen (20.12.2026) --- #
+#
+# Bis dahin nahm das Speichern ein Bild über 512 KB still heraus (201, danach ``<p></p>``), und eine Textdatei, die
+# sich ``image/png`` nannte, blieb als kaputtes Bild stehen. Jetzt lehnt der Server mit einer Kennung ab.
+
+
+def _bild(inhalt: bytes, art: str = "png") -> str:
+    return f'<p><img src="data:image/{art};base64,{base64.b64encode(inhalt).decode()}"></p><p>Gruß</p>'
+
+
+def test_ein_zu_grosses_bild_wird_abgelehnt_nicht_entfernt(klient):
+    from conftest import einrichten
+
+    einrichten(klient)
+    gross = PNG + b"\x00" * (700 * 1024)
+
+    antwort = klient.post("/api/signaturen", json={"name": "Groß", "html": _bild(gross)})
+
+    assert antwort.status_code == 400, antwort.text
+    assert antwort.json()["detail"] == "signatur_bild_zu_gross"
+    assert antwort.json()["werte"] == {"kb": bereinigen.EINGEBETTET_KB}
+    assert klient.get("/api/signaturen").json() == []
+
+
+def test_was_kein_bild_ist_wird_abgelehnt(klient):
+    from conftest import einrichten
+
+    einrichten(klient)
+    for html in (_bild(b"das ist kein bild"), _bild(b"<svg></svg>", "svg+xml"), _bild(b"RIFF1234WAVE", "webp")):
+        antwort = klient.post("/api/signaturen", json={"name": "Kein Bild", "html": html})
+        assert antwort.status_code == 400, html
+        assert antwort.json()["detail"] == "signatur_bild_keine_bilddatei"
+
+
+def test_beim_aendern_bleibt_die_alte_fassung_und_es_ist_400(klient):
+    from conftest import einrichten
+
+    einrichten(klient)
+    alt = klient.post("/api/signaturen", json={"name": "Mit Logo", "html": LOGO}).json()
+
+    antwort = klient.put(
+        f"/api/signaturen/{alt['id']}", json={"name": "Neu", "html": _bild(PNG + b"\x00" * (700 * 1024))}
+    )
+
+    assert antwort.status_code == 400, antwort.text
+    assert antwort.json()["detail"] == "signatur_bild_zu_gross"
+    (jetzt,) = klient.get("/api/signaturen").json()
+    assert jetzt["name"] == "Mit Logo" and "data:image/png" in jetzt["html"]
+
+
+def test_echte_bilder_aller_vier_arten_gehen_durch(klient):
+    from conftest import einrichten
+
+    einrichten(klient)
+    for inhalt, art in ((PNG, "png"), (b"\xff\xd8\xff\xe0" + b"\x00" * 20, "jpeg"), (b"GIF89a" + b"\x00" * 20, "gif"),
+                        (b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 20, "webp")):
+        antwort = klient.post("/api/signaturen", json={"name": art, "html": _bild(inhalt, art)})
+        assert antwort.status_code == 201, art
+        assert f"data:image/{art};base64," in antwort.json()["html"]
+
+
+def test_zu_viele_bilder_werden_abgelehnt(klient):
+    from conftest import einrichten
+
+    einrichten(klient)
+    html = LOGO * (bereinigen.EINGEBETTET_HOECHSTENS + 1)
+    antwort = klient.post("/api/signaturen", json={"name": "Viele", "html": html})
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == "signatur_bild_zu_viele"
+    assert klient.post("/api/signaturen", json={"name": "Genug", "html": LOGO * 2}).status_code == 201

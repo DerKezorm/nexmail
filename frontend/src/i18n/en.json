@@ -1682,6 +1682,9 @@
     "server_fehlt": "Server addresses are required.",
     "sich_selbst_entfernen": "You cannot remove yourself.",
     "sicherheit_ungueltig": "Encryption has to be SSL/TLS or STARTTLS.",
+    "signatur_bild_keine_bilddatei": "A picture in the signature is not a PNG, JPEG, GIF or WebP file. Take it out and insert one of these kinds.",
+    "signatur_bild_zu_gross": "A picture in the signature is too large. Up to {{kb}} KB per picture are allowed.",
+    "signatur_bild_zu_viele": "The signature has too many pictures. At most {{hoechstens}} are allowed.",
     "signatur_name_fehlt": "The signature needs a name.",
     "signatur_unbekannt": "There is no such signature.",
     "sitzung_ist_aktuell": "That is the current session; use sign out for it.",
@@ -1850,7 +1853,8 @@
     "speichern": "Save signature",
     "entfernen": "Remove signature",
     "entfernen_sicher": "Remove the signature {{name}}?",
-    "bild_zu_gross": "The picture is too large or not a PNG, JPEG, GIF or WebP file. Up to {{kb}} KB are allowed."
+    "bild_zu_gross": "“{{name}}” is too large for a signature. Up to {{kb}} KB per picture are allowed.",
+    "bild_keine_bilddatei": "“{{name}}” is not a PNG, JPEG, GIF or WebP file."
   },
   "stoerung": {
     "stamm": "Your mailboxes could not be loaded. They are not gone. The server is just not answering right now.",

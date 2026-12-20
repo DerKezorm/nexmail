@@ -29,17 +29,43 @@ interface KontoZeile {
 
 /** Wie groß ein Bild in einer Signatur sein darf; der Server hält dieselbe Grenze. */
 export const SIGNATURBILD_KB = 512
-const SIGNATURBILD_ARTEN = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 
-/** Ein Bild für die Signatur als ``data:``-Adresse, leer bei falscher Art oder zu groß. */
-export async function signaturBild(datei: File): Promise<string> {
-  if (!SIGNATURBILD_ARTEN.includes(datei.type) || datei.size > SIGNATURBILD_KB * 1024) return ''
-  return await new Promise<string>((fertig) => {
+/** Woran man die erlaubten Arten am Inhalt erkennt, nicht an der Endung. */
+const KENNUNGEN: { art: string; bytes: (number | null)[] }[] = [
+  { art: 'image/png', bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
+  { art: 'image/jpeg', bytes: [0xff, 0xd8, 0xff] },
+  { art: 'image/gif', bytes: [0x47, 0x49, 0x46, 0x38] },
+  // RIFF....WEBP
+  { art: 'image/webp', bytes: [0x52, 0x49, 0x46, 0x46, null, null, null, null, 0x57, 0x45, 0x42, 0x50] },
+]
+
+/** Die Art eines Bildes aus seinen ersten Bytes, leer bei allem anderen. */
+export function bildArt(anfang: Uint8Array): string {
+  const treffer = KENNUNGEN.find(
+    (k) => anfang.length >= k.bytes.length && k.bytes.every((b, i) => b === null || anfang[i] === b),
+  )
+  return treffer?.art ?? ''
+}
+
+export type Signaturbild = { quelle: string; grund?: undefined } | { quelle?: undefined; grund: 'keine_bilddatei' | 'zu_gross' }
+
+/** Ein Bild für die Signatur als ``data:``-Adresse, sonst der Grund.
+ *
+ *  ⚠️ **Am Inhalt geprüft, nicht an der Endung** (20.12.2026). Der Browser
+ *  meldet den Typ nach dem Dateinamen: Eine Textdatei namens `logo.png` kam als
+ *  `image/png` durch und stand als kaputtes Bild im Editor. Und abgelehnt wird
+ *  mit Grund: Bis dahin stand für beides derselbe Satz da. */
+export async function signaturBild(datei: File): Promise<Signaturbild> {
+  if (datei.size > SIGNATURBILD_KB * 1024) return { grund: 'zu_gross' }
+  const art = bildArt(new Uint8Array(await datei.slice(0, 16).arrayBuffer()))
+  if (!art) return { grund: 'keine_bilddatei' }
+  const quelle = await new Promise<string>((fertig) => {
     const leser = new FileReader()
     leser.onload = () => fertig(typeof leser.result === 'string' ? leser.result : '')
     leser.onerror = () => fertig('')
-    leser.readAsDataURL(datei)
+    leser.readAsDataURL(new Blob([datei], { type: art }))
   })
+  return quelle ? { quelle } : { grund: 'keine_bilddatei' }
 }
 
 function leer(): SignaturZeile {
@@ -107,9 +133,15 @@ export function Signaturen() {
             // Senden macht der Server daraus einen Teil der Mail. ⚠️ Klein halten:
             // Es fährt bei **jeder** Mail mit, darum die Grenze.
             aufBild={async (datei) => {
-              const quelle = await signaturBild(datei)
-              setFehler(quelle ? '' : t('signaturen.bild_zu_gross', { kb: SIGNATURBILD_KB }))
-              return quelle
+              const bild = await signaturBild(datei)
+              setFehler(
+                bild.grund === 'zu_gross'
+                  ? t('signaturen.bild_zu_gross', { kb: SIGNATURBILD_KB, name: datei.name })
+                  : bild.grund === 'keine_bilddatei'
+                    ? t('signaturen.bild_keine_bilddatei', { name: datei.name })
+                    : '',
+              )
+              return bild.quelle ?? ''
             }}
           />
         </div>

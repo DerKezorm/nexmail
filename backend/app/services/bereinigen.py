@@ -553,6 +553,39 @@ def daten_bilder(html: str, kennung: Callable[[int], str]) -> tuple[str, list[tu
     return _DATEN_BILD.sub(loesen, html), bilder
 
 
+def _ist_bild(inhalt: bytes) -> bool:
+    """Ist der Inhalt eine der erlaubten Arten? Am Anfang erkannt; die Angabe in der Adresse ist nur eine Behauptung."""
+    if inhalt.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8")):
+        return True
+    return inhalt[:4] == b"RIFF" and inhalt[8:12] == b"WEBP"
+
+
+def eingebettete_bilder_pruefen(html: str) -> str:
+    """Was an den eingebetteten Bildern nicht geht (``keine_bilddatei``, ``zu_gross``, ``zu_viele``); leer, wenn alles passt.
+
+    ⚠️ **Ablehnen statt stumm entfernen** (20.12.2026). ``daten_bilder`` nimmt
+    einem unpassenden Bild die Quelle, und das Säubern wirft es weg: Ein Logo
+    über 512 KB verschwand beim Speichern einer Signatur ohne ein Wort, eine
+    Textdatei, die sich ``image/png`` nannte, blieb als kaputtes Bild stehen.
+    Wer speichert, soll vorher erfahren, was nicht geht und warum.
+    """
+    zahl = 0
+    for treffer in _DATEN_BILD.finditer(html or ""):
+        zahl += 1
+        art = treffer.group(3).lower()
+        try:
+            inhalt = base64.b64decode(re.sub(r"\s+", "", treffer.group(4)), validate=True)
+        except (ValueError, binascii.Error):
+            inhalt = b""
+        if art not in EINGEBETTETE_ARTEN or not inhalt or not _ist_bild(inhalt):
+            return "keine_bilddatei"
+        if len(inhalt) > EINGEBETTET_KB * 1024:
+            return "zu_gross"
+    if zahl > EINGEBETTET_HOECHSTENS:
+        return "zu_viele"
+    return ""
+
+
 _PLATZHALTER = "nexmail-eingebettet-{}.platzhalter"
 
 
