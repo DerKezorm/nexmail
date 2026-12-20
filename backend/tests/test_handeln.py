@@ -819,3 +819,42 @@ def test_endgueltig_loeschen_trifft_nach_neuaufbau_keine_mail_mit_derselben_kenn
     assert antwort.status_code == 404
     assert not [z for z in server.protokoll if z.startswith("STORE")]
 
+
+def _neu_nummeriert(server, pfad: str) -> None:
+    """Der Server nummeriert neu, nexmail hat noch nicht abgeglichen: Unter UID 1 liegt eine fremde Mail."""
+    alte = list(server.ordner[pfad]["nachrichten"].values())
+    server.ordner[pfad]["uidvalidity"] = 200
+    server.ordner[pfad]["nachrichten"] = {}
+    server.einwerfen(pfad, 1, "Fremd")
+    for i, eintrag in enumerate(alte, start=2):
+        server.ordner[pfad]["nachrichten"][i] = eintrag
+
+
+def test_endgueltig_loeschen_nach_neuer_uidvalidity_loescht_nichts(klient, db, welt):
+    """⚠️ Ohne Rückweg: Mit der alten UID wäre eine fremde Mail für immer weg."""
+    server, konto, _ = welt
+    handeln.in_rolle(db, [_mail(db, "Erste")], "papierkorb")
+    papierkorb = next(o for o in konto.ordner if o.rolle == "papierkorb")
+    abgleich.ordner_abgleichen(server, db, konto, papierkorb)
+    kennung = db.query(Nachricht).filter(Nachricht.ordner_id == papierkorb.id).one().id
+    _neu_nummeriert(server, "Deleted Messages")
+    server.protokoll.clear()
+
+    antwort = klient.post("/api/nachrichten/endgueltig", json={"ids": [kennung]})
+
+    assert antwort.status_code == 400, antwort.text
+    assert antwort.json()["detail"] == "schlagwort_ordner_veraltet"
+    assert not [z for z in server.protokoll if z.startswith(("STORE", "UID EXPUNGE"))]
+    assert len(server.ordner["Deleted Messages"]["nachrichten"]) == 2
+
+
+def test_verschieben_nach_neuer_uidvalidity_bewegt_nichts(klient, db, welt):
+    server, _, _ = welt
+    kennung = _mail(db, "Zweite").id
+    _neu_nummeriert(server, "INBOX")
+    server.protokoll.clear()
+
+    antwort = klient.post("/api/nachrichten/loeschen", json={"ids": [kennung]})
+
+    assert antwort.status_code == 400, antwort.text
+    assert not [z for z in server.protokoll if z.startswith(("MOVE", "COPY"))]

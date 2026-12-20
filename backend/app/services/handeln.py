@@ -102,6 +102,22 @@ def _noch_da(db: Session, nachrichten: list[Nachricht]) -> list[Nachricht]:
     return bleiben
 
 
+def _uidvaliditaet_pruefen(zustand, ordner: Ordner) -> None:
+    """Die UIDs der Datenbank gelten nur unter der UIDVALIDITY, unter der sie kamen.
+
+    ⚠️ **Nach dem SELECT rufen, vor dem ersten Befehl mit UIDs** (20.12.2026).
+    Hat der Server den Ordner neu nummeriert und nexmail ihn noch nicht wieder
+    abgeglichen, meinen die gespeicherten UIDs andere Mails: Ein ``MOVE``
+    verschöbe, ein ``EXPUNGE`` löschte eine fremde. Der nächste Abgleich baut
+    den Ordner neu auf; bis dahin wird abgelehnt. Dieselbe Prüfung wie
+    ``schlagworte._uidvaliditaet_pruefen`` und dieselbe Kennung.
+    """
+    gueltigkeit = int((zustand or {}).get(b"UIDVALIDITY", 0) or 0)
+    if ordner.uidvalidity and gueltigkeit and gueltigkeit != ordner.uidvalidity:
+        logger.info("Folder %s was renumbered on the server; nothing was changed.", ordner.pfad)
+        raise HandelnFehler("schlagwort_ordner_veraltet")
+
+
 def _je_ordner(db: Session, nachrichten: list[Nachricht], ziel_von, text: str) -> Rueckweg:
     """Eine Auswahl Ordner für Ordner erledigen.
 
@@ -181,7 +197,7 @@ def _ein_ordner(
         message_ids = [n.message_id for n in nachrichten if n.message_id]
         klient = imapdienst.fuer_konto(db, konto)
         try:
-            klient.select_folder(quelle.pfad, readonly=False)
+            _uidvaliditaet_pruefen(klient.select_folder(quelle.pfad, readonly=False), quelle)
             _verschieben_auf_dem_server(klient, uids, ziel.pfad)
         finally:
             try:
@@ -322,17 +338,24 @@ def ueber_konten(
 
     quell_pw, _ = kontendienst.passwoerter_lesen(quell_konto)
     ziel_pw, _ = kontendienst.passwoerter_lesen(ziel_konto)
-    uids = [n.uid for n in nachrichten]
-    message_ids = [n.message_id for n in nachrichten if n.message_id]
 
     # ⚠️ **Beide Schloesser, und immer in derselben Reihenfolge.** Zwei Zuege
     # in entgegengesetzter Richtung wuerden sich sonst gegenseitig aussperren.
     erst, dann = sorted((quell_konto.id, ziel_konto.id))
     with abgleich.HALTER.schloss(erst), abgleich.HALTER.schloss(dann):
+        # ⚠️ **Die UIDs erst unter den Schlössern bilden** (20.12.2026). Vorher
+        # entstanden sie vor dem Warten: Baute der Abgleich die Quelle derweil
+        # neu auf, meinten sie andere Mails, und die würden kopiert und an der
+        # Quelle gelöscht. Das Nachsehen über die Message-ID hält das nicht
+        # auf, wenn die gemeinte Mail schon von einem früheren Versuch im Ziel
+        # liegt.
+        nachrichten = _noch_da(db, nachrichten)
+        uids = [n.uid for n in nachrichten]
+        message_ids = [n.message_id for n in nachrichten if n.message_id]
         quell_klient = imapdienst.fuer_konto(db, quell_konto)
         ziel_klient = None
         try:
-            quell_klient.select_folder(quelle.pfad, readonly=True)
+            _uidvaliditaet_pruefen(quell_klient.select_folder(quelle.pfad, readonly=True), quelle)
             geholt = quell_klient.fetch(
                 uids, [abgleich.GANZE_MAIL, "FLAGS", "INTERNALDATE"]
             )
@@ -369,7 +392,7 @@ def ueber_konten(
                 )
 
             # Erst jetzt bei der Quelle weg.
-            quell_klient.select_folder(quelle.pfad, readonly=False)
+            _uidvaliditaet_pruefen(quell_klient.select_folder(quelle.pfad, readonly=False), quelle)
             quell_klient.add_flags(angekommen, [rb"\Deleted"])
             try:
                 quell_klient.uid_expunge(angekommen)
@@ -687,7 +710,7 @@ def _endgueltig_ein_ordner(
         bloecke = [uids[i : i + 500] for i in range(0, len(uids), 500)]
         klient = imapdienst.fuer_konto(db, konto)
         try:
-            klient.select_folder(ordner.pfad, readonly=False)
+            _uidvaliditaet_pruefen(klient.select_folder(ordner.pfad, readonly=False), ordner)
             uidplus = any(k.upper() == "UIDPLUS" for k in imapdienst.faehigkeiten(klient))
             for block in bloecke:
                 klient.add_flags(block, [rb"\Deleted"])

@@ -299,3 +299,106 @@ def test_rueckgaengig_ohne_verbindung_ist_502(klient, db, welt, monkeypatch):
 
     assert antwort.status_code == 502, antwort.text
     assert antwort.json()["detail"] == "Server not reachable."
+
+
+# --- Die UIDs der Quelle gelten nur unter ihrer UIDVALIDITY (20.12.2026) --- #
+
+
+def _quelle_neu_nummerieren(quelle_srv) -> None:
+    """Der Anbieter baut den Posteingang der Quelle neu auf: neue UIDVALIDITY.
+
+    Unter UID 1 und 2 liegen danach andere Mails; die gemeinten haben neue UIDs.
+    """
+    alte = quelle_srv.ordner["INBOX"]["nachrichten"]
+    quelle_srv.ordner["INBOX"]["uidvalidity"] = 200
+    quelle_srv.ordner["INBOX"]["nachrichten"] = {}
+    for uid, kennung in ((1, "<fremd-1@example.org>"), (2, "<fremd-2@example.org>")):
+        quelle_srv.einwerfen("INBOX", uid, "Fremd", gelesen=True, roh=_roh(kennung, "Fremd"))
+    for i, eintrag in enumerate(alte.values(), start=3):
+        quelle_srv.ordner["INBOX"]["nachrichten"][i] = eintrag
+
+
+def test_neue_uidvalidity_der_quelle_loescht_keine_fremde_mail(klient, db, welt):
+    """⚠️ Der Server hat neu nummeriert, nexmail noch nicht abgeglichen.
+
+    Mit den alten UIDs würde eine fremde Mail ins andere Postfach kopiert und
+    an der Quelle endgültig gelöscht.
+    """
+    quelle_srv, ziel_srv, quelle, ziel, nachrichten = welt
+    quelle.uidvalidity = 100
+    db.commit()
+    # Ein früherer Versuch hat die gemeinte Mail schon ins Ziel kopiert (der
+    # schlimmste Fall der Reihenfolge: zweimal da). Dann besteht auch das
+    # Nachsehen über die Message-ID, und nur die UIDVALIDITY hält auf.
+    ziel_srv.einwerfen("Archiv", 1, "Nummer 1", gelesen=True, roh=_roh("<eins@example.org>", "Nummer 1"))
+    _quelle_neu_nummerieren(quelle_srv)
+
+    antwort = klient.post(
+        "/api/nachrichten/verschieben", json={"ids": [nachrichten[0].id], "ordner_id": ziel.id}
+    )
+
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == "schlagwort_ordner_veraltet"
+    assert quelle_srv.geloescht == [], "Eine fremde Mail wurde an der Quelle gelöscht."
+    assert ziel_srv.angehaengt == []
+    assert len(quelle_srv.ordner["INBOX"]["nachrichten"]) == 4
+
+
+def test_beim_warten_neu_aufgebaute_quelle_loescht_keine_fremde_mail(
+    klient, db, welt, monkeypatch
+):
+    """Der Abgleich hielt das Schloss und hat den neu nummerierten Ordner geholt.
+
+    Die gemeinte Zeile ist danach fort (404); ihre alte UID meint jetzt eine
+    andere Mail und darf an keinen der beiden Server gehen.
+    """
+    quelle_srv, ziel_srv, quelle, ziel, nachrichten = welt
+    quelle.uidvalidity = 100
+    db.commit()
+    kennung = nachrichten[0].id
+    echt = abgleich.HALTER.schloss
+    gelaufen: list[bool] = []
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            if not gelaufen:
+                gelaufen.append(True)
+                from app.db import SessionLocal
+
+                _quelle_neu_nummerieren(quelle_srv)
+                with SessionLocal() as andere:
+                    konto = andere.get(Konto, "ka")
+                    ordner = andere.get(Ordner, quelle.id)
+                    abgleich.ordner_abgleichen(quelle_srv, andere, konto, ordner)
+                    andere.commit()
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+
+    antwort = klient.post(
+        "/api/nachrichten/verschieben", json={"ids": [kennung], "ordner_id": ziel.id}
+    )
+
+    assert antwort.status_code == 404, antwort.text
+    assert quelle_srv.geloescht == []
+    assert ziel_srv.angehaengt == []
+
+
+def test_mit_gleicher_uidvalidity_wird_weiter_verschoben(klient, db, welt):
+    """Kontrollfall: Stimmt die UIDVALIDITY, zieht die Mail wie bisher um."""
+    quelle_srv, ziel_srv, quelle, ziel, nachrichten = welt
+    quelle.uidvalidity = 100
+    db.commit()
+
+    antwort = klient.post(
+        "/api/nachrichten/verschieben", json={"ids": [nachrichten[0].id], "ordner_id": ziel.id}
+    )
+
+    assert antwort.status_code == 200
+    assert quelle_srv.geloescht == [1]
