@@ -12,6 +12,8 @@ verschwindet, wenn man sie braucht, ist schlimmer als keine.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -43,6 +45,55 @@ class Sicht:
 
 def _jetzt() -> datetime:
     return datetime.now(timezone.utc)
+
+
+#: Mails, die nexmail gerade selbst verschoben hat und deren Zielordner noch
+#: nicht nachgezogen ist: ``(benutzer_id, message_id)`` → Frist (``time.monotonic``).
+#:
+#: ⚠️ **Ohne das zeigte die Aufgabe nach dem eigenen Verschieben kurz „Mail
+#: nicht mehr da“.** ``handeln`` entfernt die Zeile im Quellordner sofort, die
+#: neue im Ziel entsteht erst beim Nachziehen im Hintergrund (bei vollem
+#: Zielordner Sekunden). Dazwischen findet ``_wiederfinden`` nichts. Die Mail
+#: ist aber nicht weg, nur unterwegs: Die Aufgabe ist dann nicht verwaist, nur
+#: ohne Verweis, bis das Nachziehen fertig ist oder die Frist abläuft.
+_UNTERWEGS: dict[tuple[str, str], float] = {}
+_UNTERWEGS_SCHLOSS = threading.Lock()
+#: Länger wartet niemand auf das Nachziehen; danach gilt wieder, was die Datenbank weiß.
+UNTERWEGS_HOECHSTENS = 60.0
+
+
+def unterwegs(benutzer_id: str, message_ids: list[str]) -> None:
+    """Diese Mails verschiebt nexmail gerade (vor dem Entfernen der Zeilen aufrufen)."""
+    frist = time.monotonic() + UNTERWEGS_HOECHSTENS
+    with _UNTERWEGS_SCHLOSS:
+        for mid in message_ids:
+            if mid:
+                _UNTERWEGS[(benutzer_id, mid)] = frist
+
+
+def angekommen(benutzer_id: str, message_ids: list[str]) -> None:
+    """Das Nachziehen ist durch (gelungen oder nicht): Ab jetzt zählt die Datenbank."""
+    with _UNTERWEGS_SCHLOSS:
+        for mid in message_ids:
+            _UNTERWEGS.pop((benutzer_id, mid), None)
+
+
+def ist_unterwegs(benutzer_id: str, message_id: str) -> bool:
+    if not message_id:
+        return False
+    with _UNTERWEGS_SCHLOSS:
+        frist = _UNTERWEGS.get((benutzer_id, message_id))
+        if frist is None:
+            return False
+        if frist < time.monotonic():
+            del _UNTERWEGS[(benutzer_id, message_id)]
+            return False
+        return True
+
+
+def verwaist(benutzer: Benutzer, aufgabe: Aufgabe, mail: Nachricht | None) -> bool:
+    """Die Mail ist nicht mehr da, und nexmail schiebt sie auch nicht gerade selbst."""
+    return mail is None and not ist_unterwegs(benutzer.id, aufgabe.message_id)
 
 
 def _wiederfinden(db: Session, benutzer: Benutzer, aufgabe: Aufgabe) -> Nachricht | None:
@@ -140,7 +191,7 @@ def alle(
             # Die Mail ist umgezogen — die Aufgabe zieht mit.
             a.nachricht_id = mail.id
         heraus.append(
-            Sicht(aufgabe=a, nachricht_id=mail.id if mail else None, verwaist=mail is None)
+            Sicht(aufgabe=a, nachricht_id=mail.id if mail else None, verwaist=verwaist(benutzer, a, mail))
         )
     db.commit()
     return heraus

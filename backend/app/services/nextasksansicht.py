@@ -369,7 +369,7 @@ def _mails(db: Session, person: Benutzer, ids: list[str]) -> dict[str, Mailbezug
             betreff=a.betreff,
             von_name=a.von_name,
             von_adresse=a.von_adresse,
-            verwaist=mail is None,
+            verwaist=aufgaben.verwaist(person, a, mail),
         )
     return heraus
 

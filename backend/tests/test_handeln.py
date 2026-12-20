@@ -590,6 +590,79 @@ def test_ein_scheiternder_faden_ist_kein_fehler(db, welt, im_faden, monkeypatch,
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
+
+# --- Die Aufgabe einer Mail, die nexmail gerade selbst verschiebt --- #
+
+
+def _aufgabe_zu(db, konto, betreff: str):
+    from app.models import Benutzer
+    from app.services import aufgaben
+
+    benutzer = db.get(Benutzer, konto.benutzer_id)
+    aufgabe = aufgaben.anlegen(db, benutzer, _mail(db, betreff).id)
+    return benutzer, aufgabe
+
+
+def _sicht(db, benutzer, aufgabe):
+    from app.services import aufgaben
+
+    db.expire_all()
+    return next(s for s in aufgaben.alle(db, benutzer) if s.aufgabe.id == aufgabe.id)
+
+
+def test_die_aufgabe_einer_verschobenen_mail_ist_bis_zum_nachziehen_nicht_verwaist(db, welt, im_faden):
+    """Zwischen dem Zug und dem Nachziehen des Ziels ist die Mail unterwegs, nicht weg."""
+    _, konto, _ = welt
+    archiv = next(o for o in konto.ordner if o.rolle == "archiv")
+    benutzer, aufgabe = _aufgabe_zu(db, konto, "Zweite")
+
+    handeln.verschieben(db, [_mail(db, "Zweite")], archiv)
+
+    # Die Zeile im Posteingang ist weg, die im Archiv kommt erst mit dem Faden.
+    unterwegs = _sicht(db, benutzer, aufgabe)
+    assert unterwegs.verwaist is False
+    assert unterwegs.nachricht_id is None
+
+    im_faden[0].target()
+
+    angekommen = _sicht(db, benutzer, aufgabe)
+    assert angekommen.verwaist is False
+    assert angekommen.nachricht_id == db.query(Nachricht).filter_by(ordner_id=archiv.id).one().id
+
+
+def test_scheitert_das_nachziehen_gilt_wieder_was_die_datenbank_weiss(db, welt, im_faden, monkeypatch):
+    _, konto, _ = welt
+    benutzer, aufgabe = _aufgabe_zu(db, konto, "Erste")
+
+    handeln.in_rolle(db, [_mail(db, "Erste")], "papierkorb")
+    assert _sicht(db, benutzer, aufgabe).verwaist is False
+
+    def kaputt(*_a, **_k):
+        raise OSError("Leitung weg")
+
+    monkeypatch.setattr(handeln.imapdienst, "fuer_konto", kaputt)
+    im_faden[0].target()
+
+    # nexmail weiß nicht, wo sie liegt; das sagt die Aufgabe dann auch.
+    assert _sicht(db, benutzer, aufgabe).verwaist is True
+
+
+def test_unterwegs_endet_spaetestens_nach_der_frist(db, welt, monkeypatch):
+    from app.services import aufgaben
+
+    _, konto, _ = welt
+    benutzer, aufgabe = _aufgabe_zu(db, konto, "Dritte")
+    aufgaben.unterwegs(benutzer.id, [aufgabe.message_id])
+    db.delete(_mail(db, "Dritte"))
+    db.commit()
+    assert _sicht(db, benutzer, aufgabe).verwaist is False
+
+    jetzt = aufgaben.time.monotonic()
+    monkeypatch.setattr(aufgaben.time, "monotonic", lambda: jetzt + aufgaben.UNTERWEGS_HOECHSTENS + 1)
+    assert _sicht(db, benutzer, aufgabe).verwaist is True
+    # Ein anderer Benutzer mit derselben Message-ID ist nie „unterwegs“.
+    assert aufgaben.ist_unterwegs("jemand-anders", aufgabe.message_id) is False
+
 # --- Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
 
 

@@ -26,7 +26,7 @@ from sqlalchemy import func, inspect
 from sqlalchemy.orm import Session
 
 from ..models import Konto, Nachricht, Ordner, utcnow
-from . import abgleich, ereignisse, imap as imapdienst
+from . import abgleich, aufgaben, ereignisse, imap as imapdienst
 from ..meldung import Meldung
 
 logger = logging.getLogger("nexmail.handeln")
@@ -219,6 +219,8 @@ def _ein_ordner(
     # ⚠️ Erst jetzt lokal. Die Zeilen werden **entfernt**, nicht umgehängt:
     # Im Zielordner hat die Nachricht eine neue Nummer, und die kennen wir
     # nicht. Der nächste Abgleich holt sie dort als neu.
+    # Die Aufgaben dieser Mails warten auf das Nachziehen, statt „Mail nicht mehr da“ zu sagen.
+    aufgaben.unterwegs(konto.benutzer_id, message_ids)
     for nachricht in nachrichten:
         db.delete(nachricht)
 
@@ -249,7 +251,10 @@ def _ein_ordner(
     # selbst (Apple erlaubt nur eine Verbindung je Postfach) und meldet der
     # Oberfläche über `ereignisse`, wenn er fertig ist. „Rückgängig" hängt nicht
     # daran: Es sucht im Ziel über die Message-ID beim Server.
-    ziel_nachziehen(konto.id, ziel.id, db=None if NACHZIEHEN_IM_FADEN else db)
+    ziel_nachziehen(
+        konto.id, ziel.id, db=None if NACHZIEHEN_IM_FADEN else db,
+        benutzer_id=konto.benutzer_id, message_ids=message_ids,
+    )
 
     return Rueckweg(
         konto_id=konto.id,
@@ -265,7 +270,14 @@ def _ein_ordner(
 NACHZIEHEN_IM_FADEN = True
 
 
-def ziel_nachziehen(konto_id: str, ordner_id: int, db: Session | None = None) -> None:
+def ziel_nachziehen(
+    konto_id: str,
+    ordner_id: int,
+    db: Session | None = None,
+    *,
+    benutzer_id: str = "",
+    message_ids: list[str] | None = None,
+) -> None:
     """Einen Ordner nach einem Zug auf Stand bringen, ohne dass jemand wartet.
 
     Scheitert es (Netz, Server), bleibt es dem nächsten Takt: Die Mail liegt
@@ -309,9 +321,13 @@ def ziel_nachziehen(konto_id: str, ordner_id: int, db: Session | None = None) ->
             )
         finally:
             abgleich.SCHLOSS_FRIST.reset(token)
+            aufgaben.angekommen(benutzer_id, message_ids or [])
 
     if db is not None:
-        lauf(db)
+        try:
+            lauf(db)
+        finally:
+            aufgaben.angekommen(benutzer_id, message_ids or [])
         return
     threading.Thread(target=im_faden, name="nexmail-ziel-nachziehen", daemon=True).start()
 
