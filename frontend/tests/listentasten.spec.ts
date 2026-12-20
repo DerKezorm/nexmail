@@ -1,6 +1,6 @@
 /* Strg+A in der Mailliste und die Postfachgruppen als Reiter (22.11.2026). */
 import { expect, test } from '@playwright/test'
-import { anmelden, zurAnsicht } from './hilfen'
+import { anmelden, postfach, zurAnsicht } from './hilfen'
 
 // eslint-disable-next-line no-empty-pattern -- Playwright verlangt die Zerlegung der Fixtures
 test.beforeEach(({}, info) => {
@@ -33,6 +33,10 @@ test('Die Postfachgruppen stehen als Reiter über der Ansicht, nicht als Pillen 
   const reiter = page.getByTestId('postfachgruppen')
   // ⚠️ Erst zählen, wenn die Postfächer geladen sind: Vorher steht nie ein Reiter da.
   await expect(page.getByTestId('profilzeile').first()).toBeVisible({ timeout: 15_000 })
+  /* ⚠️ **Die Profilzeile steht vor den Postfächern.** Gemessen am 20.12.2026: Sie war nach 413 ms da, die Reiter erst
+     danach; gezählt direkt nach ihr meldete der Test „keine zwei Postfachgruppen" und übersprang sich, grün. Erst wenn
+     der Ordnerbaum des Testpostfachs steht, sind die Postfächer samt Schlagworten geladen. */
+  await expect.poll(() => postfach(page).getByRole('button').count(), { timeout: 15_000 }).toBeGreaterThan(0)
   // Erst ab zwei Schlagworten an Postfächern; ohne gibt es nichts zu prüfen.
   test.skip((await reiter.count()) === 0, 'Diese Daten haben keine zwei Postfachgruppen.')
 

@@ -1,7 +1,7 @@
 /* Postfach-Fenster: Wer etwas geändert hat, wird vor dem Schließen gefragt
  * (gemeldet am 22.11.2026). Und die Gruppen-Reiter lassen sich ziehen. */
 import { expect, test } from '@playwright/test'
-import { anmelden, zuEinstellungen } from './hilfen'
+import { anmelden, postfach, zuEinstellungen } from './hilfen'
 
 // eslint-disable-next-line no-empty-pattern -- Playwright verlangt die Zerlegung der Fixtures
 test.beforeEach(({}, info) => {
@@ -44,6 +44,10 @@ test('Ungespeicherte Änderungen im Postfach-Fenster: erst fragen, dann schließ
 test('Gruppen-Reiter lassen sich ziehen, und die Reihenfolge bleibt', async ({ page }) => {
   await anmelden(page)
   await expect(page.getByTestId('profilzeile').first()).toBeVisible({ timeout: 15_000 })
+  /* ⚠️ **Die Profilzeile steht vor den Postfächern.** Gemessen am 20.12.2026: Sie war nach 413 ms da, die Reiter erst
+     danach; gezählt direkt nach ihr meldete der Test „keine zwei Postfachgruppen" und übersprang sich, grün. Erst wenn
+     der Ordnerbaum des Testpostfachs steht, sind die Postfächer samt Schlagworten geladen. */
+  await expect.poll(() => postfach(page).getByRole('button').count(), { timeout: 15_000 }).toBeGreaterThan(0)
   const leiste = page.getByTestId('postfachgruppen')
   test.skip((await leiste.count()) === 0, 'Diese Daten haben keine zwei Postfachgruppen.')
   const reiter = leiste.locator('[data-gruppe]')
