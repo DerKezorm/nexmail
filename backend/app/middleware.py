@@ -482,3 +482,150 @@ def _laenge(scope: dict) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+# --- Woher eine ändernde Anfrage kommt -------------------------------------- #
+
+#: Methoden, die nichts ändern; sie prüft ``HerkunftMiddleware`` nicht.
+_LESEND = {"GET", "HEAD", "OPTIONS"}
+
+#: Hier zählt nie ein Cookie (``deps._sitzung``, ``deps.api_zugriff``, nexmcp);
+#: diese Wege bleiben, wie sie sind.
+_OHNE_COOKIE = ("/api/app/", "/api/v1/", "/api/mcp")
+
+
+def _kopf(scope: dict, name: bytes) -> str:
+    for n, wert in scope.get("headers", []):
+        if n == name:
+            return wert.decode("latin-1")
+    return ""
+
+
+def _mit_sitzung(scope: dict) -> bool:
+    from .services.sitzung import COOKIE_NAME
+
+    marke = f"{COOKIE_NAME}="
+    return any(
+        n == b"cookie" and any(teil.strip().startswith(marke) for teil in wert.decode("latin-1").split(";"))
+        for n, wert in scope.get("headers", [])
+    )
+
+
+def _stelle(adresse: str) -> str:
+    """``host[:port]`` einer Adresse, klein geschrieben; Schema und Pfad zählen nicht."""
+    from urllib.parse import urlsplit
+
+    try:
+        teile = urlsplit(adresse.strip())
+        return (teile.netloc or "").lower()
+    except ValueError:
+        return ""
+
+
+def _ohne_port(stelle: str) -> str:
+    if stelle.startswith("["):
+        return stelle.split("]", 1)[0] + "]"
+    return stelle.rsplit(":", 1)[0] if stelle.count(":") == 1 else stelle
+
+
+def _nachbarn(a: str, b: str) -> bool:
+    """Liegen zwei Namen unter derselben Domain (``wiki.example.lan`` und ``mail.example.lan``)?
+
+    Genähert über die letzten zwei Teile, ohne Liste der öffentlichen Endungen: Gefragt wird nur, wenn das Cookie
+    mitkam, wenn der Browser beide also schon für dieselbe Site hält. IP-Adressen und Namen ohne Punkt sind nie
+    Nachbarn.
+    """
+    a, b = _ohne_port(a), _ohne_port(b)
+    if "." not in a or "." not in b or a.replace(".", "").isdigit() or b.replace(".", "").isdigit():
+        return False
+    return a.split(".")[-2:] == b.split(".")[-2:]
+
+
+def _eigene_stellen(scope: dict) -> set[str]:
+    """Unter welchem Namen nexmail gerade erreicht wird: ``Host``, ``X-Forwarded-Host``, die gespeicherte
+    öffentliche Adresse und die Herkünfte der Entwicklung (``NEXMAIL_CORS_ORIGINS``).
+
+    ⚠️ ``X-Forwarded-Host`` ungeprüft zu nehmen ist hier in Ordnung: Eine fremde Seite kann im Browser keine
+    Kopfzeile dieses Namens setzen, und um mehr als den Browser geht es nicht.
+    """
+    from .db import SessionLocal, einstellung_lesen
+
+    stellen = {_kopf(scope, b"host").lower()}
+    stellen |= {s.strip().lower() for s in _kopf(scope, b"x-forwarded-host").split(",")}
+    stellen |= {_stelle(o) for o in get_settings().cors_origins}
+    with SessionLocal() as db:
+        stellen.add(_stelle(einstellung_lesen(db, "oeffentliche_adresse") or ""))
+    return stellen - {""}
+
+
+def _fremde_herkunft(scope: dict, herkunft: str) -> bool:
+    """Ohne ``Sec-Fetch-Site`` (über ``http`` schicken Browser es nicht): Nennt ``Origin`` einen Nachbarn?
+
+    ⚠️ **Nur abweisen, was sicher ein Nachbar ist.** Ein Proxy, der ``Host`` umschreibt (nginx ohne
+    ``proxy_set_header Host``), liefert hier ``nexmail:8000``; der Name im Browser steht dann nirgends, außer in der
+    gespeicherten öffentlichen Adresse. Abgewiesen wird deshalb nur, wenn ``Origin`` keiner der eigenen Namen ist und
+    neben einem davon liegt (``_nachbarn``). Was sich nicht entscheiden lässt, geht durch wie vor dem 20.12.2026.
+    """
+    stelle = _stelle(herkunft)
+    eigene = _eigene_stellen(scope)
+    return stelle not in eigene and any(_nachbarn(stelle, e) for e in eigene)
+
+
+class HerkunftMiddleware:
+    """Eine ändernde Anfrage mit Sitzungs-Cookie muss von nexmails eigener Seite kommen.
+
+    ⚠️ **``SameSite=Strict`` schützt nur vor fremden Sites, nicht vor Nachbarn.**
+    Eine Seite auf einer anderen Subdomain derselben Domain (im Homelab üblich,
+    ``wiki.example.lan`` neben ``mail.example.lan``) zählt als dieselbe Site,
+    und das Cookie fährt mit. Bis zum 20.12.2026 konnte eine solche Seite mit
+    ``fetch(…, {mode: "no-cors", credentials: "include"})`` als der Angemeldete
+    handeln, bis hin zum Senden einer Mail.
+
+    Jetzt gilt für ``POST``, ``PUT``, ``PATCH`` und ``DELETE`` mit
+    Sitzungs-Cookie: Sagt der Browser ``Sec-Fetch-Site``, muss es
+    ``same-origin`` (oder ``none``, vom Menschen selbst ausgelöst) sein. Sagt
+    er es nicht (über ``http`` schicken Browser es nie), darf ``Origin`` nicht
+    auf einen Nachbarn zeigen (``_fremde_herkunft``). Ohne beide Köpfe (curl,
+    Skripte) geht die Anfrage wie bisher durch: Ein Browser schickt bei einer
+    ändernden Anfrage immer wenigstens ``Origin``.
+
+    Was ohne Cookie kommt (App, API-Schlüssel, MCP, die Rückkehr von einem
+    Anmeldeanbieter), sieht diese Schicht nicht. Die Prüfung geht auf den
+    Namen, nicht auf das Schema, damit ein Proxy, der TLS beendet, nichts
+    aussperrt.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if (
+            scope["type"] != "http"
+            or scope.get("method", "GET") in _LESEND
+            or scope.get("path", "").startswith(_OHNE_COOKIE)
+            or not _mit_sitzung(scope)
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        seite = _kopf(scope, b"sec-fetch-site").strip().lower()
+        herkunft = _kopf(scope, b"origin").strip()
+        if seite:
+            erlaubt = seite in ("same-origin", "none")
+        elif herkunft:
+            import anyio
+
+            erlaubt = not await anyio.to_thread.run_sync(_fremde_herkunft, scope, herkunft)
+        else:
+            erlaubt = True
+        if erlaubt:
+            await self.app(scope, receive, send)
+            return
+
+        logger.info(
+            "Refused %s %s from another site (Sec-Fetch-Site %s).",
+            scope.get("method"), scope.get("path"), seite or "missing",
+        )
+        from starlette.responses import JSONResponse
+
+        await JSONResponse(status_code=403, content=_meldung(detail="herkunft_fremd"))(scope, receive, send)

@@ -1464,6 +1464,7 @@
     "archiv_unlesbar": "The file is not a readable nexmail archive.",
     "archiv_zu_gross": "The file is too large for a nexmail backup.",
     "anfrage_zu_gross": "The request is too large (at most {{max_mb}} MB).",
+    "herkunft_fremd": "This request did not come from nexmail itself and was refused. Reload the page.",
     "art_unbekannt": "There is no such kind.",
     "aufbewahrung_ungueltig": "Retention has to be off, 7, 14, 30 or 90 days.",
     "aufgabe_unbekannt": "There is no such task.",

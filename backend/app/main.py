@@ -28,6 +28,7 @@ from . import anfragesprache
 from .middleware import (
     AppFristMiddleware,
     BasisPfadMiddleware,
+    HerkunftMiddleware,
     OberflaechePackenMiddleware,
     RumpfgrenzeMiddleware,
     SchemaVomProxyMiddleware,
@@ -1124,6 +1125,9 @@ if _frontend is not None:
 # trägt**, und hinter dem Unterpfad, damit die Wege ohne Vorbau verglichen
 # werden. Gelesen wird der Rumpf ohnehin erst im Weg.
 app.add_middleware(RumpfgrenzeMiddleware)
+# Weiter außen als die Rumpfgrenze: Eine fremde Seite bekommt ihr 403, bevor
+# für ihren Rumpf eine Anmeldung nachgeschlagen wird.
+app.add_middleware(HerkunftMiddleware)
 app.add_middleware(SicherheitskopfMiddleware)
 
 # ⚠️ **Vor den Sicherheitskopfzeilen, damit sie jede Antwort sieht** — auch
