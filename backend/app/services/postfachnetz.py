@@ -96,3 +96,13 @@ def pruefen(*hosts: str) -> str:
     if NIE in arten:
         raise ZielFehler("postfach_adresse_unerlaubt")
     return HEIMNETZ if HEIMNETZ in arten else DRAUSSEN
+
+
+def nicht_im_internet(host: str) -> bool:
+    """Liegt ``host`` im eigenen Netz oder dort, wo nie ein Postfach eines Benutzers steht?
+
+    Für die Fehler eines bestehenden Postfachs (20.12.2026): Wer die Serveradresse ändert, durchläuft keinen
+    Verbindungstest; danach verbindet der Abgleich, und sein Fehler darf so wenig verraten wie der des Tests. „Nie“
+    zählt mit, für Postfächer von vor dem Riegel, die dort weiterlaufen.
+    """
+    return bool(host and host.strip()) and einordnen(host) != DRAUSSEN

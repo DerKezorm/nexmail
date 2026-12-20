@@ -187,3 +187,90 @@ def test_aendern_auf_einen_verbotenen_server_geht_nicht_der_alte_bleibt(benutzer
     assert antwort.json()["detail"] == "postfach_adresse_unerlaubt"
     db.expire_all()
     assert db.get(type(alt), alt.id).imap_server == "127.0.0.1"
+
+
+# --- Nach dem Ändern: der Abgleich verbindet (20.12.2026) ------------------------------------------------------------ #
+
+
+@pytest.fixture
+def abgleich_gewartet(monkeypatch):
+    from app.routers import nachrichten as nachrichtenrouter
+
+    zeiten: list[float] = []
+    monkeypatch.setattr(nachrichtenrouter, "_warten", zeiten.append)
+    return zeiten
+
+
+def _umgezogen(db, client, benutzername: str, server: str) -> str:
+    """Ein Postfach im Internet, das sein Besitzer auf ``server`` umstellt (beim Ändern läuft kein Verbindungstest)."""
+    from app.models import Benutzer
+    from app.services.konten import Zugangsdaten
+
+    person = db.query(Benutzer).filter_by(benutzername=benutzername).one()
+    konto = konten.anlegen(db, person, Zugangsdaten(**{**_mit("draussen.example"), "anzeigename": "Umzug"}))
+    neu = {**_mit(server, 22), "anzeigename": "Umzug", "imap_passwort": "", "smtp_passwort": ""}
+    assert client.put(f"/api/konten/{konto.id}", json=neu).status_code == 200
+    return konto.id
+
+
+def _fehler_im_konto(client, konto_id: str) -> tuple[str, str]:
+    eintrag = next(k for k in client.get("/api/konten").json() if k["id"] == konto_id)
+    return eintrag["letzter_fehler_art"], eintrag["letzter_fehler"]
+
+
+@pytest.mark.parametrize(
+    ("kennung", "art"),
+    [
+        ("verbindung_abgelehnt", imapdienst.Fehlerart.NICHT_ERREICHBAR),
+        ("keine_antwort", imapdienst.Fehlerart.KEINE_ANTWORT),
+        ("verschluesselung", imapdienst.Fehlerart.VERSCHLUESSELUNG),
+        ("unerwartet", imapdienst.Fehlerart.UNERWARTET),
+    ],
+)
+def test_nach_dem_aendern_verraet_der_abgleich_keinen_offenen_port(
+    benutzer, leitung, namen, db, abgleich_gewartet, kennung, art
+):
+    """Ein Benutzer stellt sein Postfach auf ein Gerät im eigenen Netz um und stößt den Abgleich an. In
+    ``GET /api/konten`` steht danach derselbe Satz wie beim Verbindungstest, gleich ob der Port zu ist, schweigt oder
+    etwas anderes spricht, und die Antwort kommt erst nach der vollen Frist."""
+    konto_id = _umgezogen(db, benutzer, "zweiter", "drinnen.example")
+    leitung.kennung, leitung.art = kennung, art
+
+    antwort = benutzer.post(f"/api/nachrichten/abgleichen?konto_id={konto_id}", headers={"X-Nex-Sprache": "en"})
+
+    assert antwort.status_code == 200, antwort.text
+    assert leitung.ziele == [("imap", "drinnen.example", 22)]
+    erwartet = imapdienst.satz("im_eigenen_netz_nicht_erreichbar", "en", server="drinnen.example", port=22)
+    assert _fehler_im_konto(benutzer, konto_id) == (imapdienst.Fehlerart.NICHT_ERREICHBAR, erwartet)
+    assert len(abgleich_gewartet) == 1 and 0 < abgleich_gewartet[0] <= konten.PRUEF_ZEITGRENZE
+
+
+def test_nach_dem_aendern_bleibt_eine_abgewiesene_anmeldung_erkennbar(benutzer, leitung, namen, db, abgleich_gewartet):
+    konto_id = _umgezogen(db, benutzer, "zweiter", "drinnen.example")
+    leitung.kennung, leitung.art = "anmeldung_abgewiesen", imapdienst.Fehlerart.ANMELDUNG
+
+    benutzer.post(f"/api/nachrichten/abgleichen?konto_id={konto_id}")
+
+    assert _fehler_im_konto(benutzer, konto_id)[0] == imapdienst.Fehlerart.ANMELDUNG
+    assert abgleich_gewartet == []
+
+
+def test_nach_dem_aendern_bleibt_der_satz_im_internet_und_beim_betreiber_genau(
+    klient, benutzer, leitung, namen, db, abgleich_gewartet
+):
+    """Im Internet gilt der genaue Satz für jeden; im eigenen Netz bekommt der Betreiber ihn auch, er verwaltet es."""
+    eigenes = _umgezogen(db, benutzer, "zweiter", "draussen.example")
+    benutzer.post(f"/api/nachrichten/abgleichen?konto_id={eigenes}", headers={"X-Nex-Sprache": "en"})
+    assert _fehler_im_konto(benutzer, eigenes) == (
+        imapdienst.Fehlerart.NICHT_ERREICHBAR,
+        imapdienst.satz("verbindung_abgelehnt", "en", server="draussen.example", port=22),
+    )
+
+    leitung.kennung, leitung.art = "keine_antwort", imapdienst.Fehlerart.KEINE_ANTWORT
+    betreiber = _umgezogen(db, klient, "betreiber", "drinnen.example")
+    klient.post(f"/api/nachrichten/abgleichen?konto_id={betreiber}", headers={"X-Nex-Sprache": "en"})
+    assert _fehler_im_konto(klient, betreiber) == (
+        imapdienst.Fehlerart.KEINE_ANTWORT,
+        imapdienst.satz("keine_antwort", "en", server="drinnen.example", port=22),
+    )
+    assert abgleich_gewartet == []
