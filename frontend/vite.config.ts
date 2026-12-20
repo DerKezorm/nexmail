@@ -107,6 +107,21 @@ export default defineConfig({
     },
   },
 
+  /* ⚠️ **Nachgeladene Stücke kennen den Unterpfad nicht von selbst** (20.12.2026). Vite schreibt in den Bau, von wo
+   * ein Stück vorab geholt wird (`modulepreload`, die CSS einer Seite), und zwar mit der Basis `/`: unter
+   * `https://example.com/nexmail/` holte der Browser `/assets/KalenderPage-….css` von der Wurzel der Domain, bekam
+   * 404, und die Seite lud nicht. Die `index.html` und die CSS biegt der Server um (`main._index_mit_vorbau`,
+   * `_css_mit_vorbau`); in den Skripten geht das nicht, ohne sie umzuschreiben.
+   *
+   * `relative: true` lässt Vite die Adresse in den Skripten aus `import.meta.url` bauen, also neben dem Stück, das
+   * fragt. Das gilt mit und ohne Unterpfad, und der Bau bleibt einer für alle. HTML und CSS bleiben absolut (der
+   * Server kennt sie). Wächter: `tools/adressen-pruefen.mjs`. */
+  experimental: {
+    renderBuiltUrl(_datei, { hostType }) {
+      return hostType === 'js' ? { relative: true } : undefined
+    },
+  },
+
   server: {
     port: 5175,
     strictPort: true,

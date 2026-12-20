@@ -88,6 +88,7 @@ jobs:
           npm test
           npm run build
           node tools/gewicht-pruefen.mjs
+          node tools/adressen-pruefen.mjs
 
   image:
     name: Build image
