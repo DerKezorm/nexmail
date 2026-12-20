@@ -1463,6 +1463,7 @@
     "archiv_passwort_falsch": "Das Passwort passt nicht zu diesem Archiv.",
     "archiv_unlesbar": "Die Datei ist kein lesbares nexmail-Archiv.",
     "archiv_zu_gross": "Die Datei ist zu groß für eine nexmail-Sicherung.",
+    "anfrage_zu_gross": "Die Anfrage ist zu groß (höchstens {{max_mb}} MB).",
     "art_unbekannt": "Diese Art gibt es nicht.",
     "aufbewahrung_ungueltig": "Die Aufbewahrung muss aus, 7, 14, 30 oder 90 Tage sein.",
     "aufgabe_unbekannt": "Diese Aufgabe gibt es nicht.",

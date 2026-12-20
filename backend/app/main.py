@@ -29,6 +29,7 @@ from .middleware import (
     AppFristMiddleware,
     BasisPfadMiddleware,
     OberflaechePackenMiddleware,
+    RumpfgrenzeMiddleware,
     SchemaVomProxyMiddleware,
     SicherheitskopfMiddleware,
     VorgangMiddleware,
@@ -1119,6 +1120,10 @@ if _frontend is not None:
 
 # --- Ganz außen ---------------------------------------------------------- #
 
+# ⚠️ **Innen, damit auch ein 413 Sicherheitskopfzeilen und Vorgangsnummer
+# trägt**, und hinter dem Unterpfad, damit die Wege ohne Vorbau verglichen
+# werden. Gelesen wird der Rumpf ohnehin erst im Weg.
+app.add_middleware(RumpfgrenzeMiddleware)
 app.add_middleware(SicherheitskopfMiddleware)
 
 # ⚠️ **Vor den Sicherheitskopfzeilen, damit sie jede Antwort sieht** — auch

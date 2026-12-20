@@ -1,8 +1,10 @@
-"""Middleware: Unterpfad abstreifen, Oberflaeche packen, Sicherheitskopfzeilen setzen."""
+"""Middleware: Unterpfad abstreifen, Oberflaeche packen, Sicherheitskopfzeilen setzen, Rümpfe begrenzen."""
 
 from __future__ import annotations
 
+import functools
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -293,3 +295,190 @@ def _weitergereichtes_schema(kopfzeilen: list) -> str:
         return ""
     letzter = werte[-1].lower()
     return letzter if letzter in ("http", "https") else ""
+
+
+# --- Wie groß eine Anfrage sein darf --------------------------------------- #
+
+MB = 1024 * 1024
+
+#: Ohne gültige Anmeldung: Anmelden, Einrichten, Koppeln, OIDC. Nichts davon
+#: braucht annähernd so viel.
+GRENZE_ABGEMELDET = 1 * MB
+#: Angemeldet, für jeden Weg ohne eigenen Eintrag in ``_grenzen``.
+GRENZE_ANGEMELDET = 32 * MB
+#: Für den Rahmen eines multipart um die Datei (Felder, Grenzen, Kopfzeilen).
+RAHMEN = 1 * MB
+#: Verfassen und Entwürfe: jede Anlage bis ``verfassen.MAX_ANHANG`` (25 MB),
+#: als Base64 im JSON ein Drittel mehr, und eine Mail kann mehrere tragen.
+GRENZE_VERFASSEN = 256 * MB
+
+#: Wege, die ihren Rumpf selbst blockweise lesen und mit eigener Grenze und
+#: eigener Antwortform ablehnen (gemeinsame Bausteine). Hier mischt sich die
+#: Grenze nicht ein, sonst käme dort eine fremde Antwort an.
+SELBST_BEGRENZT = (
+    "/api/mcp",  # nexmcp: ``max_body`` (1 MB), Antwort als JSON-RPC
+    "/api/oauth/",  # nexmcp: Formulare bis 16 KB
+    "/api/server/storage",  # nexsicherung: prüft erst das Passwort, dann ``upload_max``
+)
+
+#: Die zwei Wege, die vor der Einrichtung ohne Konto offen sind.
+VOR_EINRICHTUNG = re.compile(r"^/api/sicherung/(einspielen|pruefen)-vor-einrichtung$")
+
+
+@functools.cache
+def _grenzen() -> list[tuple[re.Pattern[str], int]]:
+    """Die Wege mit großen Rümpfen, je mit der Grenze, die sie selbst ziehen.
+
+    ⚠️ **Aus den Konstanten der Wege, nicht abgeschrieben.** Hebt ein Weg seine
+    Grenze, zieht diese mit; sonst lehnte die Middleware ab, was der Weg nähme.
+    """
+    from .routers import austausch, kontakte, sicherung
+    from .services import kalenderaustausch, profilbild
+
+    return [
+        (re.compile(r"^/api/austausch/import$"), austausch.MAX_BYTES + RAHMEN),
+        (re.compile(r"^/api/sicherung/(einspielen|pruefen)(-vor-einrichtung)?$"), sicherung.MAX_BYTES + RAHMEN),
+        (re.compile(r"^/api/kalender/[^/]+/ics$"), kalenderaustausch.MAX_BYTES + RAHMEN),
+        (re.compile(r"^/api/kontakte/vcard$"), kontakte.MAX_VCARD + RAHMEN),
+        (re.compile(r"^/api/auth/ich/profilbild$"), profilbild.MAX_BYTES + RAHMEN),
+        (re.compile(r"^/api/verfassen/(senden|entwurf)$"), GRENZE_VERFASSEN),
+        (re.compile(r"^/api/app/1/(compose/send|drafts)$"), GRENZE_VERFASSEN),
+    ]
+
+
+def _grenze_fuer(pfad: str) -> int:
+    for muster, grenze in _grenzen():
+        if muster.match(pfad):
+            return grenze
+    return GRENZE_ANGEMELDET
+
+
+def _darf_mehr(scope: dict) -> bool:
+    """Ist der Absender angemeldet (Browser oder Gerät), oder ist es ein Weg vor der Einrichtung?
+
+    Gefragt wird erst, wenn der Rumpf über ``GRENZE_ABGEMELDET`` geht; eine
+    gewöhnliche Anfrage kostet damit keine Abfrage mehr.
+    """
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from .db import SessionLocal, hat_benutzer
+    from .deps import angemeldete_sitzung
+
+    with SessionLocal() as db:
+        if VOR_EINRICHTUNG.match(scope.get("path", "")):
+            return not hat_benutzer(db)
+        try:
+            angemeldete_sitzung(Request(scope), db)
+        except HTTPException:
+            return False
+        return True
+
+
+class _ZuGross(Exception):
+    """Der Rumpf ging über die Grenze; die Antwort ist schon unterwegs."""
+
+
+class RumpfgrenzeMiddleware:
+    """Eine Obergrenze für den Rumpf jeder Anfrage, bevor er gelesen wird.
+
+    ⚠️ **Vor dem Lesen, nicht danach.** FastAPI liest einen JSON- oder
+    Formular-Rumpf ganz, bevor eine Abhängigkeit die Anmeldung prüft. Bis zum
+    20.12.2026 nahm der Server deshalb auch abgemeldet beliebig viel an
+    (300 MB JSON ließen den Container um 800 MB wachsen, erst dann kam 401),
+    und das Profilbild las 400 MB, bevor es 20 MB ablehnte.
+
+    Jetzt gilt: ohne Anmeldung ``GRENZE_ABGEMELDET``, angemeldet die Grenze des
+    Wegs (``_grenzen``) oder ``GRENZE_ANGEMELDET``. ``Content-Length`` wird
+    vorab verglichen, und weil ein Rumpf auch ohne die Angabe kommen kann
+    (chunked), wird beim Lesen mitgezählt. Die Antwort ist
+    ``413 anfrage_zu_gross`` mit ``max_mb``.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        pfad = scope.get("path", "") if scope["type"] == "http" else ""
+        if scope["type"] != "http" or pfad.startswith(SELBST_BEGRENZT):
+            await self.app(scope, receive, send)
+            return
+
+        import anyio
+
+        stand = {"grenze": GRENZE_ABGEMELDET, "gefragt": False, "gelesen": 0, "geantwortet": False}
+
+        async def grenze_heben() -> None:
+            if not stand["gefragt"]:
+                stand["gefragt"] = True
+                if await anyio.to_thread.run_sync(_darf_mehr, scope):
+                    stand["grenze"] = _grenze_fuer(pfad)
+
+        async def ablehnen() -> None:
+            stand["geantwortet"] = True
+            from starlette.responses import JSONResponse
+
+            antwort = JSONResponse(
+                status_code=413,
+                content=_meldung(detail="anfrage_zu_gross", max_mb=stand["grenze"] // MB),
+                headers={"Connection": "close"},
+            )
+            await antwort(scope, _leer, send)
+
+        angegeben = _laenge(scope)
+        if angegeben is not None and angegeben > stand["grenze"]:
+            await grenze_heben()
+            if angegeben > stand["grenze"]:
+                logger.info("Request body of %s bytes to %s refused (limit %s).", angegeben, pfad, stand["grenze"])
+                await ablehnen()
+                return
+
+        async def zaehlen() -> dict:
+            nachricht = await receive()
+            if nachricht["type"] == "http.request":
+                stand["gelesen"] += len(nachricht.get("body", b""))
+                if stand["gelesen"] > stand["grenze"]:
+                    await grenze_heben()
+                    if stand["gelesen"] > stand["grenze"]:
+                        logger.info(
+                            "Request body to %s refused after %s bytes (limit %s).",
+                            pfad, stand["gelesen"], stand["grenze"],
+                        )
+                        # ⚠️ **Erst antworten, dann abbrechen.** FastAPI macht
+                        # aus jedem Fehler beim Lesen ein 400; das ginge sonst
+                        # vor dem 413 hinaus.
+                        await ablehnen()
+                        raise _ZuGross
+            return nachricht
+
+        async def nur_unsere(nachricht: dict) -> None:
+            # Nach der Ablehnung ist die Antwort gesendet; was der Weg danach
+            # noch schicken will, fällt weg.
+            if not stand["geantwortet"]:
+                await send(nachricht)
+
+        try:
+            await self.app(scope, zaehlen, nur_unsere)
+        except Exception:
+            # Was nach der Ablehnung im Weg noch schiefgeht, ist deren Folge.
+            if not stand["geantwortet"]:
+                raise
+
+
+def _meldung(*, detail: str, **werte: Any) -> dict:
+    """Die Form jeder Ablehnung (``detail`` und ``werte``), wie ``MeldungHttp`` sie baut."""
+    return {"detail": detail, "werte": werte}
+
+
+async def _leer() -> dict:
+    return {"type": "http.request", "body": b"", "more_body": False}
+
+
+def _laenge(scope: dict) -> int | None:
+    for name, wert in scope.get("headers", []):
+        if name == b"content-length":
+            try:
+                return int(wert)
+            except ValueError:
+                return None
+    return None
