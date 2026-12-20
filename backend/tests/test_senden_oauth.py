@@ -28,13 +28,22 @@ from test_verfassen import _entwurf
 
 
 class Leitung:
-    """Eine SMTP-Verbindung, die mitschreibt und nichts verschickt."""
+    """Eine SMTP-Verbindung, die mitschreibt und nichts verschickt.
+
+    ⚠️ **Sie nimmt jede Reihenfolge an** und konnte deshalb Issue #37 (AUTH
+    ohne EHLO) nie zeigen. Die Reihenfolge prüft ``test_smtp_anmeldung.py``
+    gegen einen echten Socket; hier geht es nur um Token oder Passwort."""
 
     alle: list["Leitung"] = []
 
     def __init__(self, host, port, timeout=None):  # noqa: ARG002
         self.befehle: list[tuple] = []
+        self.esmtp_features: dict[str, str] = {}
         Leitung.alle.append(self)
+
+    def ehlo_or_helo_if_needed(self):
+        self.befehle.append(("EHLO",))
+        self.esmtp_features = {"auth": "PLAIN XOAUTH2"}
 
     def starttls(self, context=None):  # noqa: ARG002
         self.befehle.append(("STARTTLS",))

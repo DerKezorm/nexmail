@@ -481,18 +481,40 @@ def _xoauth2_anmelden(verbindung, benutzer: str, token: str) -> None:
     ein ``
 `` an; ein Zugriffstoken ist laenger als das, und der Server sieht
     dann eine abgeschnittene Zeile und meldet „Anmeldung fehlgeschlagen".
+
+    ⚠️ **Erst EHLO, dann AUTH (Issue #37).** ``starttls()`` vergisst die
+    Begrüßung (RFC 3207), bei SSL auf Port 465 gab es noch keine, und
+    ``docmd`` holt sie anders als ``login()`` nicht nach. Bis 0.40.3 ging das
+    AUTH deshalb ohne EHLO hinaus; Microsoft antwortet darauf mit 503, und die
+    galt hier als Erfolg. Der Verbindungstest meldete Erfolg, das Senden
+    scheiterte mit ``530 5.7.57 Client not authenticated``.
+
+    ⚠️ **Nur 235 ist eine Anmeldung.** ``smtplib.auth`` nimmt auch 503 als
+    „schon angemeldet“; auf einer frischen Verbindung heißt 503 aber immer
+    „falsche Reihenfolge“.
     """
     import base64
 
     from .mailoauth import xoauth2
 
+    verbindung.ehlo_or_helo_if_needed()
+    angeboten = verbindung.esmtp_features.get("auth", "").upper().split()
+    if "XOAUTH2" not in angeboten:
+        # Kein Versuch ins Blaue: Das Token ginge an einen Server, der es gar
+        # nicht erwartet, und die Absage sähe aus wie ein falsches Passwort.
+        raise smtplib.SMTPNotSupportedError("The mail server does not offer AUTH XOAUTH2.")
+
     roh = base64.b64encode(xoauth2(benutzer, token).encode("utf-8")).decode("ascii")
     code, antwort = verbindung.docmd("AUTH", f"XOAUTH2 {roh}")
-    if code not in (235, 503):
-        # ⚠️ Der Server erwartet nach einer Absage noch eine leere Zeile,
-        # sonst haengt die Verbindung.
-        verbindung.docmd("")
-        raise smtplib.SMTPAuthenticationError(code, antwort)
+    if code == 235:
+        return
+    if code == 334:
+        # ⚠️ Mit 334 schickt der Server die Fehlerangabe und wartet auf eine
+        # leere Zeile, sonst hängt die Verbindung; erst danach kommt die
+        # eigentliche Absage. Nach jeder anderen Antwort wäre die leere Zeile
+        # ein Befehl, den er nicht kennt.
+        code, antwort = verbindung.docmd("")
+    raise smtplib.SMTPAuthenticationError(code, antwort)
 
 
 def _umschlagabsender(konto: Konto, roh: bytes) -> str:
