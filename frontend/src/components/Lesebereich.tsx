@@ -670,12 +670,15 @@ export function Lesebereich({
               {/* ⚠️ **Die Adresse darf überall umbrechen.** Sie ist ein Wort
                   ohne Leerzeichen und sonst breiter als die Spalte. */}
               <div className="flex flex-wrap items-baseline gap-x-2">
+                {/* Ohne From stand hier eine leere Zeile und „<>“ (20.12.2026). */}
                 <span className="min-w-0 text-sm font-medium break-words text-fg-1">
-                  {anzeigename(nachricht.von)}
+                  {anzeigename(nachricht.von) || t('liste.kein_absender')}
                 </span>
-                <span className="min-w-0 font-mono text-[12px] break-all text-fg-4">
-                  &lt;{nachricht.von.adresse}&gt;
-                </span>
+                {nachricht.von.adresse && (
+                  <span className="min-w-0 font-mono text-[12px] break-all text-fg-4">
+                    &lt;{nachricht.von.adresse}&gt;
+                  </span>
+                )}
               </div>
               {nachricht.an.length > 0 && (
                 <div className="mt-0.5 text-[12px] text-fg-3">

@@ -1072,6 +1072,7 @@
     "anzahl_eine": "1 Nachricht",
     "anzahl_viele": "{{count}} Nachrichten",
     "ungelesen": "{{count}} ungelesen",
+    "kein_absender": "(kein Absender)",
     "kein_betreff": "(kein Betreff)",
     "wichtig_hoch": "Hohe Wichtigkeit",
     "heute": "Heute",

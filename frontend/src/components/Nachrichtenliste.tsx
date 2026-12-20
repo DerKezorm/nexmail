@@ -172,6 +172,10 @@ export function Nachrichtenliste({
      Telefon in ihr. */
   const amTelefon = Boolean(aufAuswahlmodus)
 
+  const anzahlText = anzahl === 1 ? t('liste.anzahl_eine') : t('liste.anzahl_viele', { count: anzahl })
+  const ungelesenText = t('liste.ungelesen', { count: ungelesen })
+  const zahlenText = ungelesen > 0 ? `${anzahlText} · ${ungelesenText}` : anzahlText
+
   return (
     <div className="flex h-full min-h-0 flex-col border-r border-line-subtle bg-surface-1">
       {/* ⚠️ **Zwei Zeilen, nicht eine.** In einer Zeile standen Ordnername,
@@ -230,16 +234,15 @@ export function Nachrichtenliste({
             „Gespräche" ist nur noch sein Symbol. Ab 640 px ist wieder Platz
             für alles. */}
         <div className="flex h-6 items-center gap-2">
-          <h2 className="min-w-0 flex-auto truncate font-display text-[15px] font-medium text-fg-1">
+          {/* Abgeschnitten trägt beides den ganzen Text als `title` (20.12.2026). */}
+          <h2 title={titel} className="min-w-0 flex-auto truncate font-display text-[15px] font-medium text-fg-1">
             {titel}
           </h2>
-          <span className="min-w-0 shrink-[100] truncate text-[11px] tabular-nums text-fg-4">
-            {anzahl === 1
-              ? t('liste.anzahl_eine')
-              : t('liste.anzahl_viele', { count: anzahl })}
+          <span title={zahlenText} className="min-w-0 shrink-[100] truncate text-[11px] tabular-nums text-fg-4">
+            {anzahlText}
             {ungelesen > 0 && (
               <span className={amTelefon ? 'hidden sm:inline' : undefined}>
-                {` · ${t('liste.ungelesen', { count: ungelesen })}`}
+                {` · ${ungelesenText}`}
               </span>
             )}
           </span>
@@ -647,6 +650,7 @@ function Zeile({
   auswahlmodus = false,
   aufLangdruck,
 }: ZeileProps) {
+  const { t } = useTranslation()
   /* --- Wischen: die Zeile mit dem Finger zur Seite ziehen --------------- */
   const [zugX, setZugX] = useState(0)
   /* Nur beim Zurueckschnappen laeuft eine Transition. Waehrend des Ziehens
@@ -980,7 +984,7 @@ function Zeile({
               (n.gelesen ? 'text-fg-2' : 'font-semibold text-fg-1')
             }
           >
-            {anzeigename(n.von)}
+            {anzeigename(n.von) || t('liste.kein_absender')}
           </span>
           {/* Die Farbmarken der gesetzten Schlagworte. ⚠️ Rechtecke, keine
               Punkte — der Punkt links am Rand gehört dem Postfach, und zwei

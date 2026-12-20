@@ -1072,6 +1072,7 @@
     "anzahl_eine": "1 message",
     "anzahl_viele": "{{count}} messages",
     "ungelesen": "{{count}} unread",
+    "kein_absender": "(no sender)",
     "kein_betreff": "(no subject)",
     "wichtig_hoch": "High importance",
     "heute": "Today",
