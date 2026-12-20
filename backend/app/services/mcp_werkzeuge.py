@@ -386,47 +386,22 @@ def _auswahl(ctx: Any, args: dict[str, Any]) -> list[Nachricht]:
 
 
 def _gelesen_setzen(db: Any, nachrichten: list[Nachricht], gelesen: bool) -> int:
-    """Gelesen setzen wie ``POST /nachrichten/{id}/flags``, aber ein IMAP-Befehl je Ordner (wie
-    ``handeln.ordner_als_gelesen``). Erst der Server, dann hier: spielt er nicht mit, aendert sich auch lokal nichts."""
+    """Gelesen setzen wie ``POST /nachrichten/flags``: derselbe Weg (``handeln.flags_setzen``), eine Anmeldung je
+    Postfach, ein IMAP-Befehl je Ordner. Erst der Server, dann hier: spielt er nicht mit, aendert sich auch lokal
+    nichts, und der erste Fehler kommt heraus wie bisher."""
     from . import abgleich, handeln
-    from . import imap as imapdienst
 
     zu_tun = [n for n in nachrichten if bool(n.gelesen) != gelesen]
-    je_ordner: dict[int, list[Nachricht]] = {}
-    for n in zu_tun:
-        je_ordner.setdefault(n.ordner_id, []).append(n)
-    geaendert = 0
-    for liste in je_ordner.values():
-        ordner = liste[0].ordner
-        konto = db.get(Konto, liste[0].konto_id)
-        with abgleich.HALTER.schloss(konto.id):
-            # Was beim Warten auf das Schloss verschwand, bleibt draussen (20.12.2026).
-            liste = abgleich.noch_vorhanden(db, liste)
-            if not liste:
-                continue
-            klient = imapdienst.fuer_konto(db, konto)
-            try:
-                # Neu nummeriert und noch nicht abgeglichen: abgelehnt, wie in der Oberfläche (20.12.2026).
-                handeln._uidvaliditaet_pruefen(klient.select_folder(ordner.pfad, readonly=False), ordner)
-                uids = [n.uid for n in liste]
-                if gelesen:
-                    klient.add_flags(uids, [rb"\Seen"])
-                else:
-                    klient.remove_flags(uids, [rb"\Seen"])
-            finally:
-                try:
-                    klient.logout()
-                except Exception:  # noqa: BLE001
-                    pass
-        for n in liste:
-            n.gelesen = gelesen
-        db.flush()
-        ordner.ungelesen = (
-            db.query(Nachricht).filter(Nachricht.ordner_id == ordner.id, Nachricht.gelesen.is_(False)).count()
-        )
-        db.commit()
-        geaendert += len(liste)
-    return geaendert
+    if not zu_tun:
+        return 0
+    try:
+        ergebnis = handeln.flags_setzen(db, zu_tun, gelesen=gelesen)
+    except abgleich.NachrichtWeg:
+        # Beim Warten auf das Schloss verschwunden: wie bisher still uebergangen (20.12.2026).
+        return 0
+    if ergebnis.erster_fehler is not None:
+        raise ergebnis.erster_fehler
+    return len(ergebnis.gesetzt)
 
 
 def mark_read(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:

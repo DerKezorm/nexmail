@@ -129,6 +129,7 @@ import {
   ordnerAlsGelesen,
   ordnerLeeren,
   endgueltigLoeschen,
+  flagsSetzen as flagsSetzenAufDemServer,
   schlagwortAnlegen,
   schlagwortSetzen,
   schlagworteLaden,
@@ -165,6 +166,8 @@ import { nachrichtDrucken } from './lib/drucken'
 import type { Listenfilter } from './api/laden'
 import { zeitzoneSetzen } from './lib/format'
 import { servermeldung } from './lib/servermeldung'
+import { flagsAnwenden, zaehlerUebernehmen } from './lib/flags'
+import type { Flagstand, Flagwunsch } from './lib/flags'
 import { namensraumWurzel, ordnerName } from './lib/ordnername'
 import { allesUmschalten, elternKarte, mitKindern, OFFEN_SCHLUESSEL, SCHALTER_SCHLUESSEL } from './lib/ordnerklappen'
 import { useKlappzustandAmKonto, type Klappweg } from './lib/klappzustand'
@@ -1027,9 +1030,9 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
 
        Die Zahl kommt jetzt ausschließlich vom Server, der sie beim Abrufen
        zählt. Damit sie trotzdem sofort reagiert, wenn man eine Mail liest,
-       wird sie um genau eins verschoben — siehe `zaehlerVerschieben`. Das ist
-       vom Filter und von der Seitengröße unabhängig, eine örtliche Zählung
-       ist es nicht. */
+       bringt die Antwort auf `/flags` die neu gezählte Zahl mit (seit
+       20.12.2026; davor wurde sie um eins verschoben) — siehe `flagsSetzen`.
+       Eine örtliche Zählung ist es nicht. */
     return ordner
   }, [ordner])
 
@@ -1049,41 +1052,40 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
 
   /* --- Flags: erst der Server, dann die Anzeige ------------------------ */
 
-  /** Den Ungelesen-Zähler eines Ordners um `schritt` verschieben.
+  /** Gelesen oder markiert für eine Auswahl: **ein** Aufruf, nicht einer je Mail.
    *
-   * ⚠️ **Verschieben, nicht neu zählen.** Die geladene Liste ist gefiltert und
-   * auf eine Seite begrenzt; wer über sie zählt, schreibt bei einem vollen
-   * Ordner die Seitengröße in den Baum. Ein Schritt um eins stimmt dagegen
-   * unabhängig davon, was gerade sichtbar ist — und der nächste Abruf holt die
-   * gezählte Wahrheit vom Server nach. */
-  const zaehlerVerschieben = useCallback((ordnerId: string, schritt: number) => {
-    setOrdner((alle) =>
-      alle.map((o) =>
-        String(o.id) === String(ordnerId)
-          ? { ...o, ungelesen: Math.max(0, o.ungelesen + schritt) }
-          : o,
-      ),
-    )
-  }, [])
-
-  const flagSetzen = useCallback(
-    async (id: string, wunsch: { gelesen?: boolean; markiert?: boolean }) => {
-      const vorher = nachrichtenRef.current.find((n) => n.id === id)
+   * ⚠️ Bis 20.12.2026 lief hier eine Schleife über `/flags` je Mail, und jeder
+   * Aufruf meldete sich beim Postfach neu an: 50 Mails markieren dauerte 3 bis
+   * 22 s. Jetzt sagt eine Antwort, was gesetzt ist, und je Ordner die gezählte
+   * Zahl der Ungelesenen. Was liegen blieb, steht unten da. */
+  const flagsSetzen = useCallback(
+    async (ids: readonly string[], wunsch: Flagwunsch) => {
+      if (ids.length === 0) return false
+      let stand: Flagstand
       try {
-        await api.senden(`/api/nachrichten/${id}/flags`, wunsch)
-      } catch {
-        // Ging es auf dem Server nicht, bleibt es auch hier, wie es war.
+        stand = await flagsSetzenAufDemServer([...ids], wunsch)
+      } catch (f) {
+        // Ging es auf dem Server nicht, bleibt es auch hier, wie es war. Bei
+        // einer Auswahl sagt es die Leiste; eine einzelne Mail (etwa beim
+        // Öffnen) bleibt still wie bisher.
+        if (ids.length > 1) setStoerung(servermeldung(f, t('anmeldung.fehler_allgemein')))
         return false
       }
-      setNachrichten((alle) => alle.map((n) => (n.id === id ? { ...n, ...wunsch } : n)))
-      setOffene((o) => (o && o.id === id ? { ...o, ...wunsch } : o))
-      // Der Baum soll es sofort zeigen, nicht erst beim nächsten Abruf.
-      if (wunsch.gelesen !== undefined && vorher && vorher.gelesen !== wunsch.gelesen) {
-        zaehlerVerschieben(vorher.ordnerId, wunsch.gelesen ? -1 : 1)
+      setNachrichten((alle) => flagsAnwenden(alle, stand, wunsch))
+      setOffene((o) => (o ? flagsAnwenden([o], stand, wunsch)[0] : o))
+      // Der Baum zeigt die Zahl des Servers, sofort und nicht erst beim nächsten Abruf.
+      setOrdner((alle) => zaehlerUebernehmen(alle, stand))
+      if (stand.nicht_gesetzt.length > 0) {
+        setStoerung(t('stoerung.flags_nicht_alle', { anzahl: stand.nicht_gesetzt.length }))
       }
-      return true
+      return stand.gesetzt.length > 0
     },
-    [zaehlerVerschieben],
+    [t],
+  )
+
+  const flagSetzen = useCallback(
+    (id: string, wunsch: Flagwunsch) => flagsSetzen([id], wunsch),
+    [flagsSetzen],
   )
 
   /* --- Schlagworte ------------------------------------------------------ */
@@ -1955,7 +1957,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
             // ⚠️ Vermerken, damit die Zwei-Sekunden-Regel es nicht sofort
             // wieder umdreht — siehe oben.
             if (!neuerStand) alsUngelesenGewollt.current = n.id
-            for (const id of ids) void flagSetzen(id, { gelesen: neuerStand })
+            void flagsSetzen(ids, { gelesen: neuerStand })
           },
         },
         {
@@ -1963,7 +1965,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
           text: n.markiert ? t('aktion.markierung_entfernen') : t('aktion.markieren'),
           symbol: <Flag />,
           tun: () => {
-            for (const id of ids) void flagSetzen(id, { markiert: !n.markiert })
+            void flagsSetzen(ids, { markiert: !n.markiert })
           },
         },
         {
@@ -2949,7 +2951,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
                     aufVerschieben={() => blattOeffnen('verschieben')}
                     aufGelesen={() => {
                       const ziel = gelesenZiel(nachrichten.filter((n) => mehrfach.includes(n.id)))
-                      for (const id of mehrfach) void flagSetzen(id, { gelesen: ziel === 'gelesen' })
+                      void flagsSetzen(mehrfach, { gelesen: ziel === 'gelesen' })
                       auswahlmodusSetzen(false)
                     }}
                     aufMehr={() => blattOeffnen('mehr')}

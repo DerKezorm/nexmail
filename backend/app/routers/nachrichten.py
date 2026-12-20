@@ -1448,6 +1448,45 @@ def archivieren(auswahl: Auswahl, person: AngemeldeterBenutzer, db: DbSession) -
     return _zug(db, person, lambda: handeln.in_rolle(db, nachrichten, "archiv"))
 
 
+class Flagauswahl(Auswahl):
+    gelesen: bool | None = None
+    markiert: bool | None = None
+
+
+class Flagstand(BaseModel):
+    #: Kennungen, die jetzt so stehen wie gewünscht.
+    gesetzt: list[int]
+    #: Kennungen, deren Postfach nicht mitmachte oder die es nicht mehr gibt.
+    nicht_gesetzt: list[int] = []
+    #: Ordner-Kennung zu ihrer Zahl der Ungelesenen, vom Server gezählt.
+    ungelesen: dict[int, int] = {}
+
+
+@router.post("/flags", response_model=Flagstand)
+def flags_sammeln(wunsch: Flagauswahl, person: AngemeldeterBenutzer, db: DbSession) -> Flagstand:
+    """Gelesen und markiert für eine ganze Auswahl, wie ``POST /{id}/flags`` für eine.
+
+    ⚠️ **Ein Aufruf statt einer je Mail** (20.12.2026): je Postfach eine
+    Anmeldung, je Ordner ein Befehl (``handeln.flags_setzen``). Scheitert ein
+    Teil, steht er in ``nicht_gesetzt``; scheitert alles, kommt der Fehler wie
+    beim einzelnen Weg.
+    """
+    if wunsch.gelesen is None and wunsch.markiert is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="nichts_zu_setzen")
+    nachrichten = _auswahl(db, person, list(dict.fromkeys(wunsch.ids)))
+    try:
+        ergebnis = handeln.flags_setzen(db, nachrichten, gelesen=wunsch.gelesen, markiert=wunsch.markiert)
+    except handeln.HandelnFehler as fehler:
+        # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
+        raise MeldungHttp.aus(fehler) from fehler
+    except imapdienst.Verbindungsfehler as fehler:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=fehler.text) from fehler
+    ereignisdienst.melden(person.id)
+    return Flagstand(
+        gesetzt=ergebnis.gesetzt, nicht_gesetzt=ergebnis.nicht_gesetzt, ungelesen=ergebnis.ungelesen
+    )
+
+
 @router.post("/junk", response_model=Zugergebnis)
 def junk(auswahl: Auswahl, person: AngemeldeterBenutzer, db: DbSession) -> Zugergebnis:
     nachrichten = _auswahl(db, person, auswahl.ids)

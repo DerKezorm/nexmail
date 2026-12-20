@@ -1620,6 +1620,7 @@
     "nicht_gefunden": "This does not exist or no longer exists.",
     "nichts_ausgewaehlt": "Nothing selected.",
     "nichts_zu_holen": "None of the messages could be fetched.",
+    "nichts_zu_setzen": "It was not said what to set.",
     "nur_betreiber": "Only the operator manages that.",
     "nur_papierkorb_und_junk": "Only messages in trash or junk can be deleted for good.",
     "oauth_abgewiesen": "The provider refused the consent.",
@@ -1854,6 +1855,7 @@
   "stoerung": {
     "stamm": "Your mailboxes could not be loaded. They are not gone. The server is just not answering right now.",
     "nochmal": "Try again",
+    "flags_nicht_alle": "Not changed: {{anzahl}}. Their mailbox did not answer or has changed in the meantime.",
     "nicht_alle": "Not moved: {{anzahl}}. Their mailbox has no matching folder or did not answer.",
     "zugangsdaten": "The mail server rejects the credentials: {{namen}}.",
     "zugangsdaten_folge": "No new mail arrives there until the password is right.",

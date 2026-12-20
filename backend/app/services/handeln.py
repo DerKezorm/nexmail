@@ -620,6 +620,174 @@ def ordner_als_gelesen(db: Session, konto: Konto, ordner: Ordner) -> int:
     return len(uids)
 
 
+@dataclass
+class Flagergebnis:
+    """Was ``flags_setzen`` erreicht hat, Kennung für Kennung.
+
+    ⚠️ **Ehrlich, nicht gerundet.** Eine Auswahl aus mehreren Postfächern kann
+    zur Hälfte gelingen; wer dann „erledigt“ meldet, zeigt Mails als gelesen,
+    die beim Server ungelesen sind.
+    """
+
+    #: Kennungen, die jetzt so stehen wie gewünscht (auch die, die es schon taten).
+    gesetzt: list[int] = field(default_factory=list)
+    #: Kennungen, deren Postfach nicht mitmachte oder deren Zeile inzwischen fort ist.
+    nicht_gesetzt: list[int] = field(default_factory=list)
+    #: Ordner-Kennung zu ihrer Zahl der Ungelesenen, gezählt nach dem Festschreiben.
+    ungelesen: dict[int, int] = field(default_factory=dict)
+    erster_fehler: Exception | None = None
+
+
+def _flaggen(klient, uids: list[int], flag: bytes, setzen: bool) -> None:
+    # In Blöcken wie ``ordner_als_gelesen``: Zehntausend Nummern in einer
+    # Zeile sprengen bei manchen Servern die Zeilenlänge.
+    for i in range(0, len(uids), 500):
+        if setzen:
+            klient.add_flags(uids[i : i + 500], [flag])
+        else:
+            klient.remove_flags(uids[i : i + 500], [flag])
+
+
+def flags_setzen(
+    db: Session,
+    nachrichten: list[Nachricht],
+    gelesen: bool | None = None,
+    markiert: bool | None = None,
+) -> Flagergebnis:
+    """Gelesen und markiert für eine ganze Auswahl setzen, auf dem Server zuerst.
+
+    ⚠️ **Eine Verbindung je Postfach, ein Befehl je Ordner** (20.12.2026). Bis
+    dahin schickte die Oberfläche je Mail ein eigenes ``/flags``, und jedes
+    baute eine eigene IMAP-Verbindung samt Anmeldung auf: 50 Mails markieren
+    dauerte 3 bis 22 s, 50 löschen unter 1 s. Jetzt geht es wie beim
+    Verschieben: je Postfach einmal das Schloss und eine Anmeldung, je Ordner
+    ein ``STORE`` mit der ganzen UID-Menge.
+
+    ⚠️ **Ein Postfach, das scheitert, hält die anderen nicht auf** (wie
+    ``_je_ordner``). Scheitert alles, kommt der erste Fehler heraus, wie beim
+    einzelnen ``/flags``.
+    """
+    if not nachrichten:
+        raise HandelnFehler("nichts_ausgewaehlt")
+    ergebnis = Flagergebnis()
+    je_konto: dict[str, dict[int, list[Nachricht]]] = {}
+    for nachricht in dict.fromkeys(nachrichten):
+        je_konto.setdefault(nachricht.konto_id, {}).setdefault(nachricht.ordner_id, []).append(nachricht)
+
+    for konto_id, je_ordner in je_konto.items():
+        _flags_ein_konto(db, konto_id, je_ordner, gelesen, markiert, ergebnis)
+
+    if not ergebnis.gesetzt:
+        if ergebnis.erster_fehler is not None:
+            raise ergebnis.erster_fehler
+        # Keine einzige Zeile mehr da: für den, der fragt, gibt es sie nicht (404).
+        raise abgleich.NachrichtWeg(ergebnis.nicht_gesetzt[0])
+    return ergebnis
+
+
+def _flags_ein_konto(
+    db: Session,
+    konto_id: str,
+    je_ordner: dict[int, list[Nachricht]],
+    gelesen: bool | None,
+    markiert: bool | None,
+    ergebnis: Flagergebnis,
+) -> None:
+    def kennung(n: Nachricht) -> int:
+        # Aus der Sitzung, nicht vom Attribut (siehe ``abgleich.noch_vorhanden``).
+        return inspect(n).identity[0]
+
+    def anders(n: Nachricht, feld: str, wert: bool | None) -> bool:
+        return wert is not None and bool(getattr(n, feld)) != wert
+
+    def braucht(n: Nachricht) -> bool:
+        return anders(n, "gelesen", gelesen) or anders(n, "markiert", markiert)
+
+    alle = [kennung(n) for liste in je_ordner.values() for n in liste]
+    # Steht schon alles so da, braucht es weder Schloss noch Anmeldung.
+    if not any(braucht(n) for liste in je_ordner.values() for n in liste):
+        ergebnis.gesetzt.extend(alle)
+        return
+
+    konto = db.get(Konto, konto_id)
+    erledigt: set[int] = set()
+    klient = None
+    try:
+        with abgleich.HALTER.schloss(konto_id):
+            try:
+                for ordner_id, liste in je_ordner.items():
+                    vorher = [kennung(n) for n in liste]
+                    # ⚠️ Was beim Warten auf das Schloss verschwand, bekommt keinen
+                    # Befehl: Seine alte UID meint vielleicht schon eine andere Mail.
+                    bleiben = abgleich.noch_vorhanden(db, liste)
+                    da = {kennung(n) for n in bleiben}
+                    ergebnis.nicht_gesetzt.extend(k for k in vorher if k not in da)
+                    erledigt.update(k for k in vorher if k not in da)
+                    zu_tun = [n for n in bleiben if braucht(n)]
+                    if not zu_tun:
+                        ergebnis.gesetzt.extend(da)
+                        erledigt.update(da)
+                        continue
+                    ordner = zu_tun[0].ordner
+                    if klient is None:
+                        klient = imapdienst.fuer_konto(db, konto)
+                    try:
+                        _uidvaliditaet_pruefen(klient.select_folder(ordner.pfad, readonly=False), ordner)
+                    except HandelnFehler as fehler:
+                        # Nur dieser Ordner ist überholt; die anderen gehen weiter.
+                        ergebnis.nicht_gesetzt.extend(da)
+                        erledigt.update(da)
+                        ergebnis.erster_fehler = ergebnis.erster_fehler or fehler
+                        continue
+                    werte: dict = {}
+                    if gelesen is not None:
+                        uids = [n.uid for n in zu_tun if anders(n, "gelesen", gelesen)]
+                        if uids:
+                            _flaggen(klient, uids, rb"\Seen", gelesen)
+                        werte[Nachricht.gelesen] = gelesen
+                    if markiert is not None:
+                        uids = [n.uid for n in zu_tun if anders(n, "markiert", markiert)]
+                        if uids:
+                            _flaggen(klient, uids, rb"\Flagged", markiert)
+                        werte[Nachricht.markiert] = markiert
+                    # ⚠️ **Erst jetzt hier, und noch unter dem Schloss.** Ein
+                    # ``UPDATE`` statt Attribute: Verschwindet eine Zeile doch noch,
+                    # trifft es nichts, statt beim Festschreiben zu werfen.
+                    db.query(Nachricht).filter(Nachricht.id.in_(list(da))).update(
+                        werte, synchronize_session="evaluate"
+                    )
+                    db.flush()
+                    zahl = (
+                        db.query(Nachricht)
+                        .filter(Nachricht.ordner_id == ordner_id, Nachricht.gelesen.is_(False))
+                        .count()
+                    )
+                    db.query(Ordner).filter(Ordner.id == ordner_id).update(
+                        {Ordner.ungelesen: zahl}, synchronize_session="evaluate"
+                    )
+                    db.commit()
+                    ergebnis.ungelesen[ordner_id] = zahl
+                    ergebnis.gesetzt.extend(da)
+                    erledigt.update(da)
+                    logger.info("Flags set on %s message(s) in %s.", len(zu_tun), ordner.pfad)
+            finally:
+                # Noch unter dem Schloss abmelden: Manche Anbieter erlauben nur
+                # eine Verbindung je Postfach.
+                if klient is not None:
+                    try:
+                        klient.logout()
+                    except Exception:  # noqa: BLE001
+                        pass
+    except Exception as fehler:  # noqa: BLE001
+        # Das Postfach antwortet nicht (mehr): Was davor fertig wurde, bleibt
+        # gesetzt, der Rest dieses Postfachs liegt.
+        db.rollback()
+        ergebnis.nicht_gesetzt.extend(k for k in alle if k not in erledigt)
+        ergebnis.erster_fehler = ergebnis.erster_fehler or fehler
+        logger.warning("Mailbox %s kept the flags of %s message(s): %s",
+                       konto_id, len(alle) - len(erledigt), fehler)
+
+
 def ordner_leeren(db: Session, ordner: Ordner) -> int:
     """Papierkorb oder Junk-Ordner endgültig leeren.
 

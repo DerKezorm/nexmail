@@ -9,6 +9,7 @@
 import i18next from 'i18next'
 import { api, ApiFehler } from './client'
 import { WIEDERVORLAGE_PFAD } from '../lib/ordnername'
+import type { Flagstand, Flagwunsch } from '../lib/flags'
 import type { Wiederholung } from '../components/Wiederholungsfeld'
 import type { KontoZeile, OrdnerZeile } from './client'
 import type {
@@ -463,6 +464,13 @@ export async function zug(
   ids: string[],
 ): Promise<Zugergebnis> {
   return api.senden(`/api/nachrichten/${weg}`, { ids: ids.map(Number) })
+}
+
+/** Gelesen und markiert für eine ganze Auswahl, in einem Aufruf (seit 20.12.2026).
+ *  Je Postfach eine Anmeldung beim Server, je Ordner ein Befehl; vorher war es
+ *  ein Aufruf und eine Anmeldung je Mail. */
+export async function flagsSetzen(ids: string[], wunsch: Flagwunsch): Promise<Flagstand> {
+  return api.senden('/api/nachrichten/flags', { ids: ids.map(Number), ...wunsch })
 }
 
 /** Endgültig löschen, ohne Rückweg. Der Server nimmt nur Mails aus Papierkorb und Junk. */

@@ -1620,6 +1620,7 @@
     "nicht_gefunden": "Das gibt es nicht oder nicht mehr.",
     "nichts_ausgewaehlt": "Nichts ausgewählt.",
     "nichts_zu_holen": "Keine der Nachrichten ließ sich holen.",
+    "nichts_zu_setzen": "Es ist nicht gesagt, was gesetzt werden soll.",
     "nur_betreiber": "Das verwaltet nur der Betreiber.",
     "nur_papierkorb_und_junk": "Endgültig löschen geht nur in Papierkorb und Junk.",
     "oauth_abgewiesen": "Der Anbieter hat die Zustimmung abgewiesen.",
@@ -1854,6 +1855,7 @@
   "stoerung": {
     "stamm": "Deine Postfächer ließen sich nicht laden. Sie sind nicht weg, der Server antwortet nur gerade nicht.",
     "nochmal": "Noch einmal versuchen",
+    "flags_nicht_alle": "Nicht geändert: {{anzahl}}. Ihr Postfach hat nicht geantwortet oder sich inzwischen geändert.",
     "nicht_alle": "Nicht verschoben: {{anzahl}}. Ihr Postfach hat keinen passenden Ordner oder hat nicht geantwortet.",
     "zugangsdaten": "Der Mailserver lehnt die Zugangsdaten ab: {{namen}}.",
     "zugangsdaten_folge": "Neue Mails kommen dort nicht mehr an, bis das Passwort stimmt.",
