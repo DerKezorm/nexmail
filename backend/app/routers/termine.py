@@ -97,6 +97,9 @@ class Einladung(BaseModel):
     im_kalender: bool = False
     #: Der Stand in nextime, wenn nextime verbunden ist (MAIL-1).
     nextime: "NextimeLage | None" = None
+    #: Die eigene Einladung (etwa die Kopie in „Gesendet"): Der Organisator ist
+    #: eine Adresse eines eigenen Postfachs. Dann gibt es nichts zu beantworten.
+    eigene: bool = False
 
 
 class Treffer(BaseModel):
@@ -199,7 +202,18 @@ def _einladung(db, person, nachricht: Nachricht) -> tuple[kalender.Termin, Einla
         antwort=gemerkt.antwort if gemerkt else "",
         antwort_am=gemerkt.gesendet if gemerkt else None,
         im_kalender=_liegt_im_kalender(db, person, termin.uid),
+        eigene=_eigene_einladung(db, person, termin),
     )
+
+
+def _eigene_einladung(db, person, termin: kalender.Termin) -> bool:
+    """⚠️ **Die Kopie der eigenen Einladung ist keine Einladung an mich.** Bis
+    zum 20.12.2026 bot die Karte in „Gesendet" Zusagen, Absagen und
+    „In den Kalender" an; wer zusagte, schrieb sich selbst eine Antwort."""
+    from ..services import aliase as aliasdienst, konten as kontendienst
+
+    wer = (termin.organisator.adresse or "").strip().lower()
+    return bool(wer) and wer in aliasdienst.eigene_adressen(kontendienst.meine(db, person))
 
 
 def _liegt_im_kalender(db, person, uid: str) -> bool:

@@ -512,3 +512,25 @@ def test_zweimal_in_den_kalender_wirkt_wie_einmal(klient, ohne_netz):
     with SessionLocal() as db:
         termine = db.query(Termin).all()
     assert [t.uid for t in termine] == ["doppelt@example.org"]
+
+
+@pytest.mark.parametrize("organisator,eigene", [
+    ("termin@example.com", True),   # das Postfach selbst
+    ("TERMIN@example.com", True),   # Groß/klein trennt keine Adresse
+    ("chefin@example.org", False),  # eine echte Einladung an mich
+])
+def test_die_kopie_der_eigenen_einladung_ist_keine_einladung_an_mich(klient, ohne_netz, organisator, eigene):
+    """⚠️ In „Gesendet" bot die Karte bis zum 20.12.2026 Zusagen an; wer
+    zusagte, schrieb sich selbst eine Antwort. Das Postfach aus
+    ``_mail_mit_einladung`` heißt ``termin@example.com``."""
+    from conftest import einrichten
+
+    einrichten(klient)
+    kennung = _mail_mit_einladung(
+        klient,
+        _ics("UID:eigen@example.org", "SUMMARY:Teamrunde",
+             "DTSTART:20260910T080000Z", "DTEND:20260910T093000Z",
+             f"ORGANIZER;CN=Ich:mailto:{organisator}",
+             "ATTENDEE;CN=Jan:mailto:jan@example.net"),
+    )
+    assert klient.get(f"/api/termine/{kennung}").json()["eigene"] is eigene

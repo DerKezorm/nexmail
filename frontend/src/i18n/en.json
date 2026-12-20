@@ -2162,6 +2162,7 @@
   "termin": {
     "ohne_titel": "Untitled event",
     "kein_kalender": "Replying tells the organiser. The event only reaches your calendar once you add it.",
+    "eigene_einladung": "Your own invitation. The answers of the people you invited appear at the event in your calendar.",
     "fremde_zeitzone": "Time zone “{{zone}}” is unknown here. The time is shown exactly as the invitation stated it.",
     "wiederholt_sich": "Repeats. Showing the first occurrence.",
     "von": "Invited by {{wer}}",

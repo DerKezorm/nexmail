@@ -250,8 +250,11 @@ export function Einladungskarte({ nachrichtId, einladung, aufAntwort }: Props) {
           eine Zusage für einen Eintrag im Kalender. Mit nextime stimmt er
           nicht mehr: Dann steht da, wo der Termin liegt oder hinkommt. */}
       {/* Bei einer Absage gibt es nichts zuzusagen; der Satz gehört nicht dazu. */}
-      {!lage && !einladung.abgesagt && (
+      {!lage && !einladung.abgesagt && !einladung.eigene && (
         <p className="mb-0 pl-7 text-[11px] text-fg-4">{t('termin.kein_kalender')}</p>
+      )}
+      {einladung.eigene && !einladung.abgesagt && (
+        <p className="mb-0 pl-7 text-[11px] text-fg-4">{t('termin.eigene_einladung')}</p>
       )}
       {lage?.fehler && (
         <p className="mb-0 flex items-start gap-1.5 pl-7 text-[12px] text-warning">
@@ -338,7 +341,7 @@ export function Einladungskarte({ nachrichtId, einladung, aufAntwort }: Props) {
 
       {fehler && <p className="mb-0 pl-7 text-[12px] text-danger">{fehler}</p>}
 
-      {!einladung.abgesagt && (
+      {!einladung.abgesagt && !einladung.eigene && (
         <div className="flex flex-wrap items-center gap-2 pl-7">
           {knoepfe.map((k) => (
             <Button

@@ -2162,6 +2162,7 @@
   "termin": {
     "ohne_titel": "Termin ohne Titel",
     "kein_kalender": "Eine Zusage sagt dem Einladenden Bescheid. In deinen Kalender kommt der Termin erst, wenn du ihn übernimmst.",
+    "eigene_einladung": "Deine eigene Einladung. Die Antworten der Eingeladenen stehen am Termin in deinem Kalender.",
     "fremde_zeitzone": "Zeitzone „{{zone}}“ ist hier unbekannt. Die Uhrzeit steht so da, wie sie in der Einladung stand.",
     "wiederholt_sich": "Wiederholt sich. Angezeigt ist der erste Termin.",
     "von": "Eingeladen von {{wer}}",

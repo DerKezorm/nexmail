@@ -599,6 +599,8 @@ export interface Einladung {
   antwortAm: string | null
   /** Liegt der Termin schon in einem Kalender? */
   imKalender: boolean
+  /** Die eigene Einladung, etwa die Kopie in „Gesendet": nichts zu beantworten. */
+  eigene: boolean
   /** Der Stand in nextime — `null` ohne Verbindung (MAIL-1). */
   nextime: NextimeLage | null
 }
@@ -662,6 +664,7 @@ interface ApiEinladung {
   antwort: string
   antwort_am: string | null
   im_kalender?: boolean
+  eigene?: boolean
   nextime?: ApiNextimeLage | null
 }
 
@@ -683,6 +686,7 @@ function einladung(roh: ApiEinladung): Einladung {
     antwort: roh.antwort,
     antwortAm: roh.antwort_am,
     imKalender: Boolean(roh.im_kalender),
+    eigene: Boolean(roh.eigene),
     nextime: roh.nextime
       ? {
           fehler: roh.nextime.fehler,
