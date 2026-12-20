@@ -116,11 +116,35 @@ class NachrichtWeg(Exception):
     """
 
 
+def _merkmal(nachricht: Nachricht) -> tuple | None:
+    """Ordner, UID und Message-ID, wie die Sitzung sie geladen hat; ``None``, wenn nicht geladen.
+
+    Die Message-ID gehört dazu, weil ein neu aufgebauter Ordner auch die UIDs
+    wieder bei 1 beginnt: Dieselbe Kennung kann dann Ordner und UID der alten
+    Zeile tragen und doch eine andere Mail sein.
+    """
+    geladen = inspect(nachricht).dict
+    if any(feld not in geladen for feld in ("ordner_id", "uid", "message_id")):
+        return None
+    return geladen["ordner_id"], geladen["uid"], geladen["message_id"]
+
+
 def noch_da(db: Session, nachricht: Nachricht) -> bool:
-    """Die Zeile frisch lesen. Falsch: Sie ist inzwischen weg."""
+    """Die Zeile frisch lesen. Falsch: Sie ist inzwischen weg.
+
+    ⚠️ **Auch weg ist eine Zeile, deren Kennung jetzt eine andere Mail trägt**
+    (20.12.2026). Die Kennungen der Tabelle ``nachricht`` vergibt SQLite ohne
+    ``AUTOINCREMENT``: Baut der Abgleich einen Ordner neu auf, dessen Zeilen
+    die jüngsten waren, bekommen die neuen Zeilen dieselben Kennungen. Ein
+    ``refresh`` lüde dann still die fremde Mail.
+    """
+    vorher = _merkmal(nachricht)
     try:
         db.refresh(nachricht)
     except InvalidRequestError:
+        return False
+    if vorher is not None and vorher != (nachricht.ordner_id, nachricht.uid, nachricht.message_id):
+        logger.info("A message was replaced by another one while waiting.")
         return False
     return True
 
@@ -137,11 +161,23 @@ def noch_vorhanden(db: Session, nachrichten: list[Nachricht]) -> list[Nachricht]
     # Die Kennung aus der Sitzung, nicht vom Attribut: Nach einem ``rollback``
     # lüde ``n.id`` die Zeile neu und würfe, wenn sie fort ist.
     kennungen = [inspect(n).identity[0] for n in nachrichten]
-    da: set[int] = set()
+    da: dict[int, tuple] = {}
     for i in range(0, len(kennungen), 500):
         block = kennungen[i : i + 500]
-        da.update(db.scalars(select(Nachricht.id).where(Nachricht.id.in_(block))))
-    bleiben = [n for n, kennung in zip(nachrichten, kennungen) if kennung in da]
+        for kennung, *merkmal in db.execute(
+            select(Nachricht.id, Nachricht.ordner_id, Nachricht.uid, Nachricht.message_id).where(
+                Nachricht.id.in_(block)
+            )
+        ):
+            da[kennung] = tuple(merkmal)
+    # ⚠️ Dieselbe Kennung mit anderem Ordner, anderer UID oder anderer
+    # Message-ID ist eine andere Mail (``noch_da``): SQLite vergibt Kennungen
+    # nach einem Neuaufbau neu.
+    bleiben = [
+        n
+        for n, kennung in zip(nachrichten, kennungen)
+        if kennung in da and _merkmal(n) in (None, da[kennung])
+    ]
     if len(bleiben) < len(nachrichten):
         logger.info("%s selected message(s) were gone after waiting.", len(nachrichten) - len(bleiben))
     return bleiben

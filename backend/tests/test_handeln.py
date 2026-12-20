@@ -744,3 +744,78 @@ def test_ordner_als_gelesen_uebergeht_eine_mail_die_beim_warten_verschwand(
     assert [z for z in server.protokoll if z.startswith("STORE")] == ["STORE +['\\\\Seen'] [1, 3]"]
     db.expire_all()
     assert {n.betreff for n in db.query(Nachricht).filter_by(gelesen=True)} == {"Erste", "Dritte"}
+
+
+# --- Dieselbe Kennung, eine andere Mail (20.12.2026) ------------------------ #
+
+
+@pytest.fixture
+def neu_aufgebaut_beim_warten(monkeypatch):
+    """Wer das Schloss nimmt, findet einen Ordner vom Abgleich neu aufgebaut vor.
+
+    ``vorher`` bekommt Server, Postfach und Ordner und nummeriert neu; der
+    Abgleich läuft danach in eigener Sitzung, wie der Takt.
+    """
+    from app.db import SessionLocal
+    from app.models import Konto
+
+    echt = abgleich.HALTER.schloss
+    auftrag: list = []
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            if auftrag:
+                server, konto_id, ordner_id, vorher = auftrag.pop()
+                vorher(server)
+                with SessionLocal() as andere:
+                    abgleich.ordner_abgleichen(
+                        server, andere, andere.get(Konto, konto_id), andere.get(Ordner, ordner_id)
+                    )
+                    andere.commit()
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+    return auftrag
+
+
+def test_endgueltig_loeschen_trifft_nach_neuaufbau_keine_mail_mit_derselben_kennung(
+    klient, db, welt, neu_aufgebaut_beim_warten
+):
+    """⚠️ SQLite vergibt die Kennungen der Zeilen nach einem Neuaufbau wieder.
+
+    Der Papierkorb wird beim Warten neu nummeriert und neu abgeglichen. Die
+    neue Zeile der fremden Mail trägt dann Kennung, Ordner und UID der
+    gemeinten; nur ihre Message-ID verrät, dass es eine andere ist.
+    """
+    server, konto, _ = welt
+    handeln.in_rolle(db, [_mail(db, "Erste")], "papierkorb")
+    papierkorb = next(o for o in konto.ordner if o.rolle == "papierkorb")
+    abgleich.ordner_abgleichen(server, db, konto, papierkorb)
+    gemeint = db.query(Nachricht).filter(Nachricht.ordner_id == papierkorb.id).one()
+    kennung, uid = gemeint.id, gemeint.uid
+
+    def neu_nummerieren(srv):
+        alte = list(srv.ordner["Deleted Messages"]["nachrichten"].values())
+        srv.ordner["Deleted Messages"]["uidvalidity"] = 200
+        srv.ordner["Deleted Messages"]["nachrichten"] = {}
+        srv.einwerfen("Deleted Messages", uid, "Fremd")
+        srv.ordner["Deleted Messages"]["nachrichten"][uid]["message_id"] = "<fremd@x.test>"
+        for i, eintrag in enumerate(alte, start=uid + 1):
+            srv.ordner["Deleted Messages"]["nachrichten"][i] = eintrag
+
+    neu_aufgebaut_beim_warten.append((server, konto.id, papierkorb.id, neu_nummerieren))
+    server.protokoll.clear()
+
+    antwort = klient.post("/api/nachrichten/endgueltig", json={"ids": [kennung]})
+
+    betreffs = {e["betreff"] for e in server.ordner["Deleted Messages"]["nachrichten"].values()}
+    assert "Fremd" in betreffs, "Eine fremde Mail wurde endgültig gelöscht."
+    assert antwort.status_code == 404
+    assert not [z for z in server.protokoll if z.startswith("STORE")]
+
