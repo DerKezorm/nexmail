@@ -136,6 +136,8 @@ def _dek_laden(db: Session) -> None:
     neu einzutragen und damit die alten zu ueberschreiben.
     """
     zeile = db.get(Geheimnis, "dek")
+    if zeile is not None:
+        _schluessel_muss_da_sein()
     if zeile is None:
         dek = crypto.dek_erzeugen()
         db.add(Geheimnis(schluessel="dek", wert=crypto.dek_verpacken(dek)))
@@ -144,6 +146,32 @@ def _dek_laden(db: Session) -> None:
     else:
         dek = crypto.dek_auspacken(zeile.wert)
     crypto.dek_setzen(dek)
+
+
+def _schluessel_muss_da_sein() -> None:
+    """Vorhandene Daten brauchen ihren Schluessel; einen neuen anzulegen hilft ihnen nicht (20.12.2026).
+
+    ⚠️ **Hier wird kein Schluessel geschrieben.** ``Settings.resolved_secret_key`` legt ``secret.key`` an, wenn sie
+    fehlt, und das ist beim ersten Start richtig. Mit einem verpackten Datenschluessel in der Datenbank oeffnet ein
+    neuer ihn nie: Bis dahin stand im Protokoll erst „A new encryption key was generated", dann brach der Start ab,
+    und die neue Datei lag an der Stelle, an die die alte aus der Sicherung zurueck muss.
+    """
+    einstellungen = get_settings()
+    if einstellungen.secret_key.strip():
+        return
+    pfad = einstellungen.key_path
+    try:
+        vorhanden = pfad.read_text(encoding="utf-8").strip() if pfad.exists() else ""
+    except OSError:
+        vorhanden = ""
+    if vorhanden:
+        return
+    raise crypto.SchluesselFehler(  # noqa: NXM001 - Startabbruch wie in crypto.dek_auspacken, siehe test_meldungen.py
+        f"nexmail has stored data, but its key file {pfad} is missing or empty and NEXMAIL_SECRET_KEY is not set. "
+        "No new key was written: a new one cannot open the stored mailbox passwords. Put secret.key from your "
+        f"backup of the data folder back to {pfad} (next to nexmail.db), or set NEXMAIL_SECRET_KEY to its "
+        "content, then start nexmail again."
+    )
 
 
 def kek_wechseln(db: Session) -> None:
