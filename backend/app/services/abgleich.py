@@ -1978,7 +1978,13 @@ def konto_abgleichen(
             _stoerung_merken(db, konto, fehler)
             raise
         verbunden_seit = time.monotonic()
-        _stoerung_merken(db, konto, None)
+        # ⚠️ **Nur eine echte Anmeldung zählt** (``imap.anmeldung``): Eine
+        # geliehene Leitung beweist nicht, dass der Server wieder annimmt, und
+        # höbe sonst die Pause eines gestörten Servers auf. Ein Neuaufbau
+        # unterwegs wird am Ende gemeldet, gelungen oder nicht.
+        if imapdienst.anmeldung(klient) == "frisch":
+            _stoerung_merken(db, konto, None)
+        geliehen = klient
         try:
             _ordnerliste_nachziehen(klient, db, konto)
             ordner = [o for o in konto.ordner if o.waehlbar and o.abonniert]
@@ -2034,6 +2040,12 @@ def konto_abgleichen(
                     if stand is not None:
                         _stand_merken(eintrag.id, stand)
                 except Exception as fehler:  # noqa: BLE001
+                    gescheitert = imapdienst.anmeldung(klient)
+                    if isinstance(gescheitert, imapdienst.Verbindungsfehler):
+                        # Die geparkte Leitung war tot und der Neuaufbau
+                        # scheiterte: wie eine frische Anmeldung, die scheitert.
+                        db.rollback()
+                        raise gescheitert from fehler
                     # ⚠️ Ein Ordner, der klemmt, darf nicht den ganzen Abgleich
                     # abbrechen. Sonst hält ein einziger kaputter Ordner das
                     # Postfach dauerhaft leer.
@@ -2069,6 +2081,11 @@ def konto_abgleichen(
             konto.letzter_fehler_art = ""
             db.commit()
         finally:
+            nachher = imapdienst.anmeldung(geliehen)
+            if isinstance(nachher, imapdienst.Verbindungsfehler):
+                _stoerung_merken(db, konto, nachher)
+            elif nachher == "neu":
+                _stoerung_merken(db, konto, None)
             try:
                 klient.logout()
             except Exception:  # noqa: BLE001

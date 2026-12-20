@@ -160,6 +160,11 @@ def entfernen(db: Session, konto: Konto, ordner: Ordner) -> int:
                 logger.info("The folder could not be unsubscribed: %s", fehler)
             try:
                 klient.delete_folder(pfad)
+            except imapdienst.Verbindungsfehler:
+                # Eine geparkte Leitung war tot und der Neuaufbau scheiterte:
+                # dieselbe Meldung wie bei einer frischen Verbindung, kein Grund
+                # vom Server.
+                raise
             except Exception as fehler:  # noqa: BLE001
                 raise OrdnerFehler(
                     "ordner_entfernen_abgewiesen", grund=str(fehler)[:200]

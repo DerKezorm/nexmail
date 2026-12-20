@@ -10,10 +10,12 @@ den Stand vom letzten Befehl, der den Ordner abglich, nicht den wahren.
 
 from __future__ import annotations
 
+import imaplib
+
 import pytest
 
 from app.models import Nachricht
-from app.services import abgleich
+from app.services import abgleich, anmeldewache, ordner as ordnerdienst, wiedervorlage
 from app.services import imap as imapdienst
 from test_abgleich import konto  # noqa: F401 - Fixture
 from test_ordner_im_takt import ModseqServer
@@ -163,3 +165,85 @@ def test_der_blick_ohne_unselect_gleicht_den_gewaehlten_ab(db, konto, monkeypatc
     abgleich.konto_abgleichen(db, konto, nur_geaenderte=True)
     assert "STATUS(gewaehlt)" not in welt.befehle
     assert _da(db, "Neu im Archiv") == 1
+
+
+# --- Geliehen ist nicht angemeldet ------------------------------------------ #
+
+
+def _server_ruht(konto) -> str:
+    server = anmeldewache._servername(konto, anmeldewache.IMAP)  # noqa: SLF001
+    anmeldewache._pausen[server] = (1, anmeldewache.uhr() + 900)  # noqa: SLF001
+    return server
+
+
+def test_eine_geparkte_leitung_hebt_die_pause_des_servers_nicht_auf(db, konto, welt):
+    _mensch_oeffnet(db, konto)
+    server = _server_ruht(konto)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert welt.aufbauten == 3  # keine neue Anmeldung
+    assert server in anmeldewache._pausen  # noqa: SLF001
+
+
+def test_eine_frische_anmeldung_hebt_sie_auf(db, konto, welt):
+    """Bodenschwelle: Eine echte Anmeldung beweist, dass der Server wieder annimmt."""
+    server = _server_ruht(konto)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert server not in anmeldewache._pausen  # noqa: SLF001
+
+
+def _tot_und_kein_aufbau(welt, monkeypatch, art=imapdienst.Fehlerart.ANMELDUNG):
+    def tot(*_a, **_k):
+        raise imaplib.IMAP4.abort("socket error: EOF")
+
+    for name in ("list_folders", "noop", "select_folder", "unsubscribe_folder", "create_folder"):
+        monkeypatch.setattr(welt, name, tot, raising=False)
+
+    def kein_aufbau(*_a, **_k):
+        raise imapdienst.Verbindungsfehler(art, "anmeldung", "NO rejected")
+
+    monkeypatch.setattr(abgleich.imapdienst, "verbinden", kein_aufbau)
+    # Länger als eine Sekunde geparkt: vor einem Befehl, der nicht wiederholbar ist, die Probe.
+    jetzt = abgleich.HALTER.uhr
+    monkeypatch.setattr(abgleich.HALTER, "uhr", lambda: jetzt() + 10)
+
+
+def test_ein_gescheiterter_neuaufbau_zaehlt_als_gescheiterte_anmeldung(db, konto, welt, monkeypatch, caplog):
+    _mensch_oeffnet(db, konto)
+    server = _server_ruht(konto)
+    _tot_und_kein_aufbau(welt, monkeypatch)
+    with pytest.raises(imapdienst.Verbindungsfehler):
+        abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert server in anmeldewache._pausen  # noqa: SLF001
+    assert konto.id in anmeldewache._server.get(server, {})  # noqa: SLF001
+    assert not any("could not be synced" in r.getMessage() for r in caplog.records)
+
+
+def test_die_huelle_ohne_leitung_wirft_weiter_den_verbindungsfehler(db, konto, welt, monkeypatch):
+    _mensch_oeffnet(db, konto)
+    _tot_und_kein_aufbau(welt, monkeypatch)
+    with abgleich.HALTER.schloss(konto.id):
+        klient = imapdienst.fuer_konto(db, konto)
+        try:
+            with pytest.raises(imapdienst.Verbindungsfehler):
+                klient.unsubscribe_folder("Alt")
+            with pytest.raises(imapdienst.Verbindungsfehler):
+                klient.delete_folder("Alt")
+            with pytest.raises(imapdienst.Verbindungsfehler):
+                klient.has_capability("UNSELECT")
+        finally:
+            klient.logout()
+
+
+def test_ordner_entfernen_meldet_die_verbindung_nicht_den_befehl(db, konto, welt, monkeypatch):
+    _mensch_oeffnet(db, konto)
+    projekte = next(o for o in konto.ordner if o.pfad == "Projekte")
+    _tot_und_kein_aufbau(welt, monkeypatch)
+    with pytest.raises(imapdienst.Verbindungsfehler):
+        ordnerdienst.entfernen(db, konto, projekte)
+
+
+def test_die_wiedervorlage_meldet_die_verbindung_statt_500(db, konto, welt, monkeypatch):
+    _mensch_oeffnet(db, konto)
+    _tot_und_kein_aufbau(welt, monkeypatch)
+    with pytest.raises(imapdienst.Verbindungsfehler):
+        wiedervorlage._ordner_sicherstellen(db, konto)  # noqa: SLF001

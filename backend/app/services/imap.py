@@ -19,6 +19,7 @@ sagt, lässt den Betreiber zehn Minuten sein Passwort anzweifeln.
 
 from __future__ import annotations
 
+import dataclasses
 import imaplib
 import logging
 import re
@@ -847,6 +848,8 @@ class GelieheneVerbindung:
       ein Fehler aus dem Keepalive), immer erst die Probe.
     * **Ein Abriss unterwegs** (alles außer einer Absage des Servers) merkt
       sich die Verbindung als kaputt; sie wird danach nicht geparkt.
+    * **Scheitert der Neuaufbau**, hat die Hülle keine Leitung mehr; jeder
+      weitere Befehl wirft denselben ``Verbindungsfehler`` (``anmeldung``).
     * ``logout()``: parkt, wenn der Block ohne Ausnahme endet, dieser Faden das
       Schloss hält und die Frist es erlaubt; sonst wie bisher abmelden, nach
       einer Ausnahme kappen.
@@ -868,12 +871,27 @@ class GelieheneVerbindung:
         d["_leih_zu"] = False
         #: Der Ordner, den diese Leitung gerade gewählt hat (nur, was über die Hülle lief).
         d["_leih_gewaehlt"] = gewaehlt
+        #: Eine Anmeldung, die für diese Hülle wirklich stattfand: ``"frisch"``
+        #: (neu aufgebaut statt geliehen), ``"neu"`` (die geparkte war tot, der
+        #: Neuaufbau gelang) oder der ``Verbindungsfehler`` eines gescheiterten
+        #: Neuaufbaus. ``None``: geliehen, keine Anmeldung.
+        d["_leih_anmeldung"] = "frisch" if seit is None else None
 
     # -- Durchreichen ------------------------------------------------------ #
 
     def __getattr__(self, name):
         klient = self.__dict__["_leih_klient"]
         if klient is None:
+            fehler = self.__dict__.get("_leih_anmeldung")
+            if isinstance(fehler, Verbindungsfehler) and not name.startswith("_"):
+                # ⚠️ **Die Hülle ohne Leitung meldet weiter den Grund**, nicht
+                # ``AttributeError(<Befehl>)``: Ein Aufrufer, der den ersten
+                # Fehler schluckt (``ordner.entfernen``), zeigte sonst den
+                # Namen des Befehls als Grund.
+                def gescheitert(*_args, **_kwargs):
+                    raise dataclasses.replace(fehler)
+
+                return gescheitert
             raise AttributeError(name)
         wert = getattr(klient, name)
         if name.startswith("_") or not callable(wert):
@@ -975,10 +993,17 @@ class GelieheneVerbindung:
         alt = self._leih_klient
         self._leih_klient = None
         self._leih_kaputt = True
-        wegwerfen(alt)
-        # Eine Verbindungsfehler-Ausnahme geht hinaus wie bei einem frischen Aufbau.
-        self._leih_klient = self._leih_aufbauen()
         self._leih_gewaehlt = None
+        wegwerfen(alt)
+        # Eine Verbindungsfehler-Ausnahme geht hinaus wie bei einem frischen
+        # Aufbau, und die Hülle merkt sie sich: Jeder weitere Befehl wirft sie
+        # wieder, und ``abgleich.konto_abgleichen`` gibt sie an die Anmeldewache.
+        try:
+            self._leih_klient = self._leih_aufbauen()
+        except Verbindungsfehler as gescheitert:
+            self._leih_anmeldung = gescheitert
+            raise
+        self._leih_anmeldung = "neu"
         self._leih_kaputt = False
         self._leih_aufgebaut = abgleich.HALTER.uhr()
 
@@ -1038,6 +1063,19 @@ class GelieheneVerbindung:
         klient = self._leih_klient
         if klient is not None:
             wegwerfen(klient)
+
+
+def anmeldung(klient) -> "str | Verbindungsfehler | None":
+    """Welche Anmeldung hinter dieser Verbindung steht (``GelieheneVerbindung._leih_anmeldung``).
+
+    Ein roher Klient ist frisch angemeldet. ⚠️ **Geliehen heißt nicht
+    angemeldet**: Für die Anmeldewache zählt nur, was wirklich beim Server
+    angemeldet hat, sonst hebt eine geparkte Leitung die Pause eines
+    gestörten Servers auf.
+    """
+    if isinstance(klient, GelieheneVerbindung):
+        return klient.__dict__["_leih_anmeldung"]
+    return "frisch"
 
 
 def status_verlaesslich(klient, pfad: str) -> bool:
