@@ -18,7 +18,7 @@ import secrets
 from datetime import timedelta
 
 from fastapi import Request, Response
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -178,9 +178,15 @@ def holen(db: Session, request: Request) -> Sitzung | None:
     if sitzung is None:
         return None
 
+    # ⚠️ **Beides als bedingte Anweisung, nicht über das ORM** (20.12.2026).
+    # Meldet ein anderer Reiter zwischen Lesen und Schreiben ab, ist die Zeile
+    # fort; das ORM warf dann ``StaleDataError``, und Dauerabfragen wie
+    # ``/api/nachrichten/ereignisse`` endeten als 500 statt als 401. Trifft die
+    # Anweisung keine Zeile mehr, gibt es die Sitzung nicht mehr.
     if sitzung.gueltig_bis <= utcnow():
-        db.delete(sitzung)
+        db.execute(delete(Sitzung).where(Sitzung.id == sitzung.id))
         db.commit()
+        db.expunge(sitzung)
         return None
 
     # Gleitende Verlaengerung, aber nur einmal je Stunde: Sonst schriebe jede
@@ -188,9 +194,18 @@ def holen(db: Session, request: Request) -> Sitzung | None:
     # viele. ⚠️ **Nur gemerkte Sitzungen gleiten**; ohne „Angemeldet bleiben“
     # ist nach 12 Stunden Schluss, egal wie viel gearbeitet wurde.
     if sitzung.bestaetigt and sitzung.merken and (utcnow() - sitzung.zuletzt_gesehen) > timedelta(hours=1):
-        sitzung.zuletzt_gesehen = utcnow()
-        sitzung.gueltig_bis = utcnow() + timedelta(days=get_settings().sitzung_tage)
+        jetzt = utcnow()
+        getroffen = db.execute(
+            update(Sitzung)
+            .where(Sitzung.id == sitzung.id)
+            .values(zuletzt_gesehen=jetzt, gueltig_bis=jetzt + timedelta(days=get_settings().sitzung_tage))
+            .execution_options(synchronize_session=False)
+        ).rowcount
         db.commit()
+        if not getroffen:
+            db.expunge(sitzung)
+            return None
+        db.refresh(sitzung)
 
     return sitzung
 

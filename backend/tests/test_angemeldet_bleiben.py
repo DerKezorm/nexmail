@@ -220,3 +220,56 @@ def test_nach_dem_einrichten_beim_anmelden_kommen_die_codes(klient, db):
     fertig = browser.post("/api/auth/code", json={"code": aktueller_code(geheimnis)}).json()
     assert fertig["schritt"] == "fertig" and len(fertig["codes"]) == 10
     assert browser.get("/api/auth/ich").json()["offene_codes"] == 10
+
+
+# --- Abgemeldet, während die Anfrage lief (20.12.2026) ---------------------- #
+
+
+def _beim_lesen_abgemeldet(monkeypatch, sitzungs_id: str) -> None:
+    """Ein anderer Reiter meldet ab, nachdem diese Anfrage die Sitzung gelesen hat."""
+    echt = sitzungsdienst.utcnow
+    erledigt: list[bool] = []
+
+    def jetzt():
+        if not erledigt:
+            erledigt.append(True)
+            with SessionLocal() as andere:
+                andere.query(Sitzung).filter(Sitzung.id == sitzungs_id).delete()
+                andere.commit()
+        return echt()
+
+    monkeypatch.setattr(sitzungsdienst, "utcnow", jetzt)
+
+
+@pytest.mark.parametrize("fall", ["gleitet", "abgelaufen"])
+def test_abmelden_in_einem_anderen_reiter_ist_401_nicht_500(klient, db, monkeypatch, fall):
+    """⚠️ Zwischen Lesen und Verlängern (oder Wegräumen) ist die Zeile fort.
+
+    Das Festschreiben scheiterte dann mit ``StaleDataError``, und eine
+    Dauerabfrage wie ``/api/nachrichten/ereignisse`` endete als 500.
+    """
+    einrichten(klient)
+    sitzung = db.query(Sitzung).filter(Sitzung.art == "browser").one()
+    if fall == "gleitet":
+        assert sitzung.merken and sitzung.bestaetigt
+        sitzung.zuletzt_gesehen = utcnow() - timedelta(hours=2)
+    else:
+        sitzung.gueltig_bis = utcnow() - timedelta(minutes=1)
+    db.commit()
+    _beim_lesen_abgemeldet(monkeypatch, sitzung.id)
+
+    antwort = klient.get("/api/konten")
+
+    assert antwort.status_code == 401, antwort.text
+
+
+def test_ohne_abmelden_gleitet_die_sitzung_weiter(klient, db):
+    """Kontrollfall: Die Verlängerung selbst bleibt."""
+    einrichten(klient)
+    sitzung = db.query(Sitzung).filter(Sitzung.art == "browser").one()
+    sitzung.zuletzt_gesehen = utcnow() - timedelta(hours=2)
+    db.commit()
+
+    assert klient.get("/api/konten").status_code == 200
+    db.expire_all()
+    assert utcnow() - db.get(Sitzung, sitzung.id).zuletzt_gesehen < timedelta(minutes=1)
