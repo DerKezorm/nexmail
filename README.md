@@ -337,6 +337,15 @@ own archive, and undo brings them all back.
 `Message-ID`, so an interrupted import can simply be repeated. Read and
 flagged state travels both ways.
 
+Whole folder trees come in as a ZIP: a zipped Thunderbird profile folder
+(`Inbox`, `Inbox.sbd/…`), `Name.mbox` files in folders, or an Apple Mail export
+(`Name.mbox/mbox`). The tree is created below the folder you import into;
+missing folders are made, existing ones of the same name are used, and a second
+run creates nothing twice. The archive is never unpacked to disk. It may hold up
+to 2,000 entries, 500 folders and 10 levels, at most 4 GB unpacked, and one run
+appends at most 20,000 messages (run it again to continue). Encrypted archives
+and archives whose entries grow suspiciously when unpacked are refused.
+
 **HTML mail, defused.** Server-side sanitising with an allow-list, images
 unhooked until you ask for them, and an iframe sandbox without scripts. The same
 sanitising runs on what *you* write, on the way out.
