@@ -17,6 +17,69 @@ HEIM = f"{WURZEL}/dav/anja/kalender/"
 PRIVAT = f"{HEIM}privat/"
 
 
+#: Was in einem ``VEVENT`` höchstens einmal stehen darf (RFC 5545 3.6.1).
+EINMALIG = (
+    "UID", "DTSTAMP", "DTSTART", "DTEND", "DURATION", "CLASS", "CREATED",
+    "DESCRIPTION", "GEO", "LAST-MODIFIED", "LOCATION", "ORGANIZER", "PRIORITY",
+    "SEQUENCE", "STATUS", "SUMMARY", "TRANSP", "URL", "RECURRENCE-ID",
+)
+
+
+def rfc5545_verstoesse(ics: str) -> list[str]:
+    """Was ein strenger Server wie Radicale an dieser Datei abweisen würde.
+
+    ⚠️ **Der Doppelgänger nahm bis zum 20.12.2026 alles an.** Deshalb blieb
+    unbemerkt, dass jede Änderung an einem verbundenen Termin ``UID`` zweimal
+    schrieb; Radicale antwortete darauf mit 400. Geprüft wird die erzeugte
+    Ausgabe, nicht über nexmails eigenen Leser.
+    """
+    zeilen = [z for z in ics.replace("\r\n ", "").replace("\r\n\t", "").split("\r\n") if z]
+    fehler: list[str] = []
+    tiefe: list[str] = []
+    zaehler: dict[str, int] = {}
+    uids: list[str] = []
+    ohne_rid = 0
+    rids: list[str] = []
+    for zeile in zeilen:
+        kopf = zeile.split(":", 1)[0]
+        name = kopf.split(";", 1)[0].upper()
+        wert = zeile.split(":", 1)[1] if ":" in zeile else ""
+        if name == "BEGIN":
+            tiefe.append(wert.upper())
+            if wert.upper() == "VEVENT":
+                zaehler = {}
+            continue
+        if name == "END":
+            zu = tiefe.pop() if tiefe else ""
+            if zu == "VEVENT":
+                if zaehler.get("UID", 0) != 1:
+                    fehler.append(f"VEVENT mit {zaehler.get('UID', 0)} UID")
+                if zaehler.get("DTSTART", 0) != 1:
+                    fehler.append("VEVENT ohne genau ein DTSTART")
+                for n, z in zaehler.items():
+                    if n in EINMALIG and z > 1:
+                        fehler.append(f"{n} {z}-mal")
+                if zaehler.get("DTEND") and zaehler.get("DURATION"):
+                    fehler.append("DTEND und DURATION")
+                if not zaehler.get("RECURRENCE-ID"):
+                    ohne_rid += 1
+            continue
+        if tiefe[-1:] != ["VEVENT"]:
+            continue
+        zaehler[name] = zaehler.get(name, 0) + 1
+        if name == "UID":
+            uids.append(wert)
+        if name == "RECURRENCE-ID":
+            rids.append(wert)
+    if len(set(uids)) > 1:
+        fehler.append("verschiedene UID in einer Datei")
+    if ohne_rid > 1:
+        fehler.append("mehr als ein VEVENT ohne RECURRENCE-ID")
+    if len(rids) != len(set(rids)):
+        fehler.append("dieselbe RECURRENCE-ID zweimal")
+    return fehler
+
+
 def _xml(inhalt: str) -> httpx.Response:
     return httpx.Response(207, content=inhalt.encode("utf-8"))
 
@@ -128,6 +191,9 @@ class Server:
                 return httpx.Response(412)
             if vorhanden and wenn_nicht == "*":
                 return httpx.Response(412)
+            # ⚠️ Wie Radicale: Was RFC 5545 verbietet, wird abgewiesen.
+            if rfc5545_verstoesse(anfrage.content.decode()):
+                return httpx.Response(400)
             neu = f"etag-{len(self.anfragen)}"
             self.termine[pfad] = (neu, anfrage.content.decode())
             kopf = {"etag": f'"{neu}"'} if self.etag_zurueck else {}

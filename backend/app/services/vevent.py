@@ -31,7 +31,17 @@ logger = logging.getLogger("nexmail.vevent")
 #: Die Zeilen, die nexmail selbst schreibt. Alles andere bleibt unberührt.
 #: ⚠️ ``DTSTART``/``DTEND`` stehen hier mit, weil sich ihre Parameter aendern
 #: koennen (``VALUE=DATE`` kommt und geht mit „ganztaegig").
+#:
+#: ⚠️ **Jede Zeile, die ``_zeilen_fuer`` schreibt, muss hier stehen.** Bis zum
+#: 20.12.2026 fehlten ``UID`` und ``RECURRENCE-ID``: ``aktualisieren`` liess
+#: die alte Zeile stehen und setzte die neue dazu. Ein ``VEVENT`` mit zwei
+#: ``UID`` verbietet RFC 5545 (3.6.1, „MUST NOT occur more than once"), und
+#: Radicale wies deshalb jede Änderung an einem verbundenen Termin ab. Seit
+#: dem ersten Kalender (03.09.2026) so; der Doppelgänger in den Tests nahm
+#: alles an.
 EIGENE = (
+    "UID",
+    "RECURRENCE-ID",
     "SUMMARY",
     "DESCRIPTION",
     "LOCATION",
@@ -462,6 +472,61 @@ def bauen(termin, jetzt: datetime, methode: str = "", status: str = "") -> str:
     return "\r\n".join(gefaltet) + "\r\n"
 
 
+def _bloecke(zeilen: list[str]) -> list[tuple[int, int, str, str]]:
+    """Die ``VEVENT`` einer entfalteten Datei: Anfang, Ende (Zeile mit
+    ``END:VEVENT``), ``UID`` und ``RECURRENCE-ID`` (ISO in UTC, wie
+    ``termin.recurrence_id`` sie traegt)."""
+    raus: list[tuple[int, int, str, str]] = []
+    tiefe: list[str] = []
+    anfang = -1
+    uid = rid = ""
+    for i, zeile in enumerate(zeilen):
+        name, parameter, wert = _zeile_zerlegen(zeile)
+        if name == "BEGIN":
+            tiefe.append(wert.strip().upper())
+            if tiefe[-1] == "VEVENT":
+                anfang, uid, rid = i, "", ""
+            continue
+        if name == "END":
+            geschlossen = tiefe.pop() if tiefe else ""
+            if geschlossen == "VEVENT" and anfang >= 0:
+                raus.append((anfang, i, uid, rid))
+                anfang = -1
+            continue
+        if anfang < 0 or (tiefe and tiefe[-1] != "VEVENT"):
+            continue
+        if name == "UID" and not uid:
+            uid = wert.strip()
+        elif name == "RECURRENCE-ID" and not rid:
+            wann, _, _ = _zeit_und_form(wert, parameter)
+            rid = wann.isoformat() if wann else ""
+    return raus
+
+
+def _ziel_finden(bloecke, termin) -> int | None:
+    """Welcher ``VEVENT`` der Datei zu diesem Termin gehoert — oder ``None``,
+    wenn er als neuer Block dazukommt (eine neue Ausnahme einer Reihe).
+
+    ⚠️ **Eine Datei, mehrere Termine.** Eine Reihe liegt samt ihren
+    ueberschriebenen Einzelterminen in EINER Datei, und ``termin.roh`` ist
+    diese ganze Datei. Bis zum 20.12.2026 strich ``aktualisieren`` die eigenen
+    Zeilen in JEDEM ``VEVENT`` und setzte die neuen nur in den ersten: Wer eine
+    Ausnahme aenderte, schrieb deren Zeit und Titel in die Reihe, und die Reihe
+    verlor ihr ``RRULE``. Verdeckt war das nur, weil der Server jede Aenderung
+    wegen der doppelten ``UID`` ohnehin abwies.
+    """
+    uid = getattr(termin, "uid", "") or ""
+    rid = getattr(termin, "recurrence_id", "") or ""
+    for n, (_, _, b_uid, b_rid) in enumerate(bloecke):
+        if b_uid == uid and b_rid == rid:
+            return n
+    if rid and any(b_uid == uid for _, _, b_uid, _ in bloecke):
+        return None
+    # Kein Block traegt diese Kennung (etwa eine Datei, deren UID ein anderer
+    # Client geaendert hat): wie bisher der erste.
+    return 0 if bloecke else None
+
+
 def aktualisieren(
     roh: str,
     termin,
@@ -495,6 +560,42 @@ def aktualisieren(
     if not roh or "BEGIN:VEVENT" not in roh.upper():
         return bauen(termin, jetzt)
 
+    alle = _entfalten(roh)
+    bloecke = _bloecke(alle)
+    ziel = _ziel_finden(bloecke, termin)
+
+    if ziel is None:
+        # ⚠️ Eine neue Ausnahme kommt als eigener ``VEVENT`` in die Datei
+        # ihrer Reihe; die Reihe selbst bleibt Zeile fuer Zeile, wie sie ist.
+        block = ["BEGIN:VEVENT", *_zeilen_fuer(termin, jetzt)]
+        block += _personen_zeilen(termin) if teilnehmer_ersetzen else []
+        if getattr(termin, "erinnerung", -1) >= 0:
+            block += _alarm_zeilen(termin.erinnerung)
+        block.append("END:VEVENT")
+        stelle = bloecke[-1][1] + 1
+        return _ausgeben(alle[:stelle] + block + alle[stelle:])
+
+    anfang, ende, _, _ = bloecke[ziel]
+    return _ausgeben(
+        alle[:anfang]
+        + _block_aktualisieren(
+            alle[anfang : ende + 1], termin, jetzt, alarm_ersetzen, teilnehmer_ersetzen
+        )
+        + alle[ende + 1 :]
+    )
+
+
+def _ausgeben(zeilen: list[str]) -> str:
+    gefaltet: list[str] = []
+    for zeile in zeilen:
+        gefaltet += _falten(zeile)
+    return "\r\n".join(gefaltet) + "\r\n"
+
+
+def _block_aktualisieren(
+    block: list[str], termin, jetzt: datetime, alarm_ersetzen: bool, teilnehmer_ersetzen: bool
+) -> list[str]:
+    """Die eigenen Zeilen in EINEM ``VEVENT`` (``BEGIN`` bis ``END``) ersetzen."""
     neue = _zeilen_fuer(termin, jetzt)
     if teilnehmer_ersetzen:
         neue += _personen_zeilen(termin)
@@ -506,7 +607,7 @@ def aktualisieren(
     eingesetzt = False
     im_alarm = 0
 
-    for zeile in _entfalten(roh):
+    for zeile in block:
         name, _, wert = _zeile_zerlegen(zeile)
         if name == "BEGIN":
             tiefe.append(wert.strip().upper())
@@ -542,8 +643,4 @@ def aktualisieren(
         if teilnehmer_ersetzen and im_termin and name in ("ATTENDEE", "ORGANIZER"):
             continue
         raus.append(zeile)
-
-    gefaltet: list[str] = []
-    for zeile in raus:
-        gefaltet += _falten(zeile)
-    return "\r\n".join(gefaltet) + "\r\n"
+    return raus

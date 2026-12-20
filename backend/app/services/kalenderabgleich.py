@@ -352,6 +352,20 @@ def hochschieben(
     termin.roh = ics
     termin.etag = neues_etag
     termin.schmutzig = False
+    # ⚠️ **Die Geschwister in derselben Datei ziehen mit.** Eine Reihe und ihre
+    # Ausnahmen teilen sich Datei und ETag. Wer nur die geschriebene Zeile
+    # nachzieht, schreibt beim naechsten Aendern der Reihe die alte Datei
+    # zurueck (die Ausnahme waere weg) oder scheitert am alten ETag mit einem
+    # Konflikt, den es nicht gibt (20.12.2026).
+    for andere in db.scalars(
+        select(Termin).where(
+            Termin.kalender_id == kalender.id,
+            Termin.href == termin.href,
+            Termin.id != termin.id,
+        )
+    ):
+        andere.roh = ics
+        andere.etag = neues_etag
 
 
 def fremde_fassung(db: Session, termin: Termin) -> dict | None:

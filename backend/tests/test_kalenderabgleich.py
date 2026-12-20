@@ -795,3 +795,116 @@ def test_ohne_erzwingen_bleibt_der_konflikt_stehen(db, welt):
         termine.aendern(db, person, zeile.id, titel="Heimlich")
     assert f.value.kennung == "termin_konflikt"
     assert "Am Telefon geaendert" in server.termine["/dav/anja/kalender/privat/a.ics"][1]
+
+
+# --- Ändern, wie ein strenger Server es annimmt ---------------------------- #
+#
+# ⚠️ **Bis zum 20.12.2026 scheiterte jede Änderung an einem verbundenen
+# Termin.** ``vevent.aktualisieren`` schrieb ``UID`` ein zweites Mal, Radicale
+# antwortete 400. Der Doppelgänger prüft seitdem wie ein strenger Server
+# (``rfc5545_verstoesse``); hier steht der Weg über ``termine.aendern``, für
+# einen Termin vom Server, einen aus nexmail und für Reihe und Ausnahme.
+
+from test_caldav import rfc5545_verstoesse  # noqa: E402
+
+REIHE_HREF = "/dav/anja/kalender/privat/r.ics"
+
+
+def _beim_server(server, href):
+    return server.termine[href][1]
+
+
+def _bloecke(ics: str) -> list[str]:
+    return ics.split("BEGIN:VEVENT")[1:]
+
+
+def test_ein_termin_vom_server_laesst_sich_aendern(db, welt):
+    person, kalender, server = welt
+    server.termine["/dav/anja/kalender/privat/a.ics"] = ("e1", TERMIN_ICS)
+    kalenderabgleich.abgleichen(db, kalender)
+    zeile = db.query(Termin).one()
+
+    termine.aendern(db, person, zeile.id, titel="Elternabend B")
+
+    hinaus = _beim_server(server, "/dav/anja/kalender/privat/a.ics")
+    assert rfc5545_verstoesse(hinaus) == []
+    assert hinaus.count("UID:") == 1
+    assert "SUMMARY:Elternabend B" in hinaus
+
+
+def test_ein_termin_aus_nexmail_laesst_sich_aendern(db, welt):
+    person, kalender, server = welt
+    termin = termine.anlegen(
+        db, person, kalender.id, titel="Neu hier",
+        beginn=datetime(2026, 9, 8, 9, tzinfo=timezone.utc),
+    )
+
+    termine.aendern(db, person, termin.id, titel="Neu hier B", ort="Raum 2")
+
+    hinaus = _beim_server(server, server_href := next(iter(server.termine)))
+    assert server_href.endswith(".ics")
+    assert rfc5545_verstoesse(hinaus) == []
+    assert "SUMMARY:Neu hier B" in hinaus and "LOCATION:Raum 2" in hinaus
+
+
+def test_die_ausnahme_aendern_laesst_die_reihe_stehen(db, welt):
+    """⚠️ **Eine Datei, zwei Termine.** Die Ausnahme wird in IHREM ``VEVENT``
+    geändert; die Reihe behält Titel, Beginn und ``RRULE``."""
+    person, kalender, server = welt
+    server.termine[REIHE_HREF] = ("e1", REIHE_ICS)
+    kalenderabgleich.abgleichen(db, kalender)
+    ausnahme = db.query(Termin).filter(Termin.recurrence_id != "").one()
+
+    termine.aendern(db, person, ausnahme.id, titel="Ausnahme B")
+
+    hinaus = _beim_server(server, REIHE_HREF)
+    assert rfc5545_verstoesse(hinaus) == []
+    reihe, einzeln = _bloecke(hinaus)
+    assert "SUMMARY:Reihe" in reihe and "RRULE:FREQ=WEEKLY" in reihe
+    assert "DTSTART:20260907T070000Z" in reihe and "RECURRENCE-ID" not in reihe
+    assert "SUMMARY:Ausnahme B" in einzeln and "RECURRENCE-ID" in einzeln
+
+
+def test_die_reihe_aendern_laesst_die_ausnahme_stehen(db, welt):
+    person, kalender, server = welt
+    server.termine[REIHE_HREF] = ("e1", REIHE_ICS)
+    kalenderabgleich.abgleichen(db, kalender)
+    reihe = db.query(Termin).filter(Termin.recurrence_id == "").one()
+
+    termine.aendern(db, person, reihe.id, titel="Reihe B", umfang="alle")
+
+    hinaus = _beim_server(server, REIHE_HREF)
+    assert rfc5545_verstoesse(hinaus) == []
+    erster, zweiter = _bloecke(hinaus)
+    assert "SUMMARY:Reihe B" in erster
+    assert "SUMMARY:Ausnahme" in zweiter and "DTSTART:20260914T090000Z" in zweiter
+
+
+def test_nur_dieser_kommt_als_eigener_block_in_die_datei_der_reihe(db, welt):
+    """Und danach lässt sich die Reihe noch ändern, ohne dass die neue Ausnahme
+    verschwindet: Reihe und Ausnahme teilen Datei und ETag."""
+    person, kalender, server = welt
+    reihe = termine.anlegen(
+        db, person, kalender.id, titel="Lauftreff",
+        beginn=datetime(2026, 9, 7, 7, tzinfo=timezone.utc), rrule="FREQ=WEEKLY;COUNT=5",
+        zeitzone="UTC",
+    )
+    href = next(iter(server.termine))
+
+    ausnahme = termine.aendern(
+        db, person, reihe.id, umfang="dieser",
+        vorkommen=datetime(2026, 9, 14, 7, tzinfo=timezone.utc), titel="Lauftreff im Park",
+    )
+    hinaus = _beim_server(server, href)
+    assert rfc5545_verstoesse(hinaus) == []
+    erster, zweiter = _bloecke(hinaus)
+    assert "RRULE:FREQ=WEEKLY;COUNT=5" in erster and "SUMMARY:Lauftreff\r\n" in erster
+    assert "SUMMARY:Lauftreff im Park" in zweiter
+    assert "RECURRENCE-ID:20260914T070000Z" in zweiter
+
+    termine.aendern(db, person, reihe.id, umfang="alle", ort="Stadion")
+    hinaus = _beim_server(server, href)
+    assert rfc5545_verstoesse(hinaus) == []
+    assert "SUMMARY:Lauftreff im Park" in hinaus
+    db.refresh(ausnahme)
+    assert ausnahme.etag == server.termine[href][0]
