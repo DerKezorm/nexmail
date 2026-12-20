@@ -621,3 +621,36 @@ def test_das_adressbuch_benennt_eine_abgelaufene_zustimmung(db, welt, anbieter):
 
     db.refresh(buch)
     assert buch.letzter_fehler == "oauth_zustimmung_abgelaufen"
+
+
+def test_trennen_nimmt_die_gruppenzuordnungen_der_kontakte_mit(db, welt, anbieter):
+    """⚠️ **Eine Zuordnung auf einen geloeschten Kontakt ist eine Leiche:** unsichtbar, aber die Gruppe zaehlt sie
+    weiter mit, und seit den Kennungen mit ``AUTOINCREMENT`` trifft sie nie wieder einen neuen Kontakt, bleibt also
+    fuer immer stehen. Das Trennen geht deshalb durch ``kontakte.mitgliedschaften_loesen``, wie jeder Weg, der
+    Kontakte loescht. Ein Kontakt im lokalen Buch behaelt seine Zuordnung."""
+    from app.models import Adressbuch, Kontakt, Kontaktgruppe, KontaktgruppeMitglied
+
+    zugang = mailoauth.einloesen(db, welt, "google", "code-1", "https://mail.example.com/z")
+    fremd = Adressbuch(
+        benutzer_id=welt.id, name="Google", art="carddav", herkunft="Google",
+        url="https://www.googleapis.com/carddav/v1/principals/x/lists/default/", oauth_zugang_id=zugang.id,
+    )
+    eigen = Adressbuch(benutzer_id=welt.id, name="Lokal")
+    db.add_all([fremd, eigen])
+    db.flush()
+    drueben = Kontakt(benutzer_id=welt.id, adressbuch_id=fremd.id, name="Drueben", adresse="drueben@example.com")
+    hier = Kontakt(benutzer_id=welt.id, adressbuch_id=eigen.id, name="Hier", adresse="hier@example.com")
+    gruppe = Kontaktgruppe(benutzer_id=welt.id, name="Verein")
+    db.add_all([drueben, hier, gruppe])
+    db.flush()
+    db.add_all([
+        KontaktgruppeMitglied(benutzer_id=welt.id, gruppe_id=gruppe.id, kontakt_id=drueben.id),
+        KontaktgruppeMitglied(benutzer_id=welt.id, gruppe_id=gruppe.id, kontakt_id=hier.id),
+    ])
+    db.commit()
+    hier_id = hier.id
+
+    mailoauth.entfernen(db, welt, zugang.id)
+
+    assert db.query(Kontakt).count() == 1
+    assert [m.kontakt_id for m in db.query(KontaktgruppeMitglied)] == [hier_id]
