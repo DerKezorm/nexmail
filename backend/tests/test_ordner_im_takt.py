@@ -13,12 +13,13 @@ ganzen Bestand), und die Ungelesenen stimmen auch jenseits von
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
 
 from app.models import Nachricht, Ordner
-from app.services import abgleich, anmeldewache, takt
+from app.services import abgleich, anmeldewache, konten, takt
 from test_abgleich import FalscherServer, _takt_freigeben, konto  # noqa: F401 - Fixture
 
 
@@ -377,6 +378,117 @@ def test_das_anlegen_eines_postfachs_stoesst_den_ersten_abgleich_an(klient, db, 
 
     assert antwort.status_code == 201
     assert angestossen == [antwort.json()["id"]]
+
+
+# --- Nachholen ohne Leerlauf (20.12.2026) ---------------------------------- #
+#
+# ⚠️ Bis 0.40.3 hieß „die nächste Runde macht weiter“ der nächste Takt: 30 s
+# Arbeit, 90 s Warten, beim ersten Abgleich eines großen Postfachs 21 Minuten.
+
+
+@pytest.fixture
+def nachholen_frei(monkeypatch, takt_frei):  # noqa: ARG001
+    monkeypatch.setattr(takt, "_unfertig", set())
+    monkeypatch.setattr(takt, "NACHHOLEN_PAUSE_SEKUNDEN", 0.01)
+    takt._wecken.clear()  # noqa: SLF001
+    yield
+    takt._wecken.clear()  # noqa: SLF001
+
+
+def test_das_nachholen_nimmt_nur_die_unfertigen_und_alle_ordner(db, konto, monkeypatch, nachholen_frei):
+    aufrufe = []
+    noch = {"runden": 2}
+
+    def merken(_db, k, nur_posteingang=False, **kw):
+        aufrufe.append("blick" if kw.get("nur_geaenderte") else "posteingang")
+        assert kw.get("bis") or nur_posteingang
+        noch["runden"] -= 1
+        return {"INBOX": abgleich.Runde(unfertig=noch["runden"] > 0)}
+
+    monkeypatch.setattr(abgleich, "konto_abgleichen", merken)
+    takt.einmal()
+    assert takt._unfertig == {konto.id}  # noqa: SLF001
+    takt.einmal(nachholen=True)
+    assert aufrufe == ["blick", "blick"]
+    assert takt._unfertig == set()  # noqa: SLF001
+    # Nichts mehr unfertig: Das Nachholen fasst niemanden an.
+    takt.einmal(nachholen=True)
+    assert aufrufe == ["blick", "blick"]
+
+
+def test_der_takt_wartet_nicht_bis_zum_naechsten_mal(db, konto, monkeypatch, nachholen_frei):
+    """Die Schleife selbst: Nach einer unfertigen Runde geht es sofort weiter, bis alles da ist."""
+    zeiten: list[tuple[str, float]] = []
+
+    def einmal(nachholen=False):
+        zeiten.append(("nachholen" if nachholen else "takt", time.monotonic()))
+        if not nachholen:
+            takt._unfertig.add(konto.id)  # noqa: SLF001
+        elif len(zeiten) >= 4:
+            takt._unfertig.discard(konto.id)  # noqa: SLF001
+        return {}
+
+    monkeypatch.setattr(takt, "einmal", einmal)
+    takt.wecken()
+    faden = threading.Thread(target=takt._schleife, args=(1000,), daemon=True)  # noqa: SLF001
+    beginn = time.monotonic()
+    faden.start()
+    time.sleep(1.0)
+    takt._halt.set()  # noqa: SLF001
+    takt._wecken.set()  # noqa: SLF001
+    faden.join(5)
+    assert [a for a, _ in zeiten] == ["takt", "nachholen", "nachholen", "nachholen"]
+    assert zeiten[-1][1] - beginn < 1.0
+
+
+def test_ein_scheiterndes_postfach_haelt_das_nachholen_der_anderen_nicht_auf(
+    db, konto, monkeypatch, nachholen_frei
+):
+    from app.models import Benutzer
+
+    person = db.query(Benutzer).one()
+    zweites = konten.anlegen(
+        db,
+        person,
+        konten.Zugangsdaten(
+            anzeigename="Zwei", adresse="zwei@example.org", imap_server="imap.example", imap_port=993,
+            imap_sicherheit="ssl", imap_benutzer="zwei", imap_passwort="geheim", smtp_server="smtp.example",
+            smtp_port=587, smtp_sicherheit="starttls", smtp_benutzer="zwei@example.org", smtp_passwort="geheim",
+        ),
+    )
+    aufrufe = []
+
+    def merken(_db, k, nur_posteingang=False, **kw):  # noqa: ARG001
+        aufrufe.append(k.adresse)
+        if k.id == konto.id:
+            raise RuntimeError("klemmt")
+        return {"INBOX": abgleich.Runde(unfertig=True)}
+
+    monkeypatch.setattr(abgleich, "konto_abgleichen", merken)
+    takt._unfertig.update({konto.id, zweites.id})  # noqa: SLF001
+    takt.einmal(nachholen=True)
+    takt.einmal(nachholen=True)
+    assert takt._unfertig == {zweites.id}  # noqa: SLF001
+    assert aufrufe.count("zwei@example.org") == 2
+    assert aufrufe.count(konto.adresse) == 1
+
+
+def test_ein_neues_postfach_weckt_den_takt_wenn_etwas_fehlt(db, konto, monkeypatch, nachholen_frei):
+    monkeypatch.setattr(
+        abgleich, "konto_abgleichen", lambda *_a, **_k: {"INBOX": abgleich.Runde(unfertig=True)}
+    )
+    echt = threading.Thread
+    faeden = []
+
+    def faden(target, **k):
+        f = echt(target=target, **k)
+        faeden.append(f)
+        return f
+
+    monkeypatch.setattr(abgleich.threading, "Thread", faden)
+    assert abgleich.im_hintergrund(konto.id, nur_posteingang=False, nur_geaenderte=True, begrenzt=True)
+    faeden[0].join(10)
+    assert takt._wecken.is_set()  # noqa: SLF001
 
 
 # --- Der Takt überspringt einen unveränderten Posteingang (20.12.2026) ------ #

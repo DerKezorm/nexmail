@@ -1583,13 +1583,20 @@ def im_hintergrund(
             with SessionLocal() as db:
                 konto = db.get(Konto, konto_id)
                 if konto is not None:
-                    konto_abgleichen(
+                    runden = konto_abgleichen(
                         db,
                         konto,
                         nur_posteingang=nur_posteingang,
                         nur_geaenderte=nur_geaenderte,
                         bis=time.monotonic() + HINTERGRUND_RUNDE_SEKUNDEN if begrenzt else None,
                     )
+                    if begrenzt and any(r.unfertig for r in runden.values()):
+                        # ⚠️ Der Rest gleich, nicht erst mit dem nächsten Takt
+                        # (20.12.2026): Der Takt holt unfertige Postfächer ohne
+                        # Wartezeit nach, sobald er sie kennt.
+                        from . import takt
+
+                        takt.wecken()
         except Exception as fehler:  # noqa: BLE001 - niemand wartet darauf
             logger.info("A background sync did not finish: %s", type(fehler).__name__)
         finally:

@@ -25,8 +25,19 @@ gebaut: Ordner blieben leer, bis jemand „Aktualisieren“ klickte, und was der
 Mailserver selbst in Unterordner sortierte, kam nie an. Jetzt fragt der Takt
 die übrigen abonnierten Ordner mit ``STATUS`` (ohne sie zu öffnen) und gleicht
 nur die ab, an denen sich etwas getan hat, begrenzt auf
-``abgleich.HINTERGRUND_RUNDE_SEKUNDEN`` je Postfach. Hört eine Runde an der
-Grenze auf, schaut die nächste gleich wieder hin.
+``abgleich.HINTERGRUND_RUNDE_SEKUNDEN`` je Postfach.
+
+⚠️ **Hört eine Runde an der Grenze auf, geht es ohne Wartezeit weiter**
+(20.12.2026). Bis 0.40.3 hieß „die nächste Runde“ der nächste Takt: Beim ersten
+Abgleich eines großen Postfachs arbeitete nexmail 30 Sekunden und wartete dann
+90 (52.000 Mails in 21,5 Minuten, die meiste Zeit Leerlauf). Jetzt holt der
+Takt die unfertigen Postfächer reihum in begrenzten Runden nach (``nachholen``),
+mit einer Sekunde Pause dazwischen, in der eine wartende Handlung das Schloss
+bekommt; eine Runde macht ohnehin Platz, sobald jemand wartet
+(``Kontoschloss.wird_gewartet``). Jedes Postfach hat je Durchgang eine Runde,
+ein klemmendes hält die anderen also höchstens eine Runde lang auf, und eines,
+das scheitert, fällt bis zum nächsten Takt heraus. Ein neues Postfach weckt den
+Takt (``wecken``), statt bis zum nächsten zu warten.
 
 ⚠️ **Ein Postfach, das klemmt, hält den Takt nicht auf.** Sonst bringt ein
 falsch eingetragener Server alle anderen zum Stillstand.
@@ -50,6 +61,8 @@ logger = logging.getLogger("nexmail.takt")
 
 _faden: threading.Thread | None = None
 _halt = threading.Event()
+#: Weckt den Takt vor der Zeit (``wecken``), etwa für ein neues Postfach.
+_wecken = threading.Event()
 
 _sicherungsfaden: threading.Thread | None = None
 _sicherung_halt = threading.Event()
@@ -549,6 +562,7 @@ def anhalten() -> None:
     _versand_wecken.set()
     _sicherung_halt.set()
     _halt.set()
+    _wecken.set()
 
 
 #: Wie oft der Takt auch die übrigen Ordner eines Postfachs ansieht (Issue #35).
@@ -558,12 +572,45 @@ ORDNER_BLICK_SEKUNDEN = 300.0
 #: Nach einem Neustart sofort, ein Neustart kostet so einen Blick mehr.
 _ordnerblick_faellig: dict[str, float] = {}
 
+#: Postfächer, deren letzte begrenzte Runde an der Zeitgrenze aufhörte: Ihnen
+#: fehlt noch Post, ``nachholen`` macht ohne Wartezeit weiter.
+_unfertig: set[str] = set()
+
+#: Pause zwischen zwei Nachhol-Durchgängen: Darin kommt eine Handlung dran,
+#: die auf das Schloss wartet.
+NACHHOLEN_PAUSE_SEKUNDEN = 1.0
+
+#: So lange wartet das Nachholen höchstens auf das Schloss eines Postfachs.
+#: ⚠️ Kurz: Hält es jemand, ist das Postfach im nächsten Durchgang wieder dran.
+NACHHOLEN_SCHLOSS_FRIST = 5.0
+
+
+def wecken() -> None:
+    """Den Takt jetzt eine Runde drehen lassen statt erst beim nächsten Mal."""
+    _wecken.set()
+
 
 def _schleife(takt: int) -> None:
     # ⚠️ **Erst warten, dann arbeiten.** Beim Start läuft ohnehin schon genug
     # (Schemapflege, Warteschlange); ein Abgleich obendrauf verzögert die
     # erste Antwort des Servers.
-    while not _halt.wait(takt):
+    faellig = uhr() + takt
+    while not _halt.is_set():
+        if _unfertig and uhr() < faellig and not _wecken.is_set():
+            # Nachholen bis zum nächsten Takt, Durchgang für Durchgang.
+            try:
+                einmal(nachholen=True)
+            except Exception as fehler:  # noqa: BLE001
+                logger.warning("A background catch-up round failed: %s", fehler)
+            _leben()
+            _halt.wait(NACHHOLEN_PAUSE_SEKUNDEN)
+            continue
+        if not _wecken.is_set():
+            _wecken.wait(max(0.0, faellig - uhr()))
+        _wecken.clear()
+        if _halt.is_set():
+            break
+        faellig = uhr() + takt
         try:
             einmal()
         except Exception as fehler:  # noqa: BLE001
@@ -575,25 +622,29 @@ def _schleife(takt: int) -> None:
         _leben()
 
 
-def einmal() -> dict[str, int]:
-    """Eine Runde: jedes Postfach einmal, der Posteingang und, wenn fällig, der Rest."""
+def einmal(nachholen: bool = False) -> dict[str, int]:
+    """Eine Runde: jedes Postfach einmal, der Posteingang und, wenn fällig, der Rest.
+
+    ``nachholen``: nur die unfertigen Postfächer (``_unfertig``), je eine
+    begrenzte Runde über alle Ordner.
+    """
     from . import abgleich
     from . import imap as imapdienst
 
     # ⚠️ **Frist und Verbindungsliste nur für die Dauer der Runde.** ``einmal``
     # läuft auch im Haupt-Faden (Tests, „Aktualisieren"); stehen gelassen,
     # wartete danach jede Anfrage dort nur noch fünf Minuten auf ein Schloss.
-    frist = abgleich.SCHLOSS_FRIST.set(TAKT_SCHLOSS_FRIST)
+    frist = abgleich.SCHLOSS_FRIST.set(NACHHOLEN_SCHLOSS_FRIST if nachholen else TAKT_SCHLOSS_FRIST)
     merker = imapdienst.VERBINDUNGEN_MERKEN.set(_offen)
     _leben()
     try:
-        return _runde()
+        return _runde(nachholen)
     finally:
         imapdienst.VERBINDUNGEN_MERKEN.reset(merker)
         abgleich.SCHLOSS_FRIST.reset(frist)
 
 
-def _runde() -> dict[str, int]:
+def _runde(nachholen: bool = False) -> dict[str, int]:
     global _postfach
 
     from . import abgleich
@@ -624,6 +675,9 @@ def _runde() -> dict[str, int]:
         )
         from . import anmeldewache
 
+        if nachholen:
+            konten = [k for k in konten if k.id in _unfertig]
+            _unfertig.intersection_update(k.id for k in konten)
         for konto in konten:
             if _halt.is_set():
                 break
@@ -644,7 +698,7 @@ def _runde() -> dict[str, int]:
             _offen.clear()
             _postfach = (kurz(adresse), uhr(), threading.get_ident())
             try:
-                blick = time.monotonic() >= _ordnerblick_faellig.get(konto.id, 0.0)
+                blick = nachholen or time.monotonic() >= _ordnerblick_faellig.get(konto.id, 0.0)
                 if blick:
                     runden = abgleich.konto_abgleichen(
                         db,
@@ -656,17 +710,26 @@ def _runde() -> dict[str, int]:
                     _ordnerblick_faellig[konto.id] = (
                         0.0 if unfertig else time.monotonic() + ORDNER_BLICK_SEKUNDEN
                     )
+                    if unfertig:
+                        _unfertig.add(konto.id)
+                    else:
+                        _unfertig.discard(konto.id)
                 else:
                     runden = abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
                 stand["neu"] += sum(r.neu for r in runden.values())
             except abgleich.WartenFehler:
                 # Das Schloss hielt jemand anderes länger als die Frist; wer,
                 # steht schon in der Zeile von ``Kontoschloss``. Nächste Runde.
+                # Beim Nachholen bleibt das Postfach unfertig: Es ist im
+                # nächsten Durchgang wieder dran.
                 stand["gescheitert"] += 1
                 db.rollback()
                 logger.info("Background sync skipped %s: the mailbox stayed busy.", kurz(adresse))
             except Exception as fehler:  # noqa: BLE001
                 stand["gescheitert"] += 1
+                # ⚠️ Ein Postfach, das scheitert, fällt aus dem Nachholen bis
+                # zum nächsten Takt: Sonst bestürmte nexmail den Server jede Sekunde.
+                _unfertig.discard(konto.id)
                 # Erst zurueckrollen, dann berichten: Sonst laeuft schon die
                 # naechste Abfrage in dieselbe gesperrte Sitzung.
                 db.rollback()
@@ -709,6 +772,7 @@ __all__ = [
     "starten",
     "versandplan_starten",
     "wache_runde",
+    "wecken",
     "wiedervorlage_starten",
     "zustand",
 ]
