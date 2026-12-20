@@ -96,7 +96,8 @@ test('Die Über-Seite nennt Version, Lizenz und was hinausgeht', async ({ page }
   // Schriften mit, damit es beim Öffnen niemanden anfunkt; die Frage bei
   // GitHub ist die einzige Verbindung, die zu nichts Eingerichtetem gehört,
   // und eine verschwiegene Ausnahme ist ein gebrochenes Versprechen.
-  await expect(page.getByText(/einzige Verbindung nach draußen|only connection to the outside/)).toBeVisible()
+  // Den Satz trägt seit „updates 0.1.1" der Baustein `nexupdates` (`whatGoesOut`).
+  await expect(page.getByText(/Hinaus geht nur eine Frage: .*api\.github\.com|Only one question goes out: .*api\.github\.com/)).toBeVisible()
 
   await keinTextLaeuftUeber(page)
   await jederKnopfHatEinenNamen(page)
