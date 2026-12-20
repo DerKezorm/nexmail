@@ -699,3 +699,41 @@ def test_eine_ip_woertlich_im_lan_wird_am_netzteil_nicht_angewaehlt(innen, netz)
         assert k.get(f"http://{DRAUSSEN}:{innen.port}/x").status_code == 404
     assert innen.verbindungen == 1
     assert netz.abgewiesen == []
+
+
+# --- Ein Namensteil über 63 Zeichen ------------------------------------------------- #
+
+UEBERLANG = "a" * 64 + ".example.com"
+
+
+@pytest.fixture
+def wie_der_echte_namensdienst(netz, monkeypatch):
+    """Der echte ``getaddrinfo`` kodiert den Namen nach IDNA, bevor er fragt: Ein Teil über 63 Zeichen scheitert dort
+    mit ``UnicodeError`` (kein ``OSError``), ohne dass eine Anfrage hinausgeht. Der Stellvertreter tut dasselbe."""
+
+    def kodierend(host, *args, **kwargs):
+        if isinstance(host, str):
+            host.encode("idna")
+        return netz.getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", kodierend)
+    return netz
+
+
+@pytest.mark.parametrize("tuer", ["ics_abo", "webhook"])
+def test_ein_ueberlanger_namensteil_endet_wie_ein_unbekannter_name(tuer, benutzer, innen, wie_der_echte_namensdienst):
+    netz = wie_der_echte_namensdienst
+    ueberlang = TUEREN[tuer](benutzer, netz, UEBERLANG, innen.port)
+    unbekannt = TUEREN[tuer](benutzer, netz, "unbekannt.example.com", innen.port)
+    assert ueberlang.status_code != 500, ueberlang.text
+    assert (ueberlang.status_code, ueberlang.json()) == (unbekannt.status_code, unbekannt.json())
+    assert innen.verbindungen == 0
+    assert netz.versuche == []
+
+
+def test_ein_bild_unter_einem_ueberlangen_namensteil_ist_nicht_erreichbar(klient, wie_der_echte_namensdienst):
+    for name in (UEBERLANG, "unbekannt.example.com"):
+        marke = bildvermittler.marke_ausstellen(f"http://{name}/p.gif")
+        antwort = klient.get(f"/api/bilder/{marke}")
+        assert (antwort.status_code, antwort.json()["detail"]) == (404, "bild_nicht_erreichbar"), name
+    assert wie_der_echte_namensdienst.versuche == []

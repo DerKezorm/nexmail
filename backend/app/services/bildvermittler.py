@@ -266,7 +266,8 @@ def adresse_pruefen(url: str, eigenes_netz: bool = False) -> None:
 
     try:
         aufloesung = socket.getaddrinfo(host, None)
-    except OSError:
+    except (OSError, UnicodeError):
+        # ``UnicodeError``: Ein Namensteil ueber 63 Zeichen scheitert schon beim Kodieren, vor jeder Anfrage.
         raise Abgelehnt("bild_nicht_erreichbar") from None
     if not aufloesung:
         raise Abgelehnt("bild_nicht_erreichbar")
