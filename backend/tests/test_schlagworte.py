@@ -853,33 +853,43 @@ def test_die_zahl_zaehlt_ohne_gross_und_klein(klient, db, welt):
 # --- B-002: Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
 
 
-def test_eine_mail_die_beim_warten_verschwand_haelt_die_anderen_nicht_auf(
-    klient, db, welt, monkeypatch
-):
-    """Kein 502 „abgelehnt", und die übrige Auswahl ist auch lokal nachgezogen."""
+@pytest.fixture
+def weg_beim_warten(monkeypatch):
+    """Wer das Schloss nimmt, findet die genannten Zeilen schon entfernt vor (wie nach einem Abgleich)."""
     from sqlalchemy import delete
 
     from app.db import SessionLocal
 
-    server, _, _ = welt
-    _definition_anlegen(klient)
-    erste, dritte = _mail(db, "Erste"), _mail(db, "Dritte")
     echt = abgleich.HALTER.schloss
+    kennungen: list[int] = []
 
     class Schloss:
         def __init__(self, konto_id):
             self._echt = echt(konto_id)
 
         def __enter__(self):
-            with SessionLocal() as andere:
-                andere.execute(delete(Nachricht).where(Nachricht.id == dritte.id))
-                andere.commit()
+            if kennungen:
+                with SessionLocal() as andere:
+                    andere.execute(delete(Nachricht).where(Nachricht.id.in_(kennungen)))
+                    andere.commit()
+                kennungen.clear()
             return self._echt.__enter__()
 
         def __exit__(self, *a):
             return self._echt.__exit__(*a)
 
     monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+    return kennungen
+
+
+def test_eine_mail_die_beim_warten_verschwand_haelt_die_anderen_nicht_auf(
+    klient, db, welt, weg_beim_warten
+):
+    """Kein 502 „abgelehnt", und die übrige Auswahl ist auch lokal nachgezogen."""
+    server, _, _ = welt
+    _definition_anlegen(klient)
+    erste, dritte = _mail(db, "Erste"), _mail(db, "Dritte")
+    weg_beim_warten.append(dritte.id)
 
     antwort = klient.post(
         "/api/nachrichten/schlagworte/Wichtig", json={"ids": [erste.id, dritte.id]}
@@ -892,3 +902,22 @@ def test_eine_mail_die_beim_warten_verschwand_haelt_die_anderen_nicht_auf(
     ]
     db.expire_all()
     assert json.loads(_mail(db, "Erste").schlagworte) == ["Wichtig"]
+
+
+def test_loeschen_eines_schlagworts_uebergeht_eine_mail_die_beim_warten_verschwand(
+    klient, db, welt, weg_beim_warten
+):
+    server, _, _ = welt
+    zeile = _definition_anlegen(klient)
+    erste, dritte = _mail(db, "Erste"), _mail(db, "Dritte")
+    klient.post("/api/nachrichten/schlagworte/Wichtig", json={"ids": [erste.id, dritte.id]})
+    server.protokoll.clear()
+    weg_beim_warten.append(dritte.id)
+
+    antwort = klient.delete(f"/api/schlagworte/{zeile['id']}")
+
+    assert antwort.status_code in (200, 204), antwort.text
+    assert db.query(Schlagwort).count() == 0
+    assert [z for z in server.protokoll if z.startswith("STORE -")] == [
+        f"STORE -['Wichtig'] [{erste.uid}]"
+    ]

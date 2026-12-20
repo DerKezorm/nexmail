@@ -657,6 +657,10 @@ def loeschen(db: Session, benutzer: Benutzer, schlagwort_id: int) -> int:
             klient = imapdienst.fuer_konto(db, konto)
             try:
                 for _ordner_id, zeilen in je_ordner.items():
+                    # Wie bei ``zuweisen``: Verschwundenes bleibt draußen (B-002).
+                    zeilen = abgleich.noch_vorhanden(db, zeilen)
+                    if not zeilen:
+                        continue
                     zustand = klient.select_folder(zeilen[0].ordner.pfad, readonly=False)
                     # ⚠️ Nicht wegwerfen: Nach einem UIDVALIDITY-Wechsel
                     # traefe das remove_flags andere Nachrichten.
