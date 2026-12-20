@@ -252,6 +252,25 @@ def server_pausiert(konto: Konto) -> bool:
         return pause is not None and uhr() < pause[1]
 
 
+def wartet_auf_anmeldung(konto: Konto) -> bool:
+    """Wartet die Wache bei diesem Postfach auf den Beweis einer Anmeldung? Nichts verbrauchen.
+
+    Wahr, wenn das Postfach markiert ist, eine Reihe von Absagen läuft, es auf
+    seinem Server als gescheitert gilt oder für den Server eine Pause steht
+    (auch eine abgelaufene, die noch niemand weggeräumt hat). Für den
+    Abgleich: Dann darf er keine geparkte Leitung leihen, denn nur eine
+    frische Anmeldung räumt das weg (``melden`` mit leerer ``art``).
+    """
+    server = _servername(konto, IMAP)
+    with _schloss:
+        return (
+            konto.stoerung == "anmeldung"
+            or (konto.id, IMAP) in _reihen
+            or konto.id in _server.get(server, {})
+            or server in _pausen
+        )
+
+
 def vergessen(konto_id: str) -> None:
     """Neue Zugangsdaten: die laufenden Reihen und der Stundenabstand gelten nicht mehr."""
     with _schloss:

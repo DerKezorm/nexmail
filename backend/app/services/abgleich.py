@@ -1972,6 +1972,16 @@ def konto_abgleichen(
 
     ergebnis: dict[str, Runde] = {}
     with HALTER.schloss(konto.id) as schloss:
+        # ⚠️ **Wartet die Anmeldewache auf einen Beweis, keine geparkte
+        # Leitung** (20.12.2026): Über sie gelänge der Abgleich, ohne dass es
+        # als Anmeldung zählt; die Pause des Servers stiege weiter, die Marke
+        # bliebe, solange jemand klickt. Also frisch anmelden: Erfolg und
+        # Absage zählen dann wie bis 0.40.3. Gilt für Takt, IDLE-Wache und
+        # „Aktualisieren“ gleich, sie kommen alle hier durch.
+        from . import anmeldewache
+
+        if anmeldewache.wartet_auf_anmeldung(konto) and HALTER.verwerfen(konto.id):
+            logger.info("A parked connection was dropped: the sign-in has to prove itself.")
         try:
             klient = imapdienst.fuer_konto(db, konto)
         except imapdienst.Verbindungsfehler as fehler:

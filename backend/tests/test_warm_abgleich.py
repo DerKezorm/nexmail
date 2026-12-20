@@ -176,12 +176,65 @@ def _server_ruht(konto) -> str:
     return server
 
 
-def test_eine_geparkte_leitung_hebt_die_pause_des_servers_nicht_auf(db, konto, welt):
+def test_eine_pause_des_servers_verlangt_eine_frische_anmeldung(db, konto, welt):
+    """Über die geparkte Leitung gelänge der Abgleich, bewiese aber nichts: Die Pause stiege weiter."""
     _mensch_oeffnet(db, konto)
     server = _server_ruht(konto)
+    welt.einwerfen("INBOX", 2, "Zwei")
     abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
-    assert welt.aufbauten == 3  # keine neue Anmeldung
-    assert server in anmeldewache._pausen  # noqa: SLF001
+    assert welt.aufbauten == 4  # neu angemeldet statt geliehen
+    assert server not in anmeldewache._pausen  # noqa: SLF001
+    assert _da(db, "Zwei") == 1
+
+
+def test_die_probe_der_pause_ueber_den_takt_raeumt_sie_weg(db, konto, welt):
+    """Der Weg des Takts: Die Probe verbraucht die Pause und stellt die nächste, der Abgleich räumt sie."""
+    _mensch_oeffnet(db, konto)
+    server = anmeldewache._servername(konto, anmeldewache.IMAP)  # noqa: SLF001
+    anmeldewache._pausen[server] = (0, anmeldewache.uhr() - 1)  # noqa: SLF001
+    assert anmeldewache.von_selbst_faellig(konto)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert server not in anmeldewache._pausen  # noqa: SLF001
+
+
+def test_eine_marke_verlangt_eine_frische_anmeldung(db, konto, welt):
+    """„Anmeldung abgewiesen“ bliebe sonst stehen, solange jemand klickt."""
+    _mensch_oeffnet(db, konto)
+    konto.stoerung = "anmeldung"
+    db.commit()
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert welt.aufbauten == 4
+    db.refresh(konto)
+    assert konto.stoerung == ""
+
+
+def test_eine_laufende_reihe_von_absagen_verlangt_eine_frische_anmeldung(db, konto, welt):
+    _mensch_oeffnet(db, konto)
+    anmeldewache._reihen[(konto.id, anmeldewache.IMAP)] = anmeldewache._Reihe(anzahl=1)  # noqa: SLF001
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert welt.aufbauten == 4
+    assert (konto.id, anmeldewache.IMAP) not in anmeldewache._reihen  # noqa: SLF001
+
+
+def test_ohne_offene_frage_bleibt_die_geparkte_leitung(db, konto, welt):
+    """Bodenschwelle: Wartet die Wache auf nichts, wird geliehen wie bisher."""
+    _mensch_oeffnet(db, konto)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert welt.aufbauten == 3
+
+
+def test_ein_gelungener_neuaufbau_zaehlt_als_anmeldung(db, konto, welt, monkeypatch):
+    """Die geparkte Leitung war tot, der Neuaufbau unterwegs gelang: Das ist eine echte Anmeldung."""
+    _mensch_oeffnet(db, konto)
+    _einmal_tot(welt, monkeypatch)
+    gemeldet = []
+    echt_melden = anmeldewache.melden
+    monkeypatch.setattr(
+        anmeldewache, "melden", lambda db_, k, art, *a, **kw: gemeldet.append(art) or echt_melden(db_, k, art, *a, **kw)
+    )
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert welt.aufbauten == 4
+    assert gemeldet == [""]
 
 
 def test_eine_frische_anmeldung_hebt_sie_auf(db, konto, welt):
@@ -207,14 +260,24 @@ def _tot_und_kein_aufbau(welt, monkeypatch, art=imapdienst.Fehlerart.ANMELDUNG):
     monkeypatch.setattr(abgleich.HALTER, "uhr", lambda: jetzt() + 10)
 
 
+def _einmal_tot(welt, monkeypatch, befehl="list_folders"):
+    echt = getattr(welt, befehl)
+
+    def tot(*a, **k):
+        monkeypatch.setattr(welt, befehl, echt)
+        raise imaplib.IMAP4.abort("socket error: EOF")
+
+    monkeypatch.setattr(welt, befehl, tot)
+
+
 def test_ein_gescheiterter_neuaufbau_zaehlt_als_gescheiterte_anmeldung(db, konto, welt, monkeypatch, caplog):
     _mensch_oeffnet(db, konto)
-    server = _server_ruht(konto)
+    server = anmeldewache._servername(konto, anmeldewache.IMAP)  # noqa: SLF001
     _tot_und_kein_aufbau(welt, monkeypatch)
     with pytest.raises(imapdienst.Verbindungsfehler):
         abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
-    assert server in anmeldewache._pausen  # noqa: SLF001
     assert konto.id in anmeldewache._server.get(server, {})  # noqa: SLF001
+    assert anmeldewache._reihen[(konto.id, anmeldewache.IMAP)].anzahl == 1  # noqa: SLF001
     assert not any("could not be synced" in r.getMessage() for r in caplog.records)
 
 
