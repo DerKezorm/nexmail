@@ -40,7 +40,7 @@ import pyzipper
 from .. import __version__, crypto
 from ..config import get_settings
 from ..vendor import nexsicherung
-from ..vendor.nexsicherung import AppHooks, BackupError, Checked, Described, Schedule, tools
+from ..vendor.nexsicherung import AppHooks, BackupError, Checked, Described, Part, Schedule, tools
 from . import sicherung, sicherungsliste
 
 logger = logging.getLogger("nexmail.sicherung")
@@ -364,6 +364,27 @@ class Haken(AppHooks):
 
     # --- Der Speicher -------------------------------------------------------------------------------------------------
 
+    def parts(self) -> list[Part]:
+        """Die Karte „Speicher": was das Modul ohnehin misst (``AppConfig.parts``), dazu unter „Datenbank" der
+        Suchindex und die gespeicherten Mailtexte (wie nexpaper seinen Suchindex). Das Modul fragt höchstens einmal
+        je Minute (``space.footprint``)."""
+        config = nexsicherung.current()
+        gefunden = nexsicherung.space.measure(config.data_dir, config.parts, config.database_names(), config.backups)
+        davon = _davon_in_der_datenbank()
+        if not davon:
+            return gefunden
+        datenbank = next((teil.bytes for teil in gefunden if teil.key == "database"), 0)
+        # Ein Anteil ist nie größer als das Ganze (die Inhalte stehen in den Seiten der Datei; die Grenze hält auch,
+        # wenn eine Datei gerade wächst oder das WAL eben zurückgeschrieben wurde).
+        rest = datenbank
+        dazu: list[Part] = []
+        for key, groesse in davon:
+            groesse = max(0, min(groesse, rest))
+            rest -= groesse
+            dazu.append(Part(key, groesse, within="database"))
+        stelle = next((i + 1 for i, teil in enumerate(gefunden) if teil.key == "database"), len(gefunden))
+        return gefunden[:stelle] + dazu + gefunden[stelle:]
+
     def places(self) -> dict[str, Path]:
         return {"database": get_settings().db_path.parent}
 
@@ -371,6 +392,43 @@ class Haken(AppHooks):
 
     def tell(self, event: str, details: dict[str, Any]) -> None:
         logger.warning("Backup event %s: %s", event, {k: v for k, v in details.items() if k != "reason"})
+
+
+#: Die Tabellen, in denen FTS5 den Suchindex ablegt (``nachricht_fts`` liest seine Inhalte aus ``nachricht``, eine
+#: eigene ``_content``-Tabelle gibt es nicht).
+INDEX_TABELLEN = (("nachricht_fts_data", "block"), ("nachricht_fts_docsize", "sz"))
+
+
+def _davon_in_der_datenbank() -> list[tuple[str, int]]:
+    """Suchindex (``index``) und gespeicherte Mailtexte (``cache``) in Bytes, für die ganze Instanz.
+
+    ⚠️ ``octet_length`` statt ``length``: ``length`` zählt Zeichen und muss dafür jeden Text ganz lesen, samt seiner
+    Überlaufseiten; ``octet_length`` liest die Länge aus dem Kopf der Zeile (gemessen: 1 GB Text in 9 ms statt
+    480 ms). Bei den Blöcken des Index (BLOB) tut ``length`` dasselbe. Zwei Abfragen über die Tabellen, keine je Mail;
+    gelesen wird über die Sitzung der App, nie mit einer eigenen Verbindung."""
+    from sqlalchemy import text
+
+    from ..db import SessionLocal
+
+    gefunden: list[tuple[str, int]] = []
+    try:
+        with SessionLocal() as db:
+            vorhanden = {name for (name,) in db.execute(text(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('nachricht_fts_data', "
+                "'nachricht_fts_docsize')"))}
+            if vorhanden:
+                index = sum(int(db.execute(text(
+                    f'SELECT coalesce(sum(length("{spalte}")), 0) FROM "{tabelle}"')).scalar() or 0)  # noqa: S608
+                    for tabelle, spalte in INDEX_TABELLEN if tabelle in vorhanden)
+                gefunden.append(("index", index))
+            texte = db.execute(text(
+                "SELECT coalesce(sum(octet_length(koerper_text) + octet_length(koerper_html)), 0) FROM nachricht"
+            )).scalar()
+            gefunden.append(("cache", int(texte or 0)))
+    except Exception:  # noqa: BLE001 (die Karte zeigt dann die Teile ohne „davon")
+        logger.error("Storage card: the shares of the database could not be counted", exc_info=True)
+        return []
+    return gefunden
 
 
 def _zone():

@@ -515,7 +515,8 @@ Everything is under `/data`:
 ### Backup and restore
 
 Under *Settings › Server › Storage and backups*. At the top you see how much
-space nexmail takes; below is one list of backups.
+space nexmail takes (the database with its search index and stored message
+texts, attachments, backups); below is one list of backups.
 
 **Backups in the list** are complete copies next to the database: on a schedule
 (every night, week or month at a time you pick), by hand whenever you want, before
