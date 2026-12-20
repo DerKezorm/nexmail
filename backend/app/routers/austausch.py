@@ -54,8 +54,11 @@ class Vorgangsstand(BaseModel):
     id: str
     dateiname: str
     laeuft: bool
-    #: Leer heißt: lief durch. Sonst der Satz, an dem er gescheitert ist.
+    #: Leer heißt: lief durch. Sonst die Kennung, an der er gescheitert ist (``mbox_ohne_nachrichten``,
+    #: ``import_unterbrochen`` …), oder der Text der Ausnahme.
     fehler: str
+    #: Die Werte zur Kennung (``import_abgebrochen``: ``nach``).
+    fehler_werte: dict[str, int | str] = {}
     gelesen: int
     importiert: int
     uebersprungen: int
@@ -73,6 +76,7 @@ def _stand(vorgang: dienst.Vorgang) -> Vorgangsstand:
         dateiname=vorgang.dateiname,
         laeuft=vorgang.laeuft,
         fehler=vorgang.fehler,
+        fehler_werte=vorgang.fehler_werte,
         gelesen=b.gelesen,
         importiert=b.importiert,
         uebersprungen=b.uebersprungen,
@@ -165,8 +169,10 @@ def laufender(person: AngemeldeterBenutzer) -> Vorgangsstand | None:
     ⚠️ **Damit ein Neuladen der Seite den Vorgang nicht verliert.** Ohne das
     steht der Betreiber nach einem F5 vor einem Postfach, in dem sich etwas
     tut, und hat keine Anzeige mehr dazu.
+
+    ⚠️ **Und einmal den, den ein Neustart unterbrochen hat** (``fehler`` = ``import_unterbrochen``, 20.12.2026).
     """
-    gefunden = dienst.laeuft_schon(person.id)
+    gefunden = dienst.laeuft_schon(person.id) or dienst.unterbrochen_melden(person.id)
     return _stand(gefunden) if gefunden else None
 
 

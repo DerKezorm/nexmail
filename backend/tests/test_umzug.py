@@ -20,6 +20,7 @@ from app.services import (
     imap as imapdienst,
     konten as kontendienst,
 )
+from conftest import zweiten_benutzer_anlegen
 from test_abgleich import FalscherServer
 
 
@@ -389,6 +390,46 @@ def test_eine_leere_datei_wird_abgewiesen(klient, welt):
     antwort = _hochladen(klient, ordner.id, b"")
     assert antwort.status_code == 400
 
+
+
+def test_eine_datei_ohne_mbox_sagt_es(klient, welt):
+    """Eine Datei, die keine mbox ist, „gelang“ mit null Mails und ohne ein Wort: Wer sie verwechselt hatte, hielt das
+    für einen leeren Ordner. Jetzt steht die Kennung im Vorgang, wie jeder andere Fehlschlag."""
+    server, _, ordner = welt
+    antwort = _hochladen(klient, ordner.id, "Das ist eine Notiz.\nKeine Post darin.\n".encode(), name="notiz.txt")
+    assert antwort.status_code == 200, antwort.text
+    stand = _abwarten(klient, antwort.json()["id"])
+    assert stand["laeuft"] is False
+    assert (stand["fehler"], stand["gelesen"], stand["importiert"]) == ("mbox_ohne_nachrichten", 0, 0)
+    assert server.angehaengt == []
+
+
+def test_ein_vom_neustart_abgebrochener_import_wird_gemeldet(klient, db, welt, monkeypatch):
+    """Ein ``docker stop`` mitten im Import beendete ihn ohne Spur: Danach stand kein Vorgang mehr da, und niemand
+    erfuhr, dass nur ein Teil angekommen war. Jetzt meldet ihn der nächste Start einmal als unterbrochen, nur seinem
+    Benutzer."""
+    from app.config import get_settings
+
+    _, _, ordner = welt
+    # Der Faden stirbt mit dem Prozess, bevor er aufräumen kann.
+    monkeypatch.setattr(austausch, "_lauf", lambda vorgang, datei: None)
+    daten = _mbox(_roh("<a@example.org>", "Eins")).getvalue()
+    antwort = _hochladen(klient, ordner.id, daten, name="Thunderbird.mbox")
+    assert antwort.status_code == 200
+    austausch._VORGAENGE.clear()  # der Neustart
+
+    assert austausch.einfuhr_aufraeumen() == 1
+    einfuhr = get_settings().data_dir / "einfuhr"
+    assert list(einfuhr.iterdir()) == []
+
+    zweiter, _ = zweiten_benutzer_anlegen(db, "zweiter")
+    assert austausch.unterbrochen_melden(zweiter.id) is None
+
+    stand = klient.get("/api/austausch/vorgang").json()
+    assert stand is not None
+    assert (stand["laeuft"], stand["fehler"], stand["dateiname"]) == (False, "import_unterbrochen", "Thunderbird.mbox")
+    # Einmal gesagt genügt; ein neuer Import ist nicht gesperrt.
+    assert klient.get("/api/austausch/vorgang").json() is None
 
 def test_zwei_importe_gleichzeitig_gehen_nicht(klient, db, welt, monkeypatch):
     """⚠️ Beide holen die vorhandenen Kennungen, bevor der andere angehängt

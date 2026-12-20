@@ -792,6 +792,8 @@ export interface Umzugsstand {
   laeuft: boolean
   /** Leer heißt: lief durch. Sonst der Satz, an dem er gescheitert ist. */
   fehler: string
+  /** Die Werte zur Kennung in `fehler` (`import_abgebrochen`: `nach`). */
+  fehlerWerte: Record<string, unknown>
   gelesen: number
   importiert: number
   uebersprungen: number
@@ -807,6 +809,7 @@ interface ApiUmzugsstand {
   dateiname: string
   laeuft: boolean
   fehler: string
+  fehler_werte?: Record<string, unknown>
   gelesen: number
   importiert: number
   uebersprungen: number
@@ -823,6 +826,7 @@ function umzugsstand(s: ApiUmzugsstand): Umzugsstand {
     dateiname: s.dateiname,
     laeuft: s.laeuft,
     fehler: s.fehler,
+    fehlerWerte: s.fehler_werte ?? {},
     gelesen: s.gelesen,
     importiert: s.importiert,
     uebersprungen: s.uebersprungen,

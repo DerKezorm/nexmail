@@ -27,6 +27,7 @@ import {
   umzugStand,
 } from '../api/laden'
 import type { Exportvorschau, Umzugsstand } from '../api/laden'
+import { ApiFehler } from '../api/client'
 import { Button, Dialog, Select } from '../ds'
 import { appPfad } from '../lib/basis'
 import type { Ordner } from '../daten/typen'
@@ -202,7 +203,13 @@ function Einspielen({ ordner, onClose, onFertig }: Omit<Props, 'art'>) {
             {stand.ohneKennung > 0 && (
               <Hinweis text={t('umzug.ein_ohne_kennung', { count: stand.ohneKennung })} />
             )}
-            {stand.fehler && <Hinweis text={stand.fehler} />}
+            {/* Die Kennung des Servers als Satz (`mbox_ohne_nachrichten`, `import_unterbrochen` …); ein Text ohne
+                Kennung bleibt, wie er kam. */}
+            {stand.fehler && (
+              <Hinweis
+                text={servermeldung(new ApiFehler(0, stand.fehler, undefined, stand.fehlerWerte), stand.fehler)}
+              />
+            )}
             {stand.fehlerGesamt > 0 && (
               <div className="flex flex-col gap-1">
                 <Hinweis text={t('umzug.ein_fehler', { count: stand.fehlerGesamt })} />

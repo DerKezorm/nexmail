@@ -29,6 +29,7 @@ bei ``_entmaskieren``.
 from __future__ import annotations
 
 import io
+import json
 import logging
 import re
 import secrets
@@ -450,6 +451,11 @@ def importieren(
                 if kennung:
                     bekannt.add(kennung)
 
+            # ⚠️ **Keine einzige Nachricht heisst: das war keine mbox** (20.12.2026). Eine Notiz oder ein ZIP „gelang“
+            # mit null Mails und ohne ein Wort, und wer die Datei verwechselt hatte, hielt den Ordner für leer.
+            if bericht.gelesen == 0 and not bericht.abgebrochen:
+                raise AustauschFehler("mbox_ohne_nachrichten")
+
             # ⚠️ Ohne das steht die Post auf dem Server und nicht in der Liste —
             # dieselbe Regel wie bei jeder Handlung: Eine Handlung ist erst
             # fertig, wenn nexmails Datenbank es weiss.
@@ -534,8 +540,10 @@ class Vorgang:
     dateiname: str
     bericht: Bericht = field(default_factory=Bericht)
     laeuft: bool = True
-    #: Der Satz, an dem der ganze Vorgang gescheitert ist. Leer heisst: lief.
+    #: Die Kennung, an der der ganze Vorgang gescheitert ist (sonst der Text der Ausnahme). Leer heisst: lief.
     fehler: str = ""
+    #: Die Werte zur Kennung, wie bei jeder ``Meldung``.
+    fehler_werte: dict = field(default_factory=dict)
     beendet: datetime | None = None
     halt: threading.Event = field(default_factory=threading.Event)
     #: Der Faden, in dem er laeuft. Nur zum Abwarten in Tests — im Betrieb
@@ -603,6 +611,10 @@ def vorgang_starten(
     with _SCHLOSS:
         _aufraeumen()
         _VORGAENGE[vorgang.id] = vorgang
+    # Der Merkzettel neben der Datei überlebt einen Neustart, der Vorgang im Speicher nicht (``einfuhr_aufraeumen``).
+    _merkzettel(datei).write_text(
+        json.dumps({"benutzer_id": benutzer_id, "dateiname": dateiname}, ensure_ascii=False), encoding="utf-8"
+    )
 
     vorgang.faden = threading.Thread(
         target=_lauf, args=(vorgang, datei), name=f"nexmail-import-{vorgang.id}", daemon=True
@@ -636,15 +648,70 @@ def einfuhr_aufraeumen() -> int:
     for datei in ordner.iterdir():
         if not datei.is_file():
             continue
+        if datei.suffix == MERKZETTEL:
+            _als_unterbrochen_merken(datei)
         try:
             datei.unlink()
         except OSError:  # pragma: no cover - Windows haelt die Datei manchmal
             logger.warning("The leftover upload %s could not be removed.", datei)
             continue
-        weg += 1
+        if datei.suffix != MERKZETTEL:
+            weg += 1
     if weg:
         logger.info("Removed %s leftover upload(s) from an interrupted import.", weg)
     return weg
+
+
+#: Die Endung des Merkzettels neben einer Hochladung: wem sie gehört und wie sie hieß.
+MERKZETTEL = ".vorgang"
+
+
+def _merkzettel(datei: Path) -> Path:
+    return datei.with_suffix(MERKZETTEL)
+
+
+def _als_unterbrochen_merken(merkzettel: Path) -> None:
+    """⚠️ **Ein Neustart mitten im Import liess keine Spur** (20.12.2026): Der Vorgang lebt im Speicher, und danach
+    stand keiner mehr da. Wer nach einem ``docker stop`` nachsah, erfuhr nicht, dass nur ein Teil angekommen war.
+    Aus dem Merkzettel wird ein beendeter Vorgang „unterbrochen“, den ``unterbrochen_melden`` einmal herausgibt."""
+    try:
+        daten = json.loads(merkzettel.read_text(encoding="utf-8"))
+        benutzer_id, dateiname = str(daten["benutzer_id"]), str(daten.get("dateiname") or "mbox")
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    vorgang = Vorgang(
+        id=secrets.token_urlsafe(12),
+        benutzer_id=benutzer_id,
+        konto_id="",
+        ordner_id=0,
+        dateiname=dateiname[:255],
+        laeuft=False,
+        beendet=datetime.now(timezone.utc),
+    )
+    # Geworfen und gleich gefangen, damit die Kennung dort steht, wo der Wächter der Meldungen sie sucht.
+    try:
+        raise AustauschFehler("import_unterbrochen", datei=vorgang.dateiname)
+    except AustauschFehler as fehler:
+        vorgang.fehler, vorgang.fehler_werte = fehler.kennung, dict(fehler.werte)
+    with _SCHLOSS:
+        for kennung, alt in list(_UNTERBROCHEN.items()):
+            if alt.benutzer_id == benutzer_id:
+                del _UNTERBROCHEN[kennung]
+        _UNTERBROCHEN[vorgang.id] = vorgang
+    logger.info("An import was interrupted by a restart; it will be reported once.")
+
+
+#: Vom Neustart unterbrochene Importe, je Benutzer höchstens einer, bis er einmal gemeldet wurde.
+_UNTERBROCHEN: dict[str, Vorgang] = {}
+
+
+def unterbrochen_melden(benutzer_id: str) -> Vorgang | None:
+    """Der vom letzten Neustart unterbrochene Import dieses Benutzers, einmal; danach ist er vergessen."""
+    with _SCHLOSS:
+        for kennung, vorgang in list(_UNTERBROCHEN.items()):
+            if vorgang.benutzer_id == benutzer_id:
+                return _UNTERBROCHEN.pop(kennung)
+    return None
 
 
 def _lauf(vorgang: Vorgang, datei: Path) -> None:
@@ -655,18 +722,21 @@ def _lauf(vorgang: Vorgang, datei: Path) -> None:
         konto = db.get(Konto, vorgang.konto_id)
         ordner = db.get(Ordner, vorgang.ordner_id)
         if konto is None or ordner is None:
-            vorgang.fehler = "Das Postfach oder der Ordner gibt es nicht mehr."
-            return
+            raise AustauschFehler("import_ziel_weg")
         with datei.open("rb") as strom:
             importieren(db, konto, ordner, strom, vorgang.bericht, vorgang.halt)
+    except AustauschFehler as fehler:
+        vorgang.fehler, vorgang.fehler_werte = fehler.kennung, dict(fehler.werte)
+        logger.info("Import %s ended: %s.", vorgang.id, fehler.kennung)
     except Exception as fehler:  # noqa: BLE001
         vorgang.fehler = str(fehler)
         logger.exception("Import %s failed.", vorgang.id)
     finally:
         db.close()
-        try:
-            datei.unlink(missing_ok=True)
-        except OSError:  # pragma: no cover - Windows haelt die Datei manchmal
-            logger.warning("The uploaded file %s could not be removed.", datei)
+        for weg in (datei, _merkzettel(datei)):
+            try:
+                weg.unlink(missing_ok=True)
+            except OSError:  # pragma: no cover - Windows haelt die Datei manchmal
+                logger.warning("The uploaded file %s could not be removed.", weg)
         vorgang.beendet = datetime.now(timezone.utc)
         vorgang.laeuft = False
