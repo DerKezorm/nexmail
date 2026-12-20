@@ -102,6 +102,12 @@ class Flaggenserver:
         for flag in flags:
             self.gesetzt.append((self.ordner, tuple(uids), flag))
 
+    def capabilities(self):
+        return [b"IMAP4REV1", b"MOVE"]
+
+    def move(self, uids, ziel):
+        self.bewegt = [*getattr(self, "bewegt", []), (self.ordner, tuple(uids), ziel)]
+
     def logout(self) -> None:
         pass
 
@@ -603,3 +609,21 @@ def test_verschieben_einer_mail_die_beim_warten_verschwand_haelt_nichts_auf(
     stand = regeln.anwenden(db, person, [n])
 
     assert stand["verschoben"] == 0
+
+
+def test_verschoben_zaehlt_nur_was_wirklich_umzog(db, postfach, server, weg_beim_warten, monkeypatch):
+    """Von zwei Mails ist eine beim Warten fortgegangen: Eine zog um, nicht zwei (20.12.2026)."""
+    from app.services import handeln
+
+    # Den Zielordner holt der Doppelgänger nicht nach; hier zählt nur der Zug.
+    monkeypatch.setattr(handeln, "ziel_nachziehen", lambda *a, **k: None)
+    person, konto, posteingang, archiv = postfach
+    bleibt = _mail(db, person, konto, posteingang, 1, betreff="Newsletter")
+    geht = _mail(db, person, konto, posteingang, 2, betreff="Newsletter")
+    _regel(db, person, NEWSLETTER, [{"art": "verschieben", "wert": str(archiv.id)}])
+    weg_beim_warten.append(geht.id)
+
+    stand = regeln.anwenden(db, person, [bleibt, geht])
+
+    assert server.bewegt == [("INBOX", (1,), archiv.pfad)]
+    assert stand["verschoben"] == 1

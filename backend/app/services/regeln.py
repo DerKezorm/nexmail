@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from ..models import Benutzer, Nachricht, Ordner, Regel
@@ -251,7 +251,11 @@ def anwenden(db: Session, person: Benutzer, nachrichten: list[Nachricht]) -> dic
             continue
         try:
             handelndienst.verschieben(db, frisch, ziel)
-            stand["verschoben"] += len(frisch)
+            # ⚠️ Gezählt wird, was umzog, nicht was gemeint war (20.12.2026):
+            # Was beim Warten auf das Postfach fortging, bleibt draußen, und
+            # ein gescheiterter Teil einer gemischten Auswahl auch. Umgezogen
+            # ist, wessen Zeile das Verschieben in dieser Sitzung entfernt hat.
+            stand["verschoben"] += sum(1 for n in frisch if inspect(n).was_deleted)
         except abgleich.NachrichtWeg:
             # Beim Warten auf das Postfach schon fortgegangen: nichts zu tun.
             continue
