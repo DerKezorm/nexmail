@@ -9,6 +9,7 @@ wäre die erste vergessene Zeile ein Datenleck.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from contextlib import asynccontextmanager
@@ -80,6 +81,7 @@ from .routers import (
 )
 from .services.abgleich import NachrichtWeg, WartenFehler
 from .services import imap as imapdienst
+from .services import postfachnetz
 from .vendor import nexoidc
 from .services import sitzung as sitzungsdienst
 
@@ -638,7 +640,16 @@ async def _verbindungsfehler(request: Request, fehler: imapdienst.Verbindungsfeh
     Meldung sagt, was zu tun ist.
     """
     logger.warning("Mailbox unreachable during %s: %s", request.url.path, fehler.roh[:200])
+    # ⚠️ Verborgen (``postfachnetz.verbergen``, 20.12.2026): auch die Dauer verrät nichts über das eigene Netz.
+    rest = postfachnetz.rest_der_frist(fehler.verborgen_seit)
+    if rest > 0:
+        await _verborgen_warten(rest)
     return JSONResponse(status_code=status.HTTP_502_BAD_GATEWAY, content={"detail": fehler.text})
+
+
+async def _verborgen_warten(sekunden: float) -> None:
+    """Eigene Stelle, damit die Tests die Wartezeit sehen, ohne sie abzusitzen."""
+    await asyncio.sleep(sekunden)
 
 
 @app.exception_handler(NachrichtWeg)

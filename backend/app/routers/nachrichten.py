@@ -1398,6 +1398,7 @@ def _zug(db, person, tun) -> Zugergebnis:
         # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
         raise MeldungHttp.aus(fehler) from fehler
     except imapdienst.Verbindungsfehler as fehler:
+        postfachnetz.nachfrist(fehler, _warten)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=fehler.text) from fehler
     # ⚠️ **Die anderen Geräte sollen es auch erfahren.** Der Takt sieht darin
     # nichts Neues: Die Datenbank kennt den Stand ja schon.
@@ -1479,6 +1480,7 @@ def flags_sammeln(wunsch: Flagauswahl, person: AngemeldeterBenutzer, db: DbSessi
         # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
         raise MeldungHttp.aus(fehler) from fehler
     except imapdienst.Verbindungsfehler as fehler:
+        postfachnetz.nachfrist(fehler, _warten)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=fehler.text) from fehler
     ereignisdienst.melden(person.id)
     return Flagstand(
@@ -1614,30 +1616,16 @@ def abgleichen(
     for konto in konten:
         if not konto.aktiv:
             continue
-        beginn = time.monotonic()
         try:
             runden = abgleich.konto_abgleichen(db, konto)
         except imapdienst.Verbindungsfehler as fehler:
-            text, art = fehler.text, fehler.art
-            # ⚠️ **Dieselbe Einheitsmeldung wie beim Verbindungstest** (20.12.2026, ``services/postfachnetz``). Die
-            # Serveradresse ändern geht ohne Test; danach las ein gewöhnlicher Benutzer an ``letzter_fehler_art``
-            # in ``GET /api/konten`` und an der Dauer dieser Antwort ab, ob im eigenen Netz ein Port offen ist.
-            # Eine Absage der Anmeldung bleibt erkennbar (dann hat ein Mailserver geantwortet), der Betreiber
-            # liest alles genau.
-            if (
-                not person.ist_betreiber
-                and art != imapdienst.Fehlerart.ANMELDUNG
-                and postfachnetz.nicht_im_internet(konto.imap_server)
-            ):
-                art = imapdienst.Fehlerart.NICHT_ERREICHBAR
-                text = imapdienst.satz(
-                    "im_eigenen_netz_nicht_erreichbar", server=konto.imap_server, port=konto.imap_port
-                )
-                rest = beginn + kontendienst.PRUEF_ZEITGRENZE - time.monotonic()
-                if rest > 0:
-                    _warten(rest)
-            konto.letzter_fehler = text
-            konto.letzter_fehler_art = art
+            # ⚠️ **Dieselbe Einheitsmeldung wie beim Verbindungstest** (20.12.2026). Die Serveradresse ändern geht
+            # ohne Test; danach las ein gewöhnlicher Benutzer an ``letzter_fehler_art`` in ``GET /api/konten`` und
+            # an der Dauer dieser Antwort ab, ob im eigenen Netz ein Port offen ist. Verborgen wird beim Aufbau
+            # (``imap._aufbauen`` über ``postfachnetz.verbergen``), hier nur noch die Frist abgewartet.
+            postfachnetz.nachfrist(fehler, _warten)
+            konto.letzter_fehler = fehler.text
+            konto.letzter_fehler_art = fehler.art
             db.commit()
             continue
         for runde in runden.values():

@@ -344,9 +344,11 @@ def _ziel_nachher(lage, befund, daten: Zugangsdaten, beginn: float) -> None:
         (befund.imap, imap_drinnen, daten.imap_server, daten.imap_port),
         (befund.smtp, smtp_drinnen, daten.smtp_server, daten.smtp_port),
     ):
-        if drinnen and not teil.ok and teil.art != imapdienst.Fehlerart.ANMELDUNG:
+        # Dieselbe Entscheidung wie an jeder anderen Tür (``postfachnetz.verbergen``); ``lage`` gibt es nur für
+        # gewöhnliche Benutzer, und ``drinnen`` spart die zweite Auflösung im Internet.
+        if drinnen and not teil.ok and postfachnetz.verbergen(False, teil.art, server):
             teil.art = imapdienst.Fehlerart.NICHT_ERREICHBAR
-            teil.text = imapdienst.satz("im_eigenen_netz_nicht_erreichbar", server=server, port=port)
+            teil.text = imapdienst.satz(postfachnetz.EINHEITSSATZ, server=server, port=port)
             vereinheitlicht = True
     if befund.ok:
         wache.geschafft()
@@ -707,6 +709,7 @@ def ordner_anlegen(
     except ordnerdienst.OrdnerFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
     except imapdienst.Verbindungsfehler as fehler:
+        postfachnetz.nachfrist(fehler, _warten)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=fehler.text) from fehler
 
     return OrdnerAntwort(
@@ -750,6 +753,7 @@ def ordner_umbenennen(
     except ordnerdienst.OrdnerFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
     except imapdienst.Verbindungsfehler as fehler:
+        postfachnetz.nachfrist(fehler, _warten)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=fehler.text) from fehler
 
     return OrdnerAntwort(
@@ -826,6 +830,7 @@ def ordner_entfernen(
     except ordnerdienst.OrdnerFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
     except imapdienst.Verbindungsfehler as fehler:
+        postfachnetz.nachfrist(fehler, _warten)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=fehler.text) from fehler
 
 

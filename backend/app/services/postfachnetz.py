@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import time
 from functools import cache
 
 from ..meldung import Meldung
@@ -106,3 +107,54 @@ def nicht_im_internet(host: str) -> bool:
     zählt mit, für Postfächer von vor dem Riegel, die dort weiterlaufen.
     """
     return bool(host and host.strip()) and einordnen(host) != DRAUSSEN
+
+
+# --- Was ein gewöhnlicher Benutzer über einen Fehlschlag im eigenen Netz erfährt ------------------------------------ #
+#
+# ⚠️ **Eine Stelle für jede Tür** (20.12.2026). Der Verbindungstest und der manuelle Abgleich sagten im eigenen Netz
+# schon nur „nicht erreichbar oder kein Mailserver“, nach der vollen Frist; jede andere Handlung am Postfach (Ordner
+# anlegen, markieren, verschieben, öffnen, die App, der Postausgang) gab den genauen Grund weiter. Wer die Serveradresse
+# auf ein Gerät im LAN stellte, tastete damit über jede dieser Türen das Netz ab. Jetzt entscheidet ``verbergen``:
+# Besitzer ist nicht der Betreiber, das Ziel liegt nicht im Internet, und es ist keine abgewiesene Anmeldung (dann hat ein
+# Mailserver geantwortet). Der Schalter für das eigene Netz ändert daran nichts, wie an den zwei Türen davor. Der genaue
+# Fehler bleibt in ``roh`` und damit im Protokoll, das nur der Betreiber liest.
+
+#: Der Satz für jeden verborgenen Fehlschlag (``imap.SAETZE``).
+EINHEITSSATZ = "im_eigenen_netz_nicht_erreichbar"
+
+
+def verbergen(ist_betreiber: bool, art: str, server: str) -> bool:
+    """Muss der Grund eines Fehlschlags an ``server`` vor dem Besitzer verborgen bleiben?"""
+    from . import imap as imapdienst
+
+    return not ist_betreiber and art != imapdienst.Fehlerart.ANMELDUNG and nicht_im_internet(server)
+
+
+def einheitsfehler(fehler, server: str, port: int, beginn: float):
+    """Der Verbindungsfehler, den der Besitzer statt ``fehler`` sieht; ``roh`` bleibt fürs Protokoll."""
+    from . import imap as imapdienst
+
+    return imapdienst.Verbindungsfehler(
+        imapdienst.Fehlerart.NICHT_ERREICHBAR,
+        EINHEITSSATZ,
+        getattr(fehler, "roh", "") or f"{type(fehler).__name__}: {fehler}",
+        werte={"server": server, "port": port},
+        verborgen_seit=beginn,
+    )
+
+
+def rest_der_frist(beginn: float | None) -> float:
+    """Wie lange noch, bis die volle Frist des Verbindungstests um ist (``konten.PRUEF_ZEITGRENZE``)."""
+    if beginn is None:
+        return 0.0
+    from .konten import PRUEF_ZEITGRENZE
+
+    return max(0.0, beginn + PRUEF_ZEITGRENZE - time.monotonic())
+
+
+def nachfrist(fehler, warten=time.sleep) -> None:
+    """Wo jemand auf die Antwort wartet: Ein verborgener Fehlschlag kommt erst nach der vollen Frist, damit auch die
+    Dauer nicht verrät, ob dort ein Port offen ist. ``warten`` ist die Wartestelle der Route (Tests sehen die Zeit)."""
+    rest = rest_der_frist(getattr(fehler, "verborgen_seit", None))
+    if rest > 0:
+        warten(rest)

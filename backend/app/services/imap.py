@@ -277,6 +277,9 @@ class Verbindungsfehler(Exception):
     endgueltig: bool = False
     #: Was in den Satz gehört (``server``, ``port``, ``wo``).
     werte: dict[str, object] = field(default_factory=dict)
+    #: Gesetzt, wenn der genaue Grund vor dem Besitzer verborgen ist (``postfachnetz.einheitsfehler``): wann der
+    #: Versuch begann, für die Nachfrist (``postfachnetz.nachfrist``).
+    verborgen_seit: float | None = None
 
     def satz(self, sprache: str | None = None) -> str:
         return satz(self.kennung, sprache, **self.werte)
@@ -1192,21 +1195,29 @@ def fuer_konto(db, konto, app_passwort_wo: str = ""):
 
 
 def _aufbauen(db, konto, app_passwort_wo: str = "") -> IMAPClient:
-    """Eine neue, angemeldete Verbindung zu einem Postfach (der Weg bis 0.40.3)."""
-    from . import konten as kontendienst
+    """Eine neue, angemeldete Verbindung zu einem Postfach (der Weg bis 0.40.3).
+
+    ⚠️ **Hier wird verborgen, was ein gewöhnlicher Benutzer über sein Netz nicht erfahren darf** (20.12.2026,
+    ``postfachnetz.verbergen``): Jeder Weg zum Postfach baut hier auf, Takt, Routen und App bekommen denselben Fehler.
+    """
+    import time
+
+    from ..models import Benutzer
+    from . import konten as kontendienst, postfachnetz
 
     token = zugriffstoken_fuer_konto(db, konto)
-    if token:
+    imap_pw = "" if token else kontendienst.passwoerter_lesen(konto)[0]
+    beginn = time.monotonic()
+    try:
         return verbinden(
             konto.imap_server, konto.imap_port, konto.imap_sicherheit,
-            konto.imap_benutzer, "", app_passwort_wo, token=token,
+            konto.imap_benutzer, imap_pw, app_passwort_wo, token=token,
         )
-
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
-    return verbinden(
-        konto.imap_server, konto.imap_port, konto.imap_sicherheit,
-        konto.imap_benutzer, imap_pw, app_passwort_wo,
-    )
+    except Verbindungsfehler as fehler:
+        besitzer = db.get(Benutzer, konto.benutzer_id)
+        if postfachnetz.verbergen(bool(besitzer and besitzer.ist_betreiber), fehler.art, konto.imap_server):
+            raise postfachnetz.einheitsfehler(fehler, konto.imap_server, konto.imap_port, beginn) from fehler
+        raise
 
 
 def zugriffstoken_fuer_konto(db, konto) -> str:
