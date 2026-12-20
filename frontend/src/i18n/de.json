@@ -85,7 +85,6 @@
     "wiederherstellung_statt_passkey": "Kein Passkey zur Hand?",
     "zurueck_zum_passkey": "Zurück zum Passkey",
     "faktor_fehlt_titel": "Der zweite Faktor fehlt noch",
-    "faktor_fehlt_text": "Die Einrichtung wurde abgebrochen, bevor die App eingerichtet war. Das holen wir jetzt nach.",
     "abmelden": "Abmelden",
     "fehler_allgemein": "Das hat nicht geklappt.",
     "zu_viele": "Zu viele Versuche. Warte {{s}} Sekunden."

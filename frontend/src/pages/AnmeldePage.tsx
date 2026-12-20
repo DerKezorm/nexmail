@@ -329,7 +329,7 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
     return (
       <Torbogen
         titel={t('anmeldung.faktor_fehlt_titel')}
-        untertitel={t('anmeldung.faktor_fehlt_text')}
+        untertitel={t('account.factorRequired')}
         breit
         modus={modus}
         aufModus={aufModus}

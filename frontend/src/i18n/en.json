@@ -85,7 +85,6 @@
     "wiederherstellung_statt_passkey": "No passkey at hand?",
     "zurueck_zum_passkey": "Back to the passkey",
     "faktor_fehlt_titel": "The second factor is still missing",
-    "faktor_fehlt_text": "Setup was interrupted before the app was configured. Let us finish that now.",
     "abmelden": "Sign out",
     "fehler_allgemein": "That did not work.",
     "zu_viele": "Too many attempts. Wait {{s}} seconds."

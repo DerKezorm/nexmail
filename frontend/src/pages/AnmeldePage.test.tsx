@@ -116,3 +116,15 @@ describe('die Pflichtseite der Anmeldung', () => {
     expect(aufFertig).toHaveBeenCalledTimes(1)
   })
 })
+
+/** Die Pflichtseite nannte einen falschen Grund (20.12.2026): „Die Einrichtung wurde abgebrochen, bevor die App
+ * eingerichtet war“, auch wenn nie eine begonnen hatte. Sie steht da, weil der Betreiber einen zweiten Faktor verlangt;
+ * das sagt sie jetzt mit dem Satz des Moduls, wie die anderen Apps. */
+describe('Pflichtseite für den zweiten Faktor', () => {
+  it('nennt den Grund, den es gibt: der Betreiber verlangt ihn', async () => {
+    await zeigen(MIT_PASSWORT)
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('account.factorRequired')
+    expect(text).not.toContain('faktor_fehlt_text')
+  })
+})
