@@ -39,6 +39,7 @@ from ..config import get_settings
 from ..models import Ausgang, Konto, neue_id, utcnow
 from . import abgleich, aliase as aliasdienst, imap as imapdienst, konten as kontendienst
 from .verfassen import Entwurf, bauen
+from email.utils import formatdate
 from ..meldung import Meldung
 
 if TYPE_CHECKING:
@@ -215,6 +216,31 @@ def fehler_lesen(spalte: str) -> tuple[str, str, dict[str, str]]:
     return roh, "", {}
 
 
+#: Die Kopfzeile ``Date`` samt Folgezeilen, am Anfang einer Zeile.
+_DATUMSZEILE = re.compile(rb"(?im)^Date:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*")
+
+
+def mit_versanddatum(roh: bytes) -> bytes:
+    """``Date`` auf jetzt setzen, unmittelbar vor dem Versand.
+
+    ⚠️ **Gebaut wird beim Einreihen, gesendet oft später** (20.12.2026): Eine
+    geplante Mail, eine mit „Senden rückholen" und eine, die nach einem
+    Neustart hinausgeht, trugen den Zeitpunkt des Planens. Beim Empfänger
+    stand sie dann Stunden zu tief in der Liste.
+
+    ⚠️ **Nur die Kopfzeile wird ersetzt, nichts neu zusammengebaut**, wie bei
+    ``_mit_blindkopie``: Ein erneutes Serialisieren könnte an Kodierungen nur
+    verlieren. ``Message-ID`` bleibt, und dieselben Bytes gehen in „Gesendet".
+    """
+    neu = b"Date: " + formatdate(localtime=True).encode("ascii")
+    trenner = re.search(rb"\r?\n\r?\n", roh)
+    kopf_ende = trenner.start() if trenner else len(roh)
+    kopf, rest = roh[:kopf_ende], roh[kopf_ende:]
+    if _DATUMSZEILE.search(kopf):
+        return _DATUMSZEILE.sub(lambda _: neu, kopf, count=1) + rest
+    return neu + b"\r\n" + roh
+
+
 #: ``To:`` und ``Cc:`` samt Folgezeilen und Zeilenende, am Anfang einer Zeile.
 _SICHTBARE_EMPFAENGER = re.compile(rb"(?im)^(?:To|Cc):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*\r?\n")
 
@@ -323,6 +349,8 @@ def versenden(db: Session, zeile: Ausgang) -> None:
         db.expire_all()
         raise SendeFehler("eintrag_zurueckgenommen")
     db.refresh(zeile)
+    # Dieselben Bytes gehen hinaus und in „Gesendet".
+    roh = mit_versanddatum(roh)
 
     try:
         # ⚠️ **Mit Zustimmung das Token, wie beim Empfangen.** Bis 0.23.2 ging

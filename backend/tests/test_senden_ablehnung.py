@@ -443,3 +443,58 @@ def test_ohne_ablehnung_bleibt_nichts_im_ausgang(klient, db, mx, ablage):
     assert ergebnis["stand"] == "gesendet" and ergebnis["fehler"] == ""
     assert klient.get("/api/verfassen/ausgang").json() == []
     assert not senden._datei(ergebnis["id"]).exists()
+
+
+# --- Das Datum der Zustellung ---------------------------------------------- #
+
+ZUSTELLUNG = "Sun, 20 Dec 2026 14:02:00 +0100"
+
+
+@pytest.mark.parametrize("weg", ["geplant", "neustart"])
+def test_date_ist_der_zeitpunkt_der_zustellung(db, mx, ablage, monkeypatch, weg):
+    """Geplant oder nach einem Neustart: ``Date`` sagt, wann sie hinausging,
+    und die Kopie in „Gesendet" ist dieselbe Mail, mit derselben ``Message-ID``."""
+    from app.models import utcnow
+
+    konto, server = ablage
+    zeile = senden.einreihen(
+        db, konto, _entwurf(an=["carla@example.net"]), senden_ab=utcnow() if weg == "geplant" else None
+    )
+    eingereiht = message_from_bytes(senden._datei(zeile.id).read_bytes())
+    assert eingereiht["Date"] != ZUSTELLUNG
+
+    monkeypatch.setattr(senden, "formatdate", lambda localtime=False: ZUSTELLUNG)
+    if weg == "geplant":
+        assert senden.faellige_geplante(db) == 1
+    else:
+        assert senden.warteschlange_abarbeiten(db)["gesendet"] == 1
+
+    draussen = message_from_bytes(mx.zugestellt[0][1])
+    abgelegt = message_from_bytes(next(r for p, r in server.abgelegt if p == "Sent Messages"))
+    assert draussen["Date"] == ZUSTELLUNG
+    assert abgelegt["Date"] == ZUSTELLUNG
+    assert len(draussen.get_all("Date")) == 1
+    assert draussen["Message-ID"] == abgelegt["Message-ID"] == eingereiht["Message-ID"] == zeile.message_id
+    # Sonst bleibt alles, wie es eingereiht wurde.
+    assert draussen["Subject"] == eingereiht["Subject"]
+    # (auf dem Draht mit CRLF, siehe ``mit_crlf``)
+    text = draussen.get_payload(0).get_payload(decode=True).replace(b"\r\n", b"\n")
+    assert text == eingereiht.get_payload(0).get_payload(decode=True)
+
+
+@pytest.mark.parametrize(
+    ("roh", "erwartet"),
+    [
+        (b"From: a@example.com\r\nDate: alt\r\nSubject: x\r\n\r\nDate: im Text\r\n",
+         b"From: a@example.com\r\nDate: NEU\r\nSubject: x\r\n\r\nDate: im Text\r\n"),
+        # gefaltet, und als letzte Kopfzeile
+        (b"From: a@example.com\nDate: Mon,\n 1 Jan 2024\n\nText\n", b"From: a@example.com\nDate: NEU\n\nText\n"),
+        # ohne Date
+        (b"From: a@example.com\r\n\r\nText", b"Date: NEU\r\nFrom: a@example.com\r\n\r\nText"),
+        # X-Original-Date bleibt
+        (b"X-Original-Date: alt\r\nDate: alt\r\n\r\n", b"X-Original-Date: alt\r\nDate: NEU\r\n\r\n"),
+    ],
+)
+def test_mit_versanddatum(monkeypatch, roh, erwartet):
+    monkeypatch.setattr(senden, "formatdate", lambda localtime=False: "NEU")
+    assert senden.mit_versanddatum(roh) == erwartet
