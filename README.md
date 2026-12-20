@@ -928,7 +928,10 @@ settings of a mailbox, nexmail's server looks them up the way Thunderbird does,
 in this order and stopping at the first answer: `autoconfig.<domain>` and
 `<domain>/.well-known/autoconfig/`, both asked with the **whole mail address**
 (`?emailaddress=`), then Mozilla's directory at `autoconfig.thunderbird.net`
-with the domain alone. No password goes with it. It runs half a second after a
+with the domain alone. No password goes with it. Only an operator's lookup
+reaches addresses on the local network, as with testing a connection; for other
+members a domain there looks like one without settings, and such a domain or an
+IP address is never sent to Mozilla. It runs half a second after a
 complete address stands in the form for a new mailbox, and when you edit a
 mailbox only once you change its address; testing the connection and saving
 ask nothing more. Where nothing answers, a small built-in table (iCloud, Gmail,

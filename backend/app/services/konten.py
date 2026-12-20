@@ -623,8 +623,9 @@ def ordner_uebernehmen(db: Session, konto: Konto, angaben: list[imapdienst.Ordne
     db.commit()
 
 
-def vorschlag_fuer(adresse: str) -> anbieterdienst.Vorschlag | None:
-    return anbieterdienst.vorschlagen(adresse)
+def vorschlag_fuer(adresse: str, eigenes_netz: bool = False) -> anbieterdienst.Vorschlag | None:
+    """``eigenes_netz``: Die Suche darf ins LAN und ins VPN, nur fuer den Betreiber (wie ``postfachnetz``)."""
+    return anbieterdienst.vorschlagen(adresse, eigenes_netz)
 
 
 def app_passwort_wo(adresse: str) -> str:

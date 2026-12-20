@@ -366,14 +366,17 @@ class NurAdresse(BaseModel):
 
 
 @router.post("/vorschlag", response_model=VorschlagAntwort)
-def vorschlag(eingabe: NurAdresse, _: AngemeldeterBenutzer) -> VorschlagAntwort:
+def vorschlag(eingabe: NurAdresse, person: AngemeldeterBenutzer) -> VorschlagAntwort:
     """Serverdaten zur Adresse suchen — Autoconfig zuerst, Tabelle danach.
 
     Findet nichts etwas, ist das **kein Fehler**: Dann trägt man sie von Hand
     ein, und das ist der Hauptweg. Jedes IMAP-Postfach muss ohne Vorwissen von
     nexmail funktionieren.
+
+    ⚠️ **Ins eigene Netz sucht nur der Betreiber**, wie beim Verbindungstest (``services/anbieter._darf``). Für einen
+    gewöhnlichen Benutzer sieht eine Domäne im eigenen Netz aus wie eine ohne Angaben.
     """
-    gefunden = kontendienst.vorschlag_fuer(eingabe.adresse.strip())
+    gefunden = kontendienst.vorschlag_fuer(eingabe.adresse.strip(), eigenes_netz=person.ist_betreiber)
     if gefunden is None:
         return VorschlagAntwort(gefunden=False)
 

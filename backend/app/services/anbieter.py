@@ -25,13 +25,14 @@ in beiden Faellen dieselbe wie bei einem Tippfehler.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass
 from xml.etree import ElementTree
 
 import httpx
 
-from . import netzfreigabe
 from .bildvermittler import Abgelehnt, adresse_pruefen
 
 logger = logging.getLogger("nexmail.anbieter")
@@ -67,6 +68,23 @@ class Vorschlag:
     #: Braucht dieser Anbieter zwingend ein app-spezifisches Passwort?
     app_passwort_noetig: bool = False
     app_passwort_wo: str = ""
+
+
+@dataclass
+class _Suche:
+    """Was eine laufende Suche ueber das eigene Netz weiss (``autoconfig`` legt sie an, ``_holen`` liest sie)."""
+
+    #: Darf diese Suche ins eigene Netz (LAN, VPN)? Nur fuer den Betreiber, wie beim Verbindungstest.
+    eigenes_netz: bool = False
+    #: Zeigte eine der Adressen der Domaene selbst ins eigene Netz? Dann wird Mozilla nicht gefragt.
+    innen: bool = False
+
+
+#: ⚠️ Eine ContextVar statt eines Parameters: Die Tests ersetzen ``_holen`` mit ``lambda url: …``.
+_SUCHE: ContextVar[_Suche | None] = ContextVar("anbieter_suche", default=None)
+
+#: Zeichen, die in einem Domaenennamen nichts verloren haben, in einer Adresse aber Port, Pfad oder Abfrage setzen.
+_KEIN_NAME = frozenset("/\\:?#[]@% \t\r\n")
 
 
 def domaene_von(adresse: str) -> str:
@@ -168,10 +186,11 @@ def _holen(adresse_url: str) -> bytes | None:
     ``127.0.0.1`` oder ``169.254.169.254`` um, und nexmails Server fragte dort
     nach. Weiterleitungen werden deshalb von Hand verfolgt, jede geprueft.
     """
+    suche = _SUCHE.get() or _Suche()
     ziel = adresse_url
     with _klient() as klient:
-        for _ in range(MAX_SPRUENGE + 1):
-            if not _darf(ziel):
+        for sprung in range(MAX_SPRUENGE + 1):
+            if not _darf(ziel, suche, merken=sprung == 0):
                 return None
             try:
                 antwort = klient.get(ziel)
@@ -203,15 +222,26 @@ def _klient() -> httpx.Client:
     )
 
 
-def _darf(url: str) -> bool:
-    """Wie ``caldav._pruefen``: nur ``http(s)`` und nichts im eigenen Netz, ausser der Betreiber gibt es frei
-    (dann LAN und VPN, nie der eigene Rechner oder ``169.254.…``)."""
+def _darf(url: str, suche: _Suche, merken: bool) -> bool:
+    """Der Riegel des Bildvermittlers: nur ``http(s)`` und nichts im eigenen Netz, ausser die Suche des Betreibers
+    (dann LAN und VPN, nie der eigene Rechner oder ``169.254.…``).
+
+    ⚠️ **Dieselbe Regel wie beim Verbindungstest, nicht der Schalter fuer Kalender** (20.12.2026). Bis dahin oeffnete
+    ``netzfreigabe`` die Suche fuer jeden angemeldeten Benutzer, und dem Betreiber blieb sie ohne den Schalter zu. Der
+    Betreiber verwaltet das Netz selbst (``postfachnetz.py``); ein gewoehnlicher Benutzer loest keinen Abruf ins
+    eigene Netz aus und bekommt dieselbe Antwort wie bei einer Domaene ohne Angaben. ``merken``: nur die erste Adresse
+    eines Abrufs sagt etwas ueber die Domaene, eine Weiterleitung waehlt der fremde Server.
+    """
     try:
         adresse_pruefen(url)
         return True
     except Abgelehnt as f:
-        if str(f) != "bild_adresse_im_eigenen_netz" or not netzfreigabe.erlaubt_jetzt():
+        if str(f) != "bild_adresse_im_eigenen_netz":
             return False
+    if merken:
+        suche.innen = True
+    if not suche.eigenes_netz:
+        return False
     try:
         adresse_pruefen(url, eigenes_netz=True)
         return True
@@ -219,11 +249,33 @@ def _darf(url: str) -> bool:
         return False
 
 
-def autoconfig(adresse: str) -> Vorschlag | None:
-    """Die drei Quellen der Reihe nach abfragen."""
+def _ist_ip(domaene: str) -> bool:
+    try:
+        ipaddress.ip_address(domaene)
+    except ValueError:
+        return False
+    return True
+
+
+def autoconfig(adresse: str, eigenes_netz: bool = False) -> Vorschlag | None:
+    """Die drei Quellen der Reihe nach abfragen. ``eigenes_netz`` nur fuer den Betreiber (siehe ``_darf``).
+
+    ⚠️ **Der Name einer Domaene, die innen liegt, geht nicht an Mozilla** (20.12.2026), auch nicht beim Betreiber,
+    und eine IP-Adresse an Stelle der Domaene ebenso wenig: Sonst stuende der Name eines inneren Rechners in einem
+    fremden Protokoll, und Mozillas Verzeichnis kennt ohnehin nur Anbieter im Internet.
+    """
     domaene = domaene_von(adresse)
-    if not domaene or "." not in domaene:
+    if not domaene or "." not in domaene or not _KEIN_NAME.isdisjoint(domaene):
         return None
+    suche = _Suche(eigenes_netz=eigenes_netz)
+    marke = _SUCHE.set(suche)
+    try:
+        return _quellen_fragen(adresse, domaene, suche)
+    finally:
+        _SUCHE.reset(marke)
+
+
+def _quellen_fragen(adresse: str, domaene: str, suche: _Suche) -> Vorschlag | None:
 
     quellen = [
         f"https://autoconfig.{domaene}/mail/config-v1.1.xml?emailaddress={adresse}",
@@ -232,6 +284,8 @@ def autoconfig(adresse: str) -> Vorschlag | None:
     ]
 
     for url in quellen:
+        if "thunderbird.net" in url and (suche.innen or _ist_ip(domaene)):
+            continue
         roh = _holen(url)
         if roh is None:
             continue
@@ -315,9 +369,9 @@ def aus_tabelle(adresse: str) -> Vorschlag | None:
     return None
 
 
-def vorschlagen(adresse: str) -> Vorschlag | None:
-    """Autoconfig zuerst, Tabelle danach. Nichts davon ist Pflicht."""
-    gefunden = autoconfig(adresse)
+def vorschlagen(adresse: str, eigenes_netz: bool = False) -> Vorschlag | None:
+    """Autoconfig zuerst, Tabelle danach. Nichts davon ist Pflicht. ``eigenes_netz`` nur fuer den Betreiber."""
+    gefunden = autoconfig(adresse, eigenes_netz)
     if gefunden is not None:
         # Die Tabelle weiss zusaetzlich, ob ein app-spezifisches Passwort
         # noetig ist - das steht in keinem Autoconfig-Dokument, kostet den
