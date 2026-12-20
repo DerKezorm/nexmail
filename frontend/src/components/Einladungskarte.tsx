@@ -249,7 +249,10 @@ export function Einladungskarte({ nachrichtId, einladung, aufAntwort }: Props) {
       {/* ⚠️ **Der Satz, der die Erwartung geradezieht.** Ohne ihn hält man
           eine Zusage für einen Eintrag im Kalender. Mit nextime stimmt er
           nicht mehr: Dann steht da, wo der Termin liegt oder hinkommt. */}
-      {!lage && <p className="mb-0 pl-7 text-[11px] text-fg-4">{t('termin.kein_kalender')}</p>}
+      {/* Bei einer Absage gibt es nichts zuzusagen; der Satz gehört nicht dazu. */}
+      {!lage && !einladung.abgesagt && (
+        <p className="mb-0 pl-7 text-[11px] text-fg-4">{t('termin.kein_kalender')}</p>
+      )}
       {lage?.fehler && (
         <p className="mb-0 flex items-start gap-1.5 pl-7 text-[12px] text-warning">
           <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
