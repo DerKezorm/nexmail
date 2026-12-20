@@ -169,6 +169,26 @@ def test_der_verbindungstest_spricht_die_sprache_der_oberflaeche(klient, monkeyp
     assert erwartet in daten["smtp"]["text"], daten
 
 
+@pytest.mark.parametrize("sprache,erwartet", [("en", "does not answer on port 993"), ("de", "antwortet auf Port 993 nicht")])
+def test_die_frist_spricht_die_sprache_der_oberflaeche(klient, monkeypatch, sprache, erwartet):
+    """Wie Issue #27, nur für den Teil, der die Frist reißt: Der Satz kam bis zum 20.12.2026 fest auf Deutsch."""
+    from conftest import einrichten
+    from test_konten import _eingabe
+
+    einrichten(klient)
+    monkeypatch.setattr(konten, "PRUEF_ZEITGRENZE", 0.5)
+
+    def haengt(*_a, **_k):
+        time.sleep(3)
+        raise imapdienst.Verbindungsfehler(imapdienst.Fehlerart.KEINE_ANTWORT, "zu spät")
+
+    monkeypatch.setattr(imapdienst, "verbinden", haengt)
+    monkeypatch.setattr(imapdienst, "smtp_pruefen", lambda *a, **k: None)
+    antwort = klient.post("/api/konten/pruefen", json=_eingabe(), headers={"X-Nex-Sprache": sprache})
+    assert antwort.status_code == 200, antwort.text
+    assert erwartet in antwort.json()["imap"]["text"], antwort.json()
+
+
 def test_ein_haengender_posteingang_haelt_den_postausgang_nicht_auf(monkeypatch):
     """Beide Teile laufen nebeneinander: Der Postausgang wird gemeldet, wie er ist."""
     monkeypatch.setattr(konten, "PRUEF_ZEITGRENZE", 0.5)

@@ -455,8 +455,9 @@ def _zu_langsam(server: str, port: int) -> Teilbefund:
     return Teilbefund(
         ok=False,
         art=imapdienst.Fehlerart.KEINE_ANTWORT,
-        text=f"„{server}“ antwortet auf Port {port} nicht. Blockiert eine "
-        "Firewall, oder ist der Port ein anderer?",
+        # Der Satz aus ``imap.SAETZE`` in der Sprache der Anfrage; bis zum
+        # 20.12.2026 stand er hier fest auf Deutsch (wie Issue #27).
+        text=imapdienst.satz("keine_antwort", server=server, port=port),
     )
 
 
