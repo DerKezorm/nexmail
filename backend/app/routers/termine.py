@@ -139,7 +139,9 @@ class NextimeLage(BaseModel):
 
 
 class AntwortEingabe(BaseModel):
-    antwort: str
+    #: ``zusage``, ``vorbehalt`` oder ``absage`` (``services.kalender.ANTWORTEN``); alles andere ist 400
+    #: ``termin_antwort_unbekannt``. Bewusst kein ``Literal``: das machte daraus ein 422, und die App kennt das 400.
+    antwort: str = Field(description="One of: zusage (accept), vorbehalt (tentative), absage (decline).")
     #: Mit nextime: in welchen Kalender die Zusage den Termin legt
     #: (``nt:<id>`` oder ein eigener). Leer heißt: nur antworten.
     kalender_id: str = ""
