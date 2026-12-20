@@ -795,7 +795,7 @@ class GelieheneVerbindung:
     * ``shutdown()``: kappt und gibt sie auf.
     """
 
-    def __init__(self, klient, konto_id, merkmal, aufgebaut, warm_bis, seit, aufbauen) -> None:
+    def __init__(self, klient, konto_id, merkmal, aufgebaut, warm_bis, seit, aufbauen, gewaehlt=None) -> None:
         d = self.__dict__
         d["_leih_klient"] = klient
         d["_leih_konto"] = konto_id
@@ -808,6 +808,8 @@ class GelieheneVerbindung:
         d["_leih_ungeprueft"] = seit is not None
         d["_leih_kaputt"] = False
         d["_leih_zu"] = False
+        #: Der Ordner, den diese Leitung gerade gewählt hat (nur, was über die Hülle lief).
+        d["_leih_gewaehlt"] = gewaehlt
 
     # -- Durchreichen ------------------------------------------------------ #
 
@@ -834,10 +836,34 @@ class GelieheneVerbindung:
         return f"<GelieheneVerbindung {self._leih_konto} {self._leih_klient!r}>"
 
     def _leih_befehl(self, name, args, kwargs):
+        if name in ("delete_folder", "rename_folder") and args and self._leih_gewaehlt == args[0]:
+            # ⚠️ **Eine frische Verbindung hätte nichts gewählt**; eine geparkte
+            # trägt den Ordner der Handlung davor. Den gewählten Ordner zu
+            # löschen oder umzubenennen weisen manche Server ab. Abwählen ohne
+            # ``CLOSE`` (das löschte alles mit ``\Deleted``): ``UNSELECT``, sonst
+            # den Posteingang nur lesend wählen.
+            self._leih_abwaehlen()
+        if name in ("select_folder", "unselect_folder", "close_folder"):
+            self._leih_gewaehlt = None
         if self._leih_ungeprueft:
             self._leih_ungeprueft = False
-            return self._leih_erster_befehl(name, args, kwargs)
-        return self._leih_durch(name, args, kwargs)
+            ergebnis = self._leih_erster_befehl(name, args, kwargs)
+        else:
+            ergebnis = self._leih_durch(name, args, kwargs)
+        if name == "select_folder":
+            self._leih_gewaehlt = args[0] if args else kwargs.get("folder")
+        return ergebnis
+
+    def _leih_abwaehlen(self) -> None:
+        kann = False
+        try:
+            kann = bool(self._leih_befehl("has_capability", ("UNSELECT",), {}))
+        except Exception:  # noqa: BLE001
+            kann = False
+        if kann:
+            self._leih_befehl("unselect_folder", (), {})
+        else:
+            self._leih_befehl("select_folder", ("INBOX",), {"readonly": True})
 
     def _leih_durch(self, name, args, kwargs):
         try:
@@ -889,6 +915,7 @@ class GelieheneVerbindung:
         wegwerfen(alt)
         # Eine Verbindungsfehler-Ausnahme geht hinaus wie bei einem frischen Aufbau.
         self._leih_klient = self._leih_aufbauen()
+        self._leih_gewaehlt = None
         self._leih_kaputt = False
         self._leih_aufgebaut = abgleich.HALTER.uhr()
 
@@ -927,6 +954,7 @@ class GelieheneVerbindung:
                 aufgebaut=self._leih_aufgebaut,
                 warm_bis=warm_bis,
                 seit=jetzt,
+                gewaehlt=self._leih_gewaehlt,
             ),
         )
         return None
@@ -987,7 +1015,8 @@ def fuer_konto(db, konto, app_passwort_wo: str = ""):
             merker.append(eintrag.klient)
         logger.debug("Reusing the parked IMAP connection (parked %.1f s).", halter.uhr() - eintrag.seit)
         return GelieheneVerbindung(
-            eintrag.klient, konto.id, merkmal, eintrag.aufgebaut, eintrag.warm_bis, eintrag.seit, aufbauen
+            eintrag.klient, konto.id, merkmal, eintrag.aufgebaut, eintrag.warm_bis, eintrag.seit, aufbauen,
+            eintrag.gewaehlt,
         )
     klient = aufbauen()
     return GelieheneVerbindung(klient, konto.id, merkmal, halter.uhr(), None, None, aufbauen)

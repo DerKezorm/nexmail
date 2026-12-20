@@ -219,6 +219,8 @@ class Geparkt:
     warm_bis: float
     #: Seit wann sie hier liegt.
     seit: float
+    #: Welchen Ordner sie gewählt hat (``None``: keinen, oder unbekannt).
+    gewaehlt: str | None = None
 
 
 #: ⚠️ **Höchstalter einer geparkten Verbindung, gezählt ab dem Aufbau.** Wer

@@ -120,6 +120,15 @@ class Leitung:
         self._befehl("APPEND")
         return b"OK"
 
+    def has_capability(self, name):
+        return name == "UNSELECT"
+
+    def unselect_folder(self):
+        self._befehl("UNSELECT")
+
+    def delete_folder(self, pfad):  # noqa: ARG002
+        self._befehl("DELETE")
+
     def nein(self):
         """Eine Absage des Servers: Die Antwort kam vollständig, die Leitung ist heil."""
         self._befehl("NEIN")
@@ -796,3 +805,22 @@ def test_zwei_klicks_ueber_die_route_eine_anmeldung(klient, db, konto, warm, uhr
     assert len(aufbauten) == 1
     assert abmeldungen == []
     assert konto.id in abgleich.HALTER.geparkt()
+
+
+def test_den_gewaehlten_ordner_loeschen_waehlt_ihn_erst_ab(db, konto, warm, zaehler, mensch, uhr):
+    """Eine frische Verbindung hätte nichts gewählt; die geparkte trägt den Ordner der Handlung davor."""
+    with abgleich.HALTER.schloss(konto.id):
+        klient = imapdienst.fuer_konto(db, konto)
+        try:
+            klient.select_folder("Alt", readonly=False)
+        finally:
+            klient.logout()
+    uhr.weiter(0.3)
+    with abgleich.HALTER.schloss(konto.id):
+        klient = imapdienst.fuer_konto(db, konto)
+        try:
+            klient.delete_folder("Alt")
+            klient.delete_folder("Anderer")
+        finally:
+            klient.logout()
+    assert [b for _, b in zaehler.befehle] == ["SELECT", "UNSELECT", "DELETE", "DELETE"]
