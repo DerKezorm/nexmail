@@ -905,6 +905,13 @@ def _aus_fetch(db: Session, konto: Konto, ordner: Ordner, uid: int, felder: dict
                     + "@"
                     + eintrag.host.decode(errors="replace")
                 ).lower()
+            # ⚠️ **Gruppenmarken sind keine Empfänger** (20.12.2026): Aus
+            # ``To: undisclosed-recipients:;`` macht der Umschlag eine Anfangs-
+            # und eine Endmarke ohne Wirt (RFC 3501), hier also zwei Einträge
+            # ohne Name und Adresse. Die gehören nicht in die Liste, die
+            # ``/api/app/1``, ``/api/v1``, MCP und „Allen antworten“ lesen.
+            if not name and not adresse:
+                continue
             raus.append(mime.Person(name=name, adresse=adresse))
         return raus
 

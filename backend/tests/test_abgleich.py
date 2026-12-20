@@ -1709,3 +1709,48 @@ def test_ein_gescheiterter_ordner_nennt_ordner_und_verbindungsdauer(db, konto, m
         verbindung_s = re.search(r"open for (\d+) s", zeile).group(1)
         assert ordner_s == verbindung_s, zeile
         assert zeile.endswith("socket error: EOF")
+
+
+def test_leere_gruppen_aus_dem_umschlag_werden_nicht_gespeichert(db, konto):
+    """``To: undisclosed-recipients:;`` (20.12.2026): Der Umschlag des Servers
+    bringt eine Gruppe als Anfangs- und Endmarke ohne Adresse (RFC 3501:
+    Wirt NIL). Gespeichert wurden daraus zwei leere Empfänger. Die Anzeige
+    filterte sie, ``/api/app/1``, ``/api/v1``, MCP und „Allen antworten“
+    bekamen sie aber mit. Eine Gruppe mit Mitgliedern behält die Mitglieder."""
+    import json
+
+    from imapclient.response_types import Address
+
+    class Server(FalscherServer):
+        def fetch(self, uids, felder):
+            antwort = super().fetch(uids, felder)
+            for zeile in antwort.values():
+                umschlag = zeile.get(b"ENVELOPE")
+                if umschlag is None:
+                    continue
+                umschlag.to = [
+                    Address(None, None, b"undisclosed-recipients", None),
+                    Address(None, None, None, None),
+                ]
+                umschlag.cc = [
+                    Address(None, None, b"Team", None),
+                    Address(b"Ben", None, b"ben", b"example.org"),
+                    Address(None, None, None, None),
+                    Address(None, None, b"carla", b"example.net"),
+                ]
+            return antwort
+
+    server = Server()
+    server.anlegen("INBOX")
+    server.einwerfen("INBOX", 1, "An niemanden")
+    posteingang = next(o for o in konto.ordner if o.rolle == "posteingang")
+    abgleich.ordner_abgleichen(server, db, konto, posteingang)
+
+    zeile = db.query(Nachricht).one()
+    assert json.loads(zeile.an_json) == []
+    assert json.loads(zeile.kopie_json) == [
+        {"n": "Ben", "a": "ben@example.org"},
+        {"n": "", "a": "carla@example.net"},
+    ]
+    # Der Absender bleibt, wie er war.
+    assert zeile.von_adresse == "anja@example.org"
