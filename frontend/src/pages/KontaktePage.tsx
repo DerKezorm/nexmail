@@ -1242,8 +1242,10 @@ function Formular({
           nummernSetzen(zeileHinzufuegen(felder.nummern, neueNummer(felder.nummern))),
         )}
         {felder.nummern.length === 0 && <p className="text-[13px] text-fg-4">{t('kontakte.keine_nummer')}</p>}
+        {/* Schmal: Art, Stern und Kreuz in einer Zeile, die Nummer darunter über die ganze Breite. Die Nummer steht
+            im Code vor Stern und Kreuz; ohne `grid-flow-row-dense` rutschten beide in eine eigene dritte Zeile. */}
         {felder.nummern.map((n, i) => (
-          <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 sm:grid-cols-[128px_minmax(0,1fr)_auto_auto]">
+          <div key={i} className="grid grid-flow-row-dense grid-cols-[minmax(0,1fr)_auto_auto] gap-2 sm:grid-cols-[128px_minmax(0,1fr)_auto_auto]">
             {artWahl(n, NUMMER_ARTEN, (wert) => nummernSetzen(felder.nummern.map((x, j) => (j === i ? artSetzen(x, wert) : x))))}
             <input
               aria-label={t('kontakte.telefon')}
@@ -1267,7 +1269,7 @@ function Formular({
         )}
         {felder.adressen.length === 0 && <p className="text-[13px] text-fg-4">{t('kontakte.keine_adresse')}</p>}
         {felder.adressen.map((a, i) => (
-          <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 sm:grid-cols-[128px_minmax(0,1fr)_auto_auto]">
+          <div key={i} className="grid grid-flow-row-dense grid-cols-[minmax(0,1fr)_auto_auto] gap-2 sm:grid-cols-[128px_minmax(0,1fr)_auto_auto]">
             {artWahl(a, ADRESSE_ARTEN, (wert) => adressenSetzen(felder.adressen.map((x, j) => (j === i ? artSetzen(x, wert) : x))))}
             <input
               aria-label={t('kontakte.adresse')}
@@ -1294,7 +1296,7 @@ function Formular({
           const aendern = (teil: Partial<Anschrift>) =>
             anschriftenSetzen(felder.anschriften.map((x, j) => (j === i ? { ...x, ...teil } : x)))
           return (
-            <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-2 sm:grid-cols-[128px_minmax(0,1fr)_auto_auto]">
+            <div key={i} className="grid grid-flow-row-dense grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-2 sm:grid-cols-[128px_minmax(0,1fr)_auto_auto]">
               {artWahl(a, ANSCHRIFT_ARTEN, (wert) => anschriftenSetzen(felder.anschriften.map((x, j) => (j === i ? artSetzen(x, wert) : x))))}
               <div className="col-span-3 flex flex-col gap-2 sm:col-span-1">
                 <input aria-label={t('kontakte.strasse')} placeholder={t('kontakte.strasse')} autoComplete="street-address" value={a.strasse} onChange={(e) => aendern({ strasse: e.target.value })} className={feldKlasse} />
