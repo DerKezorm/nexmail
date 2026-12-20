@@ -313,6 +313,21 @@ def test_eine_aufgabe_abhaken_und_wieder_oeffnen(app):
     assert all(t["mailbox_id"] == app.postfach["owner"] for t in listed)
 
 
+def test_zweites_abhaken_behaelt_die_zeit_des_ersten(app):
+    """Wer eine erledigte Aufgabe noch einmal abhakt, ändert nichts: Die Zeit bleibt die des ersten Hakens."""
+    geheim = _schluessel(app, "write")
+    erst = call(app, geheim, "complete_task", {"task_id": app.aufgabe})["structuredContent"]
+    with SessionLocal() as db:
+        zeile = db.get(Aufgabe, app.aufgabe)
+        zeile.erledigt = zeile.erledigt.replace(year=2020)
+        db.commit()
+        alt = db.get(Aufgabe, app.aufgabe).erledigt
+    noch = call(app, geheim, "complete_task", {"task_id": app.aufgabe})["structuredContent"]
+    assert erst["done"] is True and noch["done"] is True
+    with SessionLocal() as db:
+        assert db.get(Aufgabe, app.aufgabe).erledigt == alt
+    assert noch["completed_at"].startswith("2020-")
+
 # --- Log, Sperre, Schalter ---------------------------------------------------------------------------------------------
 
 

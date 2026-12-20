@@ -472,6 +472,21 @@ def test_der_empfaenger_hakt_ueber_die_api_ab_ohne_echo(klient, verbunden, welt,
     assert empfaenger.rumpfe("task.reopened") == []
 
 
+def test_zweites_complete_behaelt_die_alte_zeit(klient, verbunden, welt, empfaenger, db):  # noqa: F811
+    """„Schon erledigt bleibt erledigt, mit der alten Zeit“: ein zweites ``complete`` setzt ``completed_at`` nicht neu."""
+    konto_id, _, ids = welt
+    aid = _anlegen(klient, ids[0], _ziel(verbunden)).json()["aufgabe"]["id"]
+    kopf = _schluessel(klient, konto_id)
+    assert klient.post(f"/api/v1/tasks/{aid}/complete", headers=kopf).status_code == 200
+    zeile = db.get(Aufgabe, aid)
+    zeile.erledigt = zeile.erledigt.replace(year=2020)
+    db.commit()
+    alt = klient.get("/api/aufgaben").json()[0]["erledigt"]
+    noch = klient.post(f"/api/v1/tasks/{aid}/complete", headers=kopf)
+    assert noch.status_code == 200 and noch.json()["done"] is True
+    assert noch.json()["completed_at"].startswith("2020-")
+    assert klient.get("/api/aufgaben").json()[0]["erledigt"] == alt
+
 def test_ein_schluessel_ohne_aufgaben_darf_nicht_abhaken(klient, verbunden, welt):  # noqa: F811
     konto_id, _, ids = welt
     aid = _anlegen(klient, ids[0], _ziel(verbunden)).json()["aufgabe"]["id"]

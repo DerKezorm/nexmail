@@ -198,7 +198,12 @@ def eine(db: Session, benutzer: Benutzer, aufgabe_id: int) -> Aufgabe:
 
 def abhaken(db: Session, benutzer: Benutzer, aufgabe_id: int, erledigt: bool) -> Aufgabe:
     aufgabe = eine(db, benutzer, aufgabe_id)
-    aufgabe.erledigt = _jetzt() if erledigt else None
+    # ⚠️ **Schon erledigt bleibt erledigt, mit der alten Zeit** (20.12.2026): Ein zweiter Haken (``/api/v1``, MCP,
+    # ein Doppelklick) setzte die Zeit neu, und ein Webhook-Empfänger sah eine erledigte Aufgabe wandern.
+    if not erledigt:
+        aufgabe.erledigt = None
+    elif aufgabe.erledigt is None:
+        aufgabe.erledigt = _jetzt()
     db.commit()
     return aufgabe
 
