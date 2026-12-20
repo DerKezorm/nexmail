@@ -107,12 +107,12 @@ class WartenFehler(Meldung):
 class NachrichtWeg(Exception):
     """Die Zeile der Mail ist fort, während auf Schloss oder Mailserver gewartet wurde.
 
-    ⚠️ **B-002 (Live-Protokoll seit 14.12.2026).** Wer den Text holt, wartet:
-    auf das Schloss des Postfachs, auf den Faden, auf den Mailserver. In der
-    Zeit kann der Abgleich die Mail entfernen oder ein anderer Griff sie
-    löschen. Danach warf ``db.refresh`` „Could not refresh instance" und das
-    Festschreiben ``StaleDataError``, beides als 500. Für den, der fragt, ist
-    das „gibt es nicht", und so antworten die Routen auch (404).
+    ⚠️ **B-002 (Live-Protokoll seit 14.12.2026).** Wer den Text holt, markiert,
+    verschiebt oder löscht, wartet: auf das Schloss des Postfachs, auf den
+    Faden, auf den Mailserver. In der Zeit kann der Abgleich die Mail entfernen
+    oder ein anderer Griff sie löschen. Danach warf ``db.refresh`` „Could not
+    refresh instance" und das Festschreiben ``StaleDataError``, beides als 500.
+    Für den, der fragt, ist das „gibt es nicht": 404 (``main._nachricht_weg``).
     """
 
 
