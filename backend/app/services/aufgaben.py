@@ -64,8 +64,13 @@ UNTERWEGS_HOECHSTENS = 60.0
 
 def unterwegs(benutzer_id: str, message_ids: list[str]) -> None:
     """Diese Mails verschiebt nexmail gerade (vor dem Entfernen der Zeilen aufrufen)."""
-    frist = time.monotonic() + UNTERWEGS_HOECHSTENS
+    jetzt = time.monotonic()
+    frist = jetzt + UNTERWEGS_HOECHSTENS
     with _UNTERWEGS_SCHLOSS:
+        # ⚠️ Erst ausfegen: Scheitert ein Zug zwischen hier und dem Nachziehen, ruft niemand ``angekommen``, und eine
+        # Mail ohne Aufgabe liest ihren Eintrag nie. So trägt der Merker nie mehr als die Züge der letzten Frist.
+        for schluessel in [s for s, f in _UNTERWEGS.items() if f < jetzt]:
+            del _UNTERWEGS[schluessel]
         for mid in message_ids:
             if mid:
                 _UNTERWEGS[(benutzer_id, mid)] = frist

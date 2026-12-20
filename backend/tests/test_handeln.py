@@ -1047,3 +1047,19 @@ def test_aufraeumen_eines_ordners_der_beim_warten_verschwand_bleibt_still(
     ordner_weg_beim_warten.append(papierkorb.id)
 
     assert handeln.alte_entfernen(db, papierkorb, utcnow()) == 0
+
+
+
+def test_jeder_neue_zug_fegt_abgelaufene_eintraege_aus(monkeypatch):
+    """Ein Eintrag, den nie jemand liest (Mail ohne Aufgabe, Zug gescheitert), bleibt nicht bis zum Neustart."""
+    from app.services import aufgaben
+
+    monkeypatch.setattr(aufgaben, "_UNTERWEGS", {})
+    jetzt = aufgaben.time.monotonic()
+    monkeypatch.setattr(aufgaben.time, "monotonic", lambda: jetzt)
+    aufgaben.unterwegs("person-a", ["<alt@x.test>"])
+
+    monkeypatch.setattr(aufgaben.time, "monotonic", lambda: jetzt + aufgaben.UNTERWEGS_HOECHSTENS + 1)
+    aufgaben.unterwegs("person-b", ["<neu@x.test>"])
+
+    assert set(aufgaben._UNTERWEGS) == {("person-b", "<neu@x.test>")}  # noqa: SLF001
