@@ -826,7 +826,11 @@ export function AufgabenPage({ rahmen, konten, aufMail, aufAenderung }: Props) {
                         keine Frist. Die schmale Breite schneidet den
                         Platzhalter weg; der eingebaute Kalenderknopf bleibt
                         anklickbar. Ein zweites Symbol daneben wäre eins zu
-                        viel: Der Browser bringt seines mit. */}
+                        viel: Der Browser bringt seines mit.
+                        ⚠️ Das Wegschneiden allein ließ ein Bruchstück des
+                        Platzhalters stehen („c“ vor dem Symbol). Ohne Datum
+                        ist das Textfeld deshalb ganz ausgeblendet, nur der
+                        Kalenderknopf bleibt. */}
                     <label
                       className="flex items-center"
                       title={t('aufgaben.faellig')}
@@ -847,7 +851,7 @@ export function AufgabenPage({ rahmen, konten, aufMail, aufAenderung }: Props) {
                         className={
                           'rounded-sm border border-transparent bg-transparent py-0.5 ' +
                           'text-[11px] hover:border-line ' +
-                          (faellig ? 'w-[6.5rem] px-1 ' : 'w-[1.4rem] px-0 ') +
+                          (faellig ? 'w-[6.5rem] px-1 ' : 'w-[1.4rem] px-0 [&::-webkit-datetime-edit]:hidden ') +
                           (ueberfaellig ? 'text-danger' : 'text-fg-4')
                         }
                       />

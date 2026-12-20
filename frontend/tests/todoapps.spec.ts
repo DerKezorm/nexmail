@@ -211,6 +211,14 @@ test('Die Liste zeigt Todoist-Aufgaben mit Link und ohne Datumsfeld', async ({ p
 
   const eigene = page.locator('li').filter({ hasText: 'Selbst' })
   await expect(eigene.getByLabel('Fällig am')).toBeVisible()
+  // Ohne Datum nur der Kalenderknopf, kein Bruchstück des Platzhalters: Mit
+  // durchsichtiger Schrift sieht das Feld genauso aus wie ohne.
+  const datum = eigene.getByLabel('Fällig am')
+  const wieEs = await datum.screenshot()
+  await datum.evaluate((feld) => { (feld as HTMLElement).style.color = 'transparent' })
+  const ohneSchrift = await datum.screenshot()
+  await datum.evaluate((feld) => { (feld as HTMLElement).style.color = '' })
+  expect(wieEs.equals(ohneSchrift)).toBe(true)
   await expect.poll(() => abgleiche.length).toBeGreaterThan(0)
   await keineRohenSchluessel(page)
   await page.screenshot({ path: 'test-results/todoapps-liste.png' })
