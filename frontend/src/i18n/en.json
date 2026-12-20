@@ -2001,6 +2001,7 @@
     "ziel_unvollstaendig": "Not everything arrived at the target mailbox. Nothing was deleted; the messages are untouched in the source folder.",
     "zip_zu_viele": "The folder holds {{anzahl}} messages; a ZIP takes at most {{max}}. Use mbox instead: it streams and has no limit.",
     "zu_viele_versuche": "Too many attempts. Please wait and try again.",
+    "zu_oft_in_der_stunde": "That was too often in the last hour. Try again in {{minuten}} min.",
     "zwei_faktor_schon_an": "The second factor is already on.",
     "zweiter_faktor_noetig": "The second factor is still missing.",
     "oidc_account": "This account signs in through a provider. The provider checks the second factor.",

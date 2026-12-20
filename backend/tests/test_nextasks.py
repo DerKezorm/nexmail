@@ -23,6 +23,7 @@ from app.models import Aufgabe, Aufgabenverbindung, Nachricht
 from app.services import aufgabenziele, netzfreigabe, nextasks
 from conftest import anmelden, zweiten_benutzer_anlegen
 from test_aufgaben import ohne_netz, welt  # noqa: F401
+from test_kidienst import stundengrenze  # noqa: F401
 
 #: Bewusst kein echt aussehendes Token: Die Scanner vor dem Push sollen hier
 #: nicht anschlagen.
@@ -489,9 +490,16 @@ def test_ohne_transport_wird_jede_anfrage_geprueft(klient, welt, monkeypatch):  
     assert fehler.value.kennung == "nextasks_adresse_im_eigenen_netz"
 
 
-def test_die_bremse_haelt_viele_versuche_auf(klient, welt, fern):  # noqa: F811
-    codes = [_verbinden(klient).status_code for _ in range(12)]
-    assert 429 in codes
+def test_die_bremse_haelt_viele_versuche_auf(klient, welt, fern, stundengrenze):  # noqa: F811
+    stundengrenze(fremd=4)
+    antworten = [_verbinden(klient) for _ in range(5)]
+    assert 429 not in [a.status_code for a in antworten[:4]]
+    assert (antworten[4].status_code, antworten[4].json()["detail"]) == (429, "zu_oft_in_der_stunde")
+
+
+def test_wiederholtes_speichern_sperrt_nicht(klient, welt, fern):  # noqa: F811
+    """Jeder Aufruf geht hinaus und zählt, aber nicht wie ein falsches Passwort: zwölf hintereinander gehen."""
+    assert 429 not in [_verbinden(klient).status_code for _ in range(12)]
 
 
 def test_ein_neues_token_haelt_die_aufgaben_an_der_verbindung(klient, verbunden, welt, fern, db):  # noqa: F811

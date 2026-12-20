@@ -2001,6 +2001,7 @@
     "ziel_unvollstaendig": "Beim Zielpostfach ist nicht alles angekommen. Es wurde nichts gelöscht, die Nachrichten liegen unverändert im Ausgangsordner.",
     "zip_zu_viele": "Der Ordner hat {{anzahl}} Nachrichten; als ZIP gehen höchstens {{max}}. Bitte mbox nehmen, das strömt und hat keine Grenze.",
     "zu_viele_versuche": "Zu viele Versuche. Bitte warten und noch einmal probieren.",
+    "zu_oft_in_der_stunde": "Das war in der letzten Stunde zu oft. Versuch es in {{minuten}} Min. noch einmal.",
     "zwei_faktor_schon_an": "Der zweite Faktor ist schon eingeschaltet.",
     "zweiter_faktor_noetig": "Der zweite Faktor fehlt noch.",
     "oidc_account": "Dieses Konto meldet sich über einen Anbieter an. Den zweiten Faktor prüft der Anbieter.",

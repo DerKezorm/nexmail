@@ -125,8 +125,7 @@ def modelle(
         raise MeldungHttp.aus(
             kidienst.KiFehler("ki_vom_betreiber_gesperrt"), status.HTTP_403_FORBIDDEN
         )
-    wache = anmeldebremse.torwaechter(request, "ki-modelle", person.benutzername)
-    wache.fehlgeschlagen()
+    anmeldebremse.ki_aufruf("ki-modelle", person.benutzername)
 
     # Seit dem Modul ki geht der gespeicherte Schlüssel nur an die gespeicherte Adresse; eine andere getippte Adresse
     # bekommt nur einen mitgetippten.
@@ -175,8 +174,7 @@ def text(
     gelungene Aufruf ist der, der hinausgeht und kostet — er ist das, was
     begrenzt werden soll. Dieselbe Begründung wie beim Modellabruf.
     """
-    wache = anmeldebremse.torwaechter(request, "ki-text", person.benutzername)
-    wache.fehlgeschlagen()
+    anmeldebremse.ki_aufruf("ki-text", person.benutzername)
 
     try:
         raus = kidienst.text_bearbeiten(

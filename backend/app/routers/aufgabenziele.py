@@ -215,7 +215,7 @@ def _bremse(request: Request, person) -> None:
     Adresse kommt aus der Anfrage. Gezaehlt wird jeder Aufruf, nicht nur ein
     gescheiterter, wie bei der Modellliste des KI-Dienstes; begrenzt werden
     soll ja der Aufruf, der hinausgeht."""
-    anmeldebremse.torwaechter(request, "webhook", person.benutzername).fehlgeschlagen()
+    anmeldebremse.fremdaufruf("webhook", person.benutzername)
 
 
 def _einstellung(db, s: aufgabenziele.WebhookStand) -> WebhookEinstellung:
@@ -311,7 +311,7 @@ class NextasksEinstellung(BaseModel):
 def _nextasks_bremse(request: Request, person) -> None:
     """⚠️ **Mit Bremse wie beim Webhook**: Die Adresse kommt aus der Anfrage,
     und jeder Aufruf geht hinaus."""
-    anmeldebremse.torwaechter(request, "nextasks", person.benutzername).fehlgeschlagen()
+    anmeldebremse.fremdaufruf("nextasks", person.benutzername)
 
 
 @router.post("/nextasks", response_model=Verbindung, status_code=status.HTTP_201_CREATED)

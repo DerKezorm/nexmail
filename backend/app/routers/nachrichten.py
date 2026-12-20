@@ -754,8 +754,7 @@ def abbestellen(
     except abbestelldienst.AbbestellFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_409_CONFLICT) from fehler
     if nachricht.abbestellt_am is None:
-        wache = anmeldebremse.torwaechter(request, "abbestellen", person.benutzername)
-        wache.fehlgeschlagen()
+        anmeldebremse.fremdaufruf("abbestellen", person.benutzername)
         try:
             abbestelldienst.einklick_senden(weg.ziel)
         except abbestelldienst.AbbestellFehler as fehler:
@@ -787,8 +786,7 @@ def _fuer_ki(
 ) -> tuple[Nachricht, str, str]:
     """Mail, Absender und Text für den KI-Dienst, nach allen Prüfungen."""
     nachricht = _meine(db, person, nachricht_id)
-    wache = anmeldebremse.torwaechter(request, "ki-text", person.benutzername)
-    wache.fehlgeschlagen()
+    anmeldebremse.ki_aufruf("ki-text", person.benutzername)
     if not kidienst.fremde_post_fuer(db, person):
         raise MeldungHttp.aus(
             kidienst.KiFehler("ki_nicht_eingeschaltet"), status.HTTP_400_BAD_REQUEST

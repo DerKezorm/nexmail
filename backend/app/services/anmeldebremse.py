@@ -35,6 +35,7 @@ import ipaddress
 import logging
 import math
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 from fastapi import HTTPException, Request, status
@@ -209,11 +210,60 @@ def bestaetigen(konto_id: object) -> ModulTuer:
     return ModulTuer("confirm", konto_id)
 
 
+# --- Aufrufe nach draussen: je Stunde ----------------------------------------- #
+#
+# ⚠️ **Eine eigene Grenze, nicht die der Anmeldung** (20.12.2026). Die KI-Aufrufe, der Webhook, nextasks, nextime und
+# das Abmelden mit einem Klick zaehlten an ``torwaechter`` wie falsche Passwoerter: drei frei, dann Wartezeit, nach
+# zehn eine Viertelstunde Sperre. Gezaehlt werden soll dort jeder Aufruf, auch der gelungene (er ist der, der
+# hinausgeht und kostet), aber nicht mit den Zahlen fuer das Raten eines Geheimnisses: Wer fuenfmal hintereinander
+# umformulierte, stand vor „zu viele Versuche“. Hier zaehlt ein gleitendes Fenster je Benutzer und Stunde, die Grenze
+# steht in ``config.py`` (``NEXMAIL_KI_JE_STUNDE``, ``NEXMAIL_FREMDAUFRUFE_JE_STUNDE``).
+
+_STUNDE = 3600.0
+_aufrufe: dict[str, deque[float]] = {}
+
+
+def je_stunde(tuer: str, kennung: str, grenze: int) -> None:
+    """Einen Aufruf zaehlen, oder 429 ``zu_oft_in_der_stunde`` mit ``Retry-After`` und den Minuten bis zum naechsten.
+
+    Gezaehlt wird schon beim Anklopfen: Auch ein gescheiterter Aufruf ist hinausgegangen."""
+    jetzt = _jetzt()
+    if len(_aufrufe) >= 512:
+        for k in [k for k, z in _aufrufe.items() if not z or jetzt - z[-1] > _STUNDE]:
+            _aufrufe.pop(k, None)
+    zeiten = _aufrufe.setdefault(f"{tuer}:konto:{kennung.lower()}", deque())
+    while zeiten and jetzt - zeiten[0] >= _STUNDE:
+        zeiten.popleft()
+    if len(zeiten) >= grenze:
+        rest = max(1, math.ceil(_STUNDE - (jetzt - zeiten[0])))
+        logger.info("Hourly limit hit at %s (%s calls, %s s left).", tuer, len(zeiten), rest)
+        from ..meldung import MeldungHttp
+
+        raise MeldungHttp(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "zu_oft_in_der_stunde",
+            werte={"minuten": math.ceil(rest / 60)},
+            headers={"Retry-After": str(rest)},
+        )
+    zeiten.append(jetzt)
+
+
+def ki_aufruf(tuer: str, kennung: str) -> None:
+    """Ein Aufruf eines KI-Dienstes (``NEXMAIL_KI_JE_STUNDE``)."""
+    je_stunde(tuer, kennung, get_settings().ki_je_stunde)
+
+
+def fremdaufruf(tuer: str, kennung: str) -> None:
+    """Ein anderer Aufruf an eine fremde Adresse (``NEXMAIL_FREMDAUFRUFE_JE_STUNDE``)."""
+    je_stunde(tuer, kennung, get_settings().fremdaufrufe_je_stunde)
+
+
 def zuruecksetzen() -> None:
     """Nur fuer Tests - der Merkposten ist prozessweit (auch der des Kontenmoduls an der Anmeldung)."""
     from ..vendor.nexkonten import brake
 
     _zaehler.clear()
+    _aufrufe.clear()
     brake.BRAKE.forget()
 
 

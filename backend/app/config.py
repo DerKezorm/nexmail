@@ -91,6 +91,16 @@ class Settings(BaseSettings):
     # die Untergrenze.
     takt_sekunden: int = 120
 
+    # --- Aufrufe nach draussen ------------------------------------------------
+    #
+    # Wie oft ein Benutzer in einer Stunde einen KI-Dienst fragen darf (umformulieren, zusammenfassen, uebersetzen,
+    # Antwort entwerfen, Modellliste; je Art gezaehlt). Daneben gelten die Grenzen des KI-Moduls je Minute und je Tag.
+    # ⚠️ **Gezaehlt wird jeder Aufruf, auch der gelungene**: Er ist der, der hinausgeht und kostet.
+    ki_je_stunde: int = 120
+    # Dasselbe fuer die uebrigen Aufrufe, die nexmails Server an eine fremde Adresse schickt: Webhook, nextasks und
+    # nextime verbinden oder testen, Abmelden mit einem Klick.
+    fremdaufrufe_je_stunde: int = 60
+
     # --- Umbau beim Update -----------------------------------------------------
 
     # ⚠️ **Der bewusste Weg, den Umbau fuer eindeutige Kennungen doch anzustossen** (``app/umbau.py``, 20.12.2026).
@@ -202,6 +212,12 @@ class Settings(BaseSettings):
         if wert <= 0:
             return 0
         return max(30, wert)
+
+    @field_validator("ki_je_stunde", "fremdaufrufe_je_stunde", mode="after")
+    @classmethod
+    def _mindestens_einer(cls, wert: int) -> int:
+        """Null oder weniger hiesse „nie“ und sperrte die Funktion still; einer je Stunde ist die Untergrenze."""
+        return max(1, wert)
 
     @field_validator("zwei_faktor_aus", "second_factor_off", "kennungen_umbauen", mode="before")
     @classmethod

@@ -297,7 +297,7 @@ def test_ohne_anmeldung_geht_nichts(klient, person):
     assert klient.post("/api/ki/modelle", json={"url": "https://api.example.com/v1"}).status_code == 401
 
 
-def test_die_bremse_haengt_vor_dem_modellabruf(klient, db, person, monkeypatch):
+def test_die_bremse_haengt_vor_dem_modellabruf(klient, db, person, monkeypatch, stundengrenze):
     """⚠️ **Der Server ruft hier eine Adresse aus der Anfrage auf.** Ohne
     Bremse liesse sich nexmail als Werkzeug benutzen, um jemand anderen mit
     Anfragen zu belegen."""
@@ -305,11 +305,77 @@ def test_die_bremse_haengt_vor_dem_modellabruf(klient, db, person, monkeypatch):
     monkeypatch.setattr(
         dienst, "modelle_holen", lambda *a, **k: [{"id": "x", "name": ""}]
     )
-    codes = [
-        klient.post("/api/ki/modelle", json={"url": "https://api.example.com/v1"}).status_code
-        for _ in range(12)
+    stundengrenze(ki=5)
+    antworten = [klient.post("/api/ki/modelle", json={"url": "https://api.example.com/v1"}) for _ in range(6)]
+    assert [a.status_code for a in antworten] == [200] * 5 + [429]
+    assert antworten[-1].json()["detail"] == "zu_oft_in_der_stunde"
+
+
+@pytest.fixture
+def stundengrenze(monkeypatch):
+    """Die Grenzen je Stunde für einen Test (``NEXMAIL_KI_JE_STUNDE``, ``NEXMAIL_FREMDAUFRUFE_JE_STUNDE``)."""
+    from app.config import get_settings
+
+    def setzen(ki: int | None = None, fremd: int | None = None) -> None:
+        if ki is not None:
+            monkeypatch.setenv("NEXMAIL_KI_JE_STUNDE", str(ki))
+        if fremd is not None:
+            monkeypatch.setenv("NEXMAIL_FREMDAUFRUFE_JE_STUNDE", str(fremd))
+        get_settings.cache_clear()
+
+    yield setzen
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+def _text_hintereinander(klient, monkeypatch, wie_oft: int) -> list:
+    server = TextDoppelgaenger()
+    echt = dienst.text_bearbeiten
+    monkeypatch.setattr(dienst, "text_bearbeiten", lambda *a, **k: echt(*a, **{**k, "transport": server.transport()}))
+    return [
+        klient.post("/api/ki/text", json={"text": "<p>Hallo, hier steht Text</p>", "auftrag": "rechtschreibung"})
+        for _ in range(wie_oft)
     ]
-    assert 429 in codes
+
+
+def test_mehrmals_hintereinander_umformulieren_geht(bereit, klient, monkeypatch):
+    """Ein KI-Aufruf ist kein falsches Passwort: Zehn hintereinander gehen, ohne Wartezeit und ohne Sperre."""
+    assert [a.status_code for a in _text_hintereinander(klient, monkeypatch, 10)] == [200] * 10
+
+
+def test_die_stundengrenze_sagt_wann_es_weitergeht(bereit, klient, monkeypatch, stundengrenze):
+    stundengrenze(ki=3)
+    uhr = [1000.0]
+    monkeypatch.setattr(anmeldebremse, "_jetzt", lambda: uhr[0])
+    antworten = _text_hintereinander(klient, monkeypatch, 4)
+    assert [a.status_code for a in antworten] == [200, 200, 200, 429]
+    zu_oft = antworten[-1]
+    assert zu_oft.json() == {"detail": "zu_oft_in_der_stunde", "werte": {"minuten": 60}}
+    assert int(zu_oft.headers["retry-after"]) == 3600
+    uhr[0] += 1800
+    assert _text_hintereinander(klient, monkeypatch, 1)[0].json()["werte"] == {"minuten": 30}
+    # Nach einer Stunde sind die drei Aufrufe aus dem Fenster gefallen (die abgewiesenen zählen nicht).
+    uhr[0] += 1800
+    assert [a.status_code for a in _text_hintereinander(klient, monkeypatch, 4)] == [200, 200, 200, 429]
+
+
+def test_die_stundengrenze_gilt_je_benutzer(monkeypatch):
+    for _ in range(2):
+        anmeldebremse.je_stunde("ki-text", "anna", 2)
+    with pytest.raises(Exception) as f:
+        anmeldebremse.je_stunde("ki-text", "Anna", 2)
+    assert getattr(f.value, "status_code", None) == 429
+    anmeldebremse.je_stunde("ki-text", "bert", 2)
+    anmeldebremse.je_stunde("ki-modelle", "anna", 2)
+
+
+def test_die_grenzen_sind_mindestens_eins(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("NEXMAIL_KI_JE_STUNDE", "0")
+    monkeypatch.setenv("NEXMAIL_FREMDAUFRUFE_JE_STUNDE", "-3")
+    einstellung = Settings()
+    assert (einstellung.ki_je_stunde, einstellung.fremdaufrufe_je_stunde) == (1, 1)
 
 
 def test_der_gespeicherte_schluessel_wird_genommen(klient, db, person):

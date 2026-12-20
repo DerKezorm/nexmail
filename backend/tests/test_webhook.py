@@ -22,6 +22,7 @@ from app.routers import aufgaben as aufgaben_router
 from app.services import aufgabenziele, netzfreigabe, webhook
 from conftest import anmelden, zweiten_benutzer_anlegen
 from test_aufgaben import ohne_netz, welt  # noqa: F401
+from test_kidienst import stundengrenze  # noqa: F401
 
 ADRESSE = "https://praxis.example.com/hooks/nexmail"
 
@@ -163,9 +164,16 @@ def test_das_eigene_netz_gibt_nur_der_betreiber_frei(klient, welt, db):  # noqa:
     assert fehler.value.kennung == "webhook_adresse_im_eigenen_netz"
 
 
-def test_die_bremse_haelt_viele_versuche_auf(klient, welt, empfaenger):  # noqa: F811
-    codes = [_verbinden(klient).status_code for _ in range(12)]
-    assert 429 in codes
+def test_die_bremse_haelt_viele_versuche_auf(klient, welt, empfaenger, stundengrenze):  # noqa: F811
+    stundengrenze(fremd=4)
+    antworten = [_verbinden(klient) for _ in range(5)]
+    assert 429 not in [a.status_code for a in antworten[:4]]
+    assert (antworten[4].status_code, antworten[4].json()["detail"]) == (429, "zu_oft_in_der_stunde")
+
+
+def test_wiederholtes_speichern_sperrt_nicht(klient, welt, empfaenger):  # noqa: F811
+    """Jeder Aufruf geht hinaus und zählt, aber nicht wie ein falsches Passwort: zwölf hintereinander gehen."""
+    assert 429 not in [_verbinden(klient).status_code for _ in range(12)]
 
 
 # --- Listen und Anlegen ---------------------------------------------------- #
