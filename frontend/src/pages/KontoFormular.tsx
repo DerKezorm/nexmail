@@ -390,21 +390,22 @@ export function KontoFormular({
       {/* ⚠️ **Der Satz daneben gehört dazu.** Wer das einschaltet, belegt eine
           zweite Verbindung beim Anbieter; und kann der Server kein IDLE, soll
           man das hier lesen statt zu warten. */}
-      <div className="flex items-start justify-between gap-3 rounded-md border border-line bg-surface-2 px-3 py-2">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-[13px] font-medium text-fg-1">{t('konto.sofort')}</span>
-          <p className="mb-0 text-[12px] text-fg-3">{t('konto.sofort_hinweis')}</p>
-          {felder.idle_aktiv && bestehend?.idle_aktiv && bestehend.idle_zustand && (
-            <p role="status" className="mb-0 text-[12px] text-fg-4">
-              {bestehend.idle_zustand === 'kein_idle'
-                ? t('konto.sofort_kein_idle')
-                : bestehend.idle_zustand === 'getrennt'
-                  ? t('konto.sofort_getrennt')
-                  : t('konto.sofort_lauscht')}
-            </p>
-          )}
-        </div>
-        <CheckboxRow label={t('konto.sofort')} checked={felder.idle_aktiv} onChange={(an) => setzen({ idle_aktiv: an })} />
+      <div className="flex flex-col gap-1">
+        <CheckboxRow
+          label={t('konto.sofort')}
+          hint={t('konto.sofort_hinweis')}
+          checked={felder.idle_aktiv}
+          onChange={(an) => setzen({ idle_aktiv: an })}
+        />
+        {felder.idle_aktiv && bestehend?.idle_aktiv && bestehend.idle_zustand && (
+          <p role="status" className="mb-0 px-4 text-[12px] text-fg-4">
+            {bestehend.idle_zustand === 'kein_idle'
+              ? t('konto.sofort_kein_idle')
+              : bestehend.idle_zustand === 'getrennt'
+                ? t('konto.sofort_getrennt')
+                : t('konto.sofort_lauscht')}
+          </p>
+        )}
       </div>
 
       {zugaenge.length > 0 && (
