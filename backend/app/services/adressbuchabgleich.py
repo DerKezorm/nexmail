@@ -72,6 +72,7 @@ from .. import crypto
 from ..meldung import Meldung
 from ..models import Adressbuch, Benutzer, Kontakt, utcnow
 from . import adressbuecher, caldav, carddav, mailoauth, vcard
+from . import adresse as rechneradresse
 from . import kontakte as kontaktdienst
 
 logger = logging.getLogger("nexmail.adressbuchabgleich")
@@ -269,7 +270,7 @@ def verbinden(
         vorhanden = adressbuecher.meine(db, person)
         buch = Adressbuch(
             benutzer_id=person.id,
-            name=(name or url).strip()[:120],
+            name=(name or rechneradresse.ohne_zugang(url)).strip()[:120],
             farbe=adressbuecher.naechste_farbe(vorhanden),
             reihenfolge=len(vorhanden),
             art="carddav",

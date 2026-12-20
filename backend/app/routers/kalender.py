@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from ..models import Kalender, Termin
 from ..deps import AngemeldeterBenutzer, DbSession
 from ..services import caldav
+from ..services import adresse as rechneradresse
 from ..services import kalenderabgleich
 from ..services import termine as dienst
 from ..services import wiederholung
@@ -725,9 +726,7 @@ def verbinden(
     herkunft = {
         "icloud": "iCloud",
         "google": "Google",
-    }.get(wunsch.art) or (
-        wunsch.adresse.split("/")[2] if "//" in wunsch.adresse else wunsch.adresse
-    )
+    }.get(wunsch.art) or rechneradresse.rechner(wunsch.adresse)
     try:
         neue = kalenderabgleich.verbinden(
             db, person,

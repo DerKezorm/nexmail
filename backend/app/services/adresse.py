@@ -33,3 +33,42 @@ def fuer_modul(gespeichert: str, vorbau: str) -> str:
     if not (gespeichert or "").strip():
         return ""
     return mit_vorbau(gespeichert.strip(), vorbau)
+
+
+def rechner(adresse: str) -> str:
+    """Nur der Rechnername einer eingegebenen Adresse, samt Port: ``https://anna:geheim@dav.example.org:8443/x`` →
+    ``dav.example.org:8443``. Fuer alles, was eine Adresse anzeigt (``herkunft`` von Kalendern und Adressbuechern).
+
+    ⚠️ **Nie Zugangsdaten** (20.12.2026): Bis dahin stand der Teil zwischen ``//`` und dem ersten ``/`` als Herkunft
+    da, bei ``name:wert@rechner`` samt dem Passwort, in ``GET /api/kalender``, in den Einstellungen und im
+    Trennen-Fenster. Was nach dem Abschneiden nicht wie ``rechner[:port]`` aussieht (etwa ein Passwort mit ``/``,
+    das die Adresse zerreisst), wird leer statt halb gezeigt.
+    """
+    roh = (adresse or "").strip()
+    teil = roh.split("//", 1)[1] if "//" in roh else roh
+    for zeichen in "/?#":
+        teil = teil.split(zeichen, 1)[0]
+    teil = teil.rpartition("@")[2]
+    if teil.startswith("["):
+        # IPv6 in Klammern: ``[fd00::1]:5232``.
+        ende = teil.find("]")
+        port = teil[ende + 1:] if ende >= 0 else "x"
+        return teil if ende >= 0 and (port == "" or (port[:1] == ":" and port[1:].isdigit())) else ""
+    name, doppelpunkt, port = teil.partition(":")
+    if doppelpunkt and not port.isdigit():
+        return ""
+    return teil
+
+
+def ohne_zugang(adresse: str) -> str:
+    """Die Adresse ohne ``name:wert@`` vor dem Rechner, sonst unveraendert; zum Anzeigen, nie zum Abrufen."""
+    roh = (adresse or "").strip()
+    if "//" not in roh:
+        return rechner(roh) if "@" in roh.split("/", 1)[0] else roh
+    vorne, rest = roh.split("//", 1)
+    grenze = min((i for i in (rest.find(z) for z in "/?#") if i >= 0), default=len(rest))
+    sauber = rechner(roh)
+    if sauber == rest[:grenze]:
+        return roh
+    # Mit Zugangsdaten, oder ein Rechner, der keiner ist (ein Passwort mit ``/``): dann nichts nach ihm.
+    return f"{vorne}//{sauber}{rest[grenze:]}" if sauber else vorne + "//"

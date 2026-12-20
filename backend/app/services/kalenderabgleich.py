@@ -31,6 +31,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from .. import crypto
 from ..models import Benutzer, Kalender, Termin, utcnow
 from . import caldav, mailoauth, vevent
+from . import adresse as rechneradresse
 from . import konten as kontendienst
 from ..meldung import Meldung
 
@@ -182,7 +183,7 @@ def verbinden(
         vorhanden = liste(db, person)
         kalender = Kalender(
             benutzer_id=person.id,
-            name=(name or url).strip()[:120],
+            name=(name or rechneradresse.ohne_zugang(url)).strip()[:120],
             farbe=(farben[i] if farben and i < len(farben) else 0) or naechste_farbe(vorhanden),
             reihenfolge=len(vorhanden),
             art="caldav",
@@ -218,11 +219,12 @@ def abonnieren(
         raise AbgleichFehler("kalender_schon_verbunden")
     kalender = Kalender(
         benutzer_id=person.id,
-        name=(name or url).strip()[:120],
+        # ⚠️ Nur der Rechner, nie ``name:wert@`` aus der Adresse (20.12.2026): beides wird angezeigt.
+        name=(name or rechneradresse.ohne_zugang(url)).strip()[:120],
         farbe=farbe if farbe in range(1, 7) else naechste_farbe(vorhanden),
         reihenfolge=len(vorhanden),
         art="ics",
-        herkunft=url.split("/")[2][:120] if "//" in url else url[:120],
+        herkunft=rechneradresse.rechner(url)[:120],
         url=url.strip(),
     )
     db.add(kalender)

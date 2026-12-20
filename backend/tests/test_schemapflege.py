@@ -1017,3 +1017,35 @@ def test_eine_aufgabentabelle_mit_autoincrement_und_alter_bedingung_wird_auch_um
     assert "AUTOINCREMENT" in _anlage("aufgabe").upper()
     _zwei_aufgaben_ohne_kennung()
     init_db()  # ein zweiter Start baut nichts mehr um
+
+
+# --- Zugangsdaten in der angezeigten Herkunft (20.12.2026) ------------------ #
+
+
+def test_zugangsdaten_in_der_herkunft_eines_bestands_von_0403_werden_beim_start_entfernt():
+    """Bis 0.40.3 stand bei ``https://name:wert@rechner/…`` der Teil ``name:wert@rechner`` als Herkunft da, beim Abo
+    ohne Namen auch als Name. Beides wird beim Start gekuerzt; die Adresse bleibt, sonst ginge das Abo nicht mehr."""
+    from app.models import Adressbuch, Kalender
+
+    _bestand_von_0403()
+    mit = "https://anna:geheim-1@dav.example.org:8443/cal/a.ics"
+    with SessionLocal() as db:
+        person_id = db.execute(text("SELECT id FROM benutzer")).scalar()
+        db.add_all([
+            Kalender(id="k1", benutzer_id=person_id, name=mit, art="ics", herkunft="anna:geheim-1@dav.example.org:8443",
+                     url=mit),
+            Kalender(id="k2", benutzer_id=person_id, name="Arbeit", art="caldav", herkunft="iCloud",
+                     url="https://caldav.example.com/anna@example.org/arbeit/"),
+            Adressbuch(id="b1", benutzer_id=person_id, name="Privat", art="carddav",
+                       herkunft="vera:geheim-2@dav.example.org", url="https://vera:geheim-2@dav.example.org/b/"),
+        ])
+        db.commit()
+
+    init_db()
+    init_db()  # ein zweiter Start findet nichts mehr und aendert nichts
+
+    with SessionLocal() as db:
+        k1, k2, b1 = db.get(Kalender, "k1"), db.get(Kalender, "k2"), db.get(Adressbuch, "b1")
+        assert (k1.herkunft, k1.name, k1.url) == ("dav.example.org:8443", "https://dav.example.org:8443/cal/a.ics", mit)
+        assert (k2.herkunft, k2.name) == ("iCloud", "Arbeit")
+        assert (b1.herkunft, b1.name, b1.url) == ("dav.example.org", "Privat", "https://vera:geheim-2@dav.example.org/b/")

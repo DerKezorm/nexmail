@@ -23,6 +23,7 @@ from ..deps import AngemeldeterBenutzer, DbSession
 from ..meldung import MeldungHttp
 from ..models import Kontakt
 from ..services import adressbuchabgleich, adressbuecher, caldav, carddav
+from ..services import adresse as rechneradresse
 from .kalender import _token  # noqa: PLC2701  (dieselbe Zustimmung, dasselbe Token)
 
 logger = logging.getLogger("nexmail.adressbuecher")
@@ -103,9 +104,8 @@ class Gefunden(BaseModel):
 
 def _herkunft(wunsch: Zugangswunsch) -> str:
     """Was in der Spalte als Herkunft steht: „iCloud", „Google", sonst der Host."""
-    return {"icloud": "iCloud", "google": "Google"}.get(wunsch.art) or (
-        wunsch.adresse.split("/")[2] if "//" in wunsch.adresse else wunsch.adresse
-    )
+    # ⚠️ Nur der Rechner, nie ``name:wert@`` aus der Adresse (20.12.2026).
+    return {"icloud": "iCloud", "google": "Google"}.get(wunsch.art) or rechneradresse.rechner(wunsch.adresse)
 
 
 @router.post("/pruefen", response_model=list[Gefunden])

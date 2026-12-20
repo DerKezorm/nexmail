@@ -354,6 +354,39 @@ def _aufgabe_umbauen(schon_gesichert: bool) -> bool:
     return True
 
 
+def _herkunft_bereinigen() -> int:
+    """Zugangsdaten aus ``herkunft`` (und aus einem Namen, der nur die Adresse ist) vorhandener Kalender und
+    Adressbuecher nehmen (20.12.2026). Gibt die Zahl der geaenderten Zeilen zurueck.
+
+    Bis dahin stand bei einer Adresse wie ``https://name:wert@rechner/…`` der Teil ``name:wert@rechner`` als
+    Herkunft da und ging in ``GET /api/kalender`` hinaus. ⚠️ **Nur die angezeigten Felder**: ``url`` bleibt, wie sie
+    ist, sonst ginge ein Abo, das seine Zugangsdaten in der Adresse traegt, nicht mehr. Bei jedem Start, weil es
+    nichts kostet (wenige Zeilen, nur die mit ``@``) und auch nach einer Wiederherstellung aus einer alten Sicherung
+    gelten muss; ein zweiter Lauf findet nichts mehr.
+    """
+    from .services import adresse
+
+    geaendert = 0
+    with engine.begin() as verbindung:
+        da = {n for (n,) in verbindung.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))}
+        for tabelle in ("kalender", "adressbuch"):
+            if tabelle not in da:
+                continue
+            for kennung, herkunft, name in verbindung.execute(
+                text(f"SELECT id, herkunft, name FROM {tabelle} WHERE herkunft LIKE '%@%' OR name LIKE '%//%@%'")
+            ).all():
+                neue_herkunft = adresse.rechner(herkunft) if "@" in (herkunft or "") else herkunft
+                neuer_name = adresse.ohne_zugang(name) if "//" in (name or "") else name
+                if (neue_herkunft, neuer_name) == (herkunft, name):
+                    continue
+                verbindung.execute(
+                    text(f"UPDATE {tabelle} SET herkunft = :h, name = :n WHERE id = :i"),
+                    {"h": neue_herkunft, "n": neuer_name or name, "i": kennung},
+                )
+                geaendert += 1
+    return geaendert
+
+
 def _vorgabe_als_sql(spalte) -> str:
     """Der Vorgabewert einer Spalte als SQL-Literal, fuer ein rohes INSERT."""
     vorgabe = spalte.default.arg if spalte.default is not None else None
@@ -445,6 +478,10 @@ def init_db() -> None:
     aenderungen.schema_anlegen(engine)
 
     _einstellungen.blob_dir.mkdir(parents=True, exist_ok=True)
+
+    bereinigt = _herkunft_bereinigen()
+    if bereinigt:
+        logger.info("Credentials were taken out of the shown origin of %s calendar(s) or address book(s).", bereinigt)
 
     with SessionLocal() as db:
         _dek_laden(db)
