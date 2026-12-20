@@ -19,7 +19,16 @@ import { servermeldung } from '../lib/servermeldung'
 import { AiAccountArea, AiProviderArea } from '../vendor/nexki'
 import { Card, CheckboxRow, Notice } from '../vendor/nexui'
 
-/** Ein Haken über einen der alten Wege, mit Fehlerzeile. */
+/** Was ein Haken über die alten Wege liest: ob er an ist, und ob sein Hinweis gilt (fehlt `hinweis`, gilt er immer). */
+interface Hakenstand {
+  an: boolean
+  hinweis?: boolean
+}
+
+/** Ein Haken über einen der alten Wege, mit Fehlerzeile.
+ *
+ * ⚠️ **Ein Hinweis, der einen Riegel nennt, steht nur, wenn der Riegel zu ist** (20.12.2026). Unter „Eingegangene
+ * Post“ stand „hat der Betreiber nicht freigegeben“ auch dann, wenn er es freigegeben hatte. */
 function Haken({
   lesen,
   schreiben,
@@ -27,36 +36,43 @@ function Haken({
   hinweis,
   testId,
 }: {
-  lesen: () => Promise<boolean>
-  schreiben: (an: boolean) => Promise<boolean>
+  lesen: () => Promise<Hakenstand>
+  schreiben: (an: boolean) => Promise<Hakenstand>
   titel: string
   hinweis: string
   testId: string
 }) {
   const { t } = useTranslation()
-  const [an, setAn] = useState<boolean | null>(null)
+  const [stand, setStand] = useState<Hakenstand | null>(null)
   const [fehler, setFehler] = useState('')
   useEffect(() => {
-    lesen().then(setAn, () => setAn(false))
+    lesen().then(setStand, () => setStand({ an: false }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   async function umlegen(neu: boolean) {
     setFehler('')
     try {
-      setAn(await schreiben(neu))
+      setStand(await schreiben(neu))
     } catch (f) {
       setFehler(servermeldung(f, t('anmeldung.fehler_allgemein')))
     }
   }
+  const hinweisZeigen = stand !== null && stand.hinweis !== false
   return (
     <>
-      <CheckboxRow label={titel} hint={hinweis} checked={an ?? false} disabled={an === null} onChange={(neu) => void umlegen(neu)} testId={testId} />
+      <CheckboxRow
+        label={titel}
+        hint={hinweisZeigen ? hinweis : undefined}
+        checked={stand?.an ?? false}
+        disabled={stand === null}
+        onChange={(neu) => void umlegen(neu)}
+        testId={testId}
+      />
       {fehler && <Notice tone="danger">{fehler}</Notice>}
     </>
   )
 }
 
-/** Die Wörter der Aufträge für „Was ging hinaus“. */
 function useAuftraege(): Record<string, string> {
   const { t } = useTranslation()
   return {
@@ -76,8 +92,8 @@ export function KiAnbieter(_: { ichNeuLaden?: () => void }) {
     <AiProviderArea request={modulAnfrage} app="nexmail" language={i18n.language}>
       <Card id="ai-received" icon="Mail" title={t('ki.fremde_post')} subtitle={t('verwaltung.ki_karte_text')}>
         <Haken
-          lesen={async () => (await api.holen<{ erlaubt: boolean }>('/api/ki/fremde-post')).erlaubt}
-          schreiben={async (an) => (await api.aendern<{ erlaubt: boolean }>('/api/ki/fremde-post', { erlaubt: an })).erlaubt}
+          lesen={async () => ({ an: (await api.holen<{ erlaubt: boolean }>('/api/ki/fremde-post')).erlaubt })}
+          schreiben={async (an) => ({ an: (await api.aendern<{ erlaubt: boolean }>('/api/ki/fremde-post', { erlaubt: an })).erlaubt })}
           titel={t('verwaltung.ki_fremde_post')}
           hinweis={t('verwaltung.ki_fremde_post_hinweis')}
           testId="ki-fremde-post"
@@ -85,6 +101,17 @@ export function KiAnbieter(_: { ichNeuLaden?: () => void }) {
       </Card>
     </AiProviderArea>
   )
+}
+
+/** Was `/api/ki` über eingegangene Post sagt: die Wahl der Person und den Riegel des Betreibers. */
+interface KiStand {
+  fremde_post: boolean
+  fremde_post_erlaubt: boolean
+}
+
+/** Der Haken der Person; der Hinweis „nicht freigegeben“ nur, solange der Betreiber es nicht freigegeben hat. */
+export function meinStand(stand: KiStand): Hakenstand {
+  return { an: stand.fremde_post, hinweis: !stand.fremde_post_erlaubt }
 }
 
 /** Mein Konto › KI. */
@@ -101,8 +128,8 @@ export function KiSeite(_: { ichNeuLaden?: () => void }) {
     >
       <Card id="ai-received-mine" icon="Mail" title={t('ki.fremde_post')} subtitle={t('ki.fremde_post_hinweis')}>
         <Haken
-          lesen={async () => (await api.holen<{ fremde_post: boolean }>('/api/ki')).fremde_post}
-          schreiben={async (an) => (await api.aendern<{ fremde_post: boolean }>('/api/ki', { fremde_post: an })).fremde_post}
+          lesen={async () => meinStand(await api.holen<KiStand>('/api/ki'))}
+          schreiben={async (an) => meinStand(await api.aendern<KiStand>('/api/ki', { fremde_post: an }))}
           titel={t('ki.fremde_post_schalter')}
           hinweis={t('ki.fremde_post_gesperrt')}
           testId="ki-fremde-post-mein"
