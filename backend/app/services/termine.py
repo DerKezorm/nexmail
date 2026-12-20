@@ -719,7 +719,15 @@ def aendern(
     _hinaus(db, termin)
     _hinaus(db, neu)
     for zeile in mitnehmen:
-        platz = datetime.fromisoformat(zeile.recurrence_id) + versatz
+        alt_platz = datetime.fromisoformat(zeile.recurrence_id)
+        platz = alt_platz + versatz
+        # Ein Einzeltermin, dessen Zeit nie verschoben wurde (nur Titel, Ort
+        # …), rueckt mit der Reihe. Einer mit eigener Zeit behaelt sie.
+        eigener_beginn = zeile.beginn if zeile.beginn.tzinfo else zeile.beginn.replace(tzinfo=timezone.utc)
+        if versatz and eigener_beginn == alt_platz:
+            zeile.beginn = zeile.beginn + versatz
+            if zeile.ende is not None:
+                zeile.ende = zeile.ende + versatz
         zeile.uid = neu.uid
         zeile.recurrence_id = platz.astimezone(timezone.utc).isoformat()
         zeile.href, zeile.etag, zeile.roh = neu.href, neu.etag, neu.roh

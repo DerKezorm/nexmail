@@ -732,3 +732,35 @@ def test_folgende_loeschen_nimmt_die_einzeltermine_dahinter_mit(db, welt):
 
     assert _alle_tage(db, person) == ["2026-09-07", "2026-09-14"]
     assert db.query(Termin).count() == 1
+
+
+def test_ein_einzeltermin_ohne_eigene_zeit_rueckt_mit_der_reihe(db, welt):
+    """Wer ab dem dritten Mal eine Stunde später anfängt, meint auch den
+    vierten, dessen Titel geändert war. Einer mit eigener Zeit bleibt, wo er ist."""
+    person, kalender = welt
+    woche = timedelta(days=7)
+    t = termine.anlegen(
+        db, person, kalender.id, titel="Lauf", beginn=_berlin(7),
+        rrule="FREQ=WEEKLY;BYDAY=MO;COUNT=5", zeitzone="Europe/Berlin",
+    )
+    termine.aendern(db, person, t.id, umfang="dieser", vorkommen=_berlin(28), titel="Nur Titel")
+    fuenfter = _berlin(28) + woche
+    termine.aendern(
+        db, person, t.id, umfang="dieser", vorkommen=fuenfter,
+        beginn=fuenfter.replace(hour=15), ende=fuenfter.replace(hour=16), titel="Eigene Zeit",
+    )
+
+    termine.aendern(
+        db, person, t.id, umfang="folgende", vorkommen=_berlin(21),
+        beginn=_berlin(21, 10), ende=_berlin(21, 11),
+    )
+
+    nach_tag = {
+        s.beginn.astimezone(BERLIN).date().isoformat(): (s.beginn.astimezone(BERLIN).strftime("%H:%M"), s.termin.titel)
+        for s in termine.fenster(db, person, _berlin(1, 0), _berlin(1, 0) + timedelta(days=60))
+    }
+    assert nach_tag == {
+        "2026-09-07": ("09:00", "Lauf"), "2026-09-14": ("09:00", "Lauf"),
+        "2026-09-21": ("10:00", "Lauf"), "2026-09-28": ("10:00", "Nur Titel"),
+        "2026-10-05": ("15:00", "Eigene Zeit"),
+    }
