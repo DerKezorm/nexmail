@@ -63,3 +63,47 @@ describe('Untermenü', () => {
     expect(unterPosition({ left: 100, right: 332, top: 100 }, B, 700, 1200, 600).top).toBe(8)
   })
 })
+
+describe('Dritte Ebene', () => {
+  /* „Verschieben › anderes Postfach › Ordner“ (20.12.2026): Das Untermenü kannte nur Blätter; die dritte Ebene ging
+     nie auf, und der Klick auf das Postfach schloss nur das Menü. */
+  it('geht auf, und ihr Eintrag tut, was er soll', async () => {
+    const box = document.createElement('div')
+    document.body.append(box)
+    const root = createRoot(box)
+    const getan: string[] = []
+    let zu = 0
+    const eintraege = [
+      {
+        id: 'verschieben',
+        text: 'Verschieben',
+        unter: [
+          { id: 'o1', text: 'Archiv', tun: () => getan.push('o1') },
+          {
+            id: 'konto-2',
+            text: 'mittel@example.net',
+            unter: [
+              { id: 'o7', text: 'Ablage', tun: () => getan.push('o7') },
+              { id: 'o8', text: 'Gesperrt', deaktiviert: true, tun: () => getan.push('o8') },
+            ],
+          },
+        ],
+      },
+    ]
+    await act(async () => root.render(<Kontextmenue x={10} y={10} eintraege={eintraege} aufSchliessen={() => (zu += 1)} />))
+    const knopf = (text: string) =>
+      [...box.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent?.includes(text))
+
+    await act(async () => knopf('Verschieben')!.click())
+    await act(async () => knopf('mittel@example.net')!.click())
+    expect(zu).toBe(0)
+    expect(knopf('mittel@example.net')!.getAttribute('aria-expanded')).toBe('true')
+    expect(knopf('Gesperrt')!.disabled).toBe(true)
+
+    await act(async () => knopf('Ablage')!.click())
+    expect(getan).toEqual(['o7'])
+    expect(zu).toBe(1)
+    act(() => root.unmount())
+    box.remove()
+  })
+})

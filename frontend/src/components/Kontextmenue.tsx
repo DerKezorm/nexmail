@@ -245,6 +245,8 @@ function Zeile({ eintrag, unterOffen, aufUnter, aufSchliessen }: ZeileProps) {
    *  Zeichnen, das Untermenue blitzt also nicht erst an der falschen Stelle
    *  auf. */
   const [lage, setLage] = useState<{ links: boolean; left: number; top: number }>({ links: false, left: 0, top: 0 })
+  /** Zählt das Rollen des eigenen Untermenüs; ein neuer Wert schließt dessen offenes Untermenü. */
+  const [gerollt, setGerollt] = useState(0)
 
   useLayoutEffect(() => {
     if (!unterOffen) return
@@ -303,45 +305,43 @@ function Zeile({ eintrag, unterOffen, aufUnter, aufSchliessen }: ZeileProps) {
             role="menu"
             style={{ width: BREITE, left: lage.left, top: lage.top }}
             data-seite={lage.links ? 'links' : 'rechts'}
+            // Wie oben: Ein offenes Untermenü hängt `fixed` an seiner Zeile und bliebe beim Rollen stehen.
+            onScroll={(e) => {
+              if (e.target === e.currentTarget) setGerollt((n) => n + 1)
+            }}
             className={
               'fixed z-[61] max-h-[320px] overflow-y-auto rounded-lg border border-line ' +
               'bg-surface-1 py-1 shadow-[var(--shadow-3)]'
             }
           >
-            {/* ⚠️ Dieselben Eigenschaften wie auf der obersten Ebene:
-                `deaktiviert` und `trennerDavor` gelten auch hier. Ein
-                Untermenue, das sie stumm verschluckt, laesst einen bewusst
-                gesperrten Eintrag („Heute Abend" nach 18 Uhr) klickbar. */}
-            {eintrag.unter!.map((u) => (
-              <div key={u.id}>
-                {u.trennerDavor && <div aria-hidden className="my-1 h-px bg-line-subtle" />}
-                <button
-                  type="button"
-                  role={u.aktiv === undefined ? 'menuitem' : 'menuitemcheckbox'}
-                  aria-checked={u.aktiv === undefined ? undefined : u.aktiv}
-                  disabled={u.deaktiviert}
-                  onClick={() => {
-                    u.tun?.()
-                    aufSchliessen()
-                  }}
-                  className={
-                    'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-[13px] ' +
-                    'transition-colors duration-[var(--dur-fast)] [&>svg]:size-4 [&>svg]:shrink-0 ' +
-                    'disabled:cursor-not-allowed disabled:opacity-40 ' +
-                    (u.gefaehrlich
-                      ? 'text-danger hover:bg-danger-soft'
-                      : 'text-fg-2 hover:bg-surface-3 hover:text-fg-1')
-                  }
-                >
-                  {u.symbol}
-                  <span className="min-w-0 flex-1 truncate">{u.text}</span>
-                  {u.aktiv && <Haken />}
-                </button>
-              </div>
-            ))}
+            {/* ⚠️ **Jede Ebene ist eine `Zeile`, auch die zweite und dritte**
+                (20.12.2026). Vorher zeichnete das Untermenü seine Einträge
+                selbst und kannte nur Blätter: „Verschieben › anderes Postfach ›
+                Ordner“ hatte eine dritte Ebene, die nie aufging, und der Klick
+                schloss nur das Menü. Mit `Zeile` gelten auch `deaktiviert` und
+                `trennerDavor` hier von selbst, wie oben. */}
+            <Untermenue key={gerollt} eintraege={eintrag.unter!} aufSchliessen={aufSchliessen} />
           </div>
         )}
       </div>
+    </>
+  )
+}
+
+/** Die Einträge eines Untermenüs: je eine `Zeile`, höchstens eine davon mit offenem Untermenü (wie oben). */
+function Untermenue({ eintraege, aufSchliessen }: { eintraege: MenueEintrag[]; aufSchliessen: () => void }) {
+  const [offen, setOffen] = useState<string | null>(null)
+  return (
+    <>
+      {eintraege.map((u) => (
+        <Zeile
+          key={u.id}
+          eintrag={u}
+          unterOffen={offen === u.id}
+          aufUnter={(auf) => setOffen(auf ? u.id : null)}
+          aufSchliessen={aufSchliessen}
+        />
+      ))}
     </>
   )
 }
