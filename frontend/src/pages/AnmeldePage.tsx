@@ -439,6 +439,23 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
                 : t('anmeldung.zurueck_zum_code')}
           </TextLink>
         </div>
+        {/* Ein Weg zurück aus dem Code-Schritt, wie in nexnotes (20.12.2026): Bis dahin half nur Neuladen. Die halbe
+            Sitzung läuft von selbst ab; eine neue Anmeldung ersetzt sie. */}
+        {mitCode && (
+          <div className="text-center">
+            <TextLink
+              onClick={() => {
+                setCode('')
+                setFehler('')
+                setPasswort('')
+                window.history.replaceState(null, '', window.location.pathname)
+                setLage('passwort')
+              }}
+            >
+              {t('anmeldung.zurueck_zur_anmeldung')}
+            </TextLink>
+          </div>
+        )}
       </form>
     </Torbogen>
   )

@@ -128,3 +128,18 @@ describe('Pflichtseite für den zweiten Faktor', () => {
     expect(text).not.toContain('faktor_fehlt_text')
   })
 })
+
+/** Aus dem Code-Schritt führte kein Weg zurück (20.12.2026); nur Neuladen half. */
+describe('Code-Schritt', () => {
+  it('führt zurück zur Anmeldung mit Name und Passwort', async () => {
+    window.history.replaceState(null, '', '/?schritt=code')
+    await zeigen(MIT_PASSWORT)
+    expect(document.body.textContent).toContain('anmeldung.code_titel')
+    const zurueck = [...document.querySelectorAll('button')].find((b) => b.textContent === 'anmeldung.zurueck_zur_anmeldung')
+    expect(zurueck).toBeDefined()
+    await act(async () => zurueck!.click())
+    expect(document.body.textContent).toContain('anmeldung.titel')
+    expect(document.body.textContent).not.toContain('anmeldung.code_titel')
+    expect(window.location.search).toBe('')
+  })
+})
