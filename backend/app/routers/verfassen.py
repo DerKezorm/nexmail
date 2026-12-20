@@ -131,7 +131,7 @@ def vorlage(
 
     zerlegt = mime.zerlegen(_roh(db, konto, nachricht))
 
-    eigene = {k.adresse.lower() for k in kontendienst.meine(db, person)}
+    eigene = aliasdienst.eigene_adressen(kontendienst.meine(db, person))
 
     if art == "entwurf":
         # ⚠️ **Weiterschreiben, nicht antworten.** Empfänger, Betreff und Text

@@ -114,6 +114,22 @@ def absender_pruefen(konto: Konto, gewuenscht: str) -> Alias:
     raise AliasFehler("alias_unbekannt", adresse=wunsch)
 
 
+def eigene_adressen(konten: list[Konto]) -> set[str]:
+    """Jede Adresse, unter der diese Postfächer Post bekommen: Haupt- und
+    Zweitadressen, klein geschrieben.
+
+    ⚠️ **Für „Allen antworten" (20.12.2026).** Bis dahin fielen dort nur die
+    Hauptadressen heraus; wer eine Mail an seinen Alias allen beantwortete,
+    schrieb sich selbst unter dem Alias in An oder Kopie.
+    """
+    eigene: set[str] = set()
+    for konto in konten:
+        if konto.adresse:
+            eigene.add(konto.adresse.strip().lower())
+        eigene.update(a.adresse.strip().lower() for a in lesen(konto))
+    return eigene
+
+
 def passend(konto: Konto, empfaenger: list[str]) -> Alias | None:
     """Der Alias, an den eine Nachricht ging — für die Antwort.
 

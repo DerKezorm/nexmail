@@ -317,7 +317,9 @@ def draft_reply(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
         if getattr(fehler, "status_code", None) == 404:
             raise LookupError(args["message_id"]) from fehler
         raise _abgelehnt(fehler) from fehler
-    eigene = {k.adresse.lower() for k in kontendienst.meine(db, person)}
+    from . import aliase as aliasdienst
+
+    eigene = aliasdienst.eigene_adressen(kontendienst.meine(db, person))
     an, kopie = verfassen.antwort_empfaenger(zerlegt, eigene, allen=bool(args.get("reply_all")))
     # Hier fragt keine Oberfläche, deren Sprache gälte (Issue #27): die des Kontos, wie bei den Mails an es.
     from .. import anfragesprache

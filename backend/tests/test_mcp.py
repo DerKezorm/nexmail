@@ -231,6 +231,34 @@ def test_das_zitat_der_antwort_steht_in_der_eingestellten_zone(app, monkeypatch)
     assert "On 2026-12-20 13:54, Kim wrote:" in abgelegt[0].html
 
 
+def test_allen_antworten_laesst_die_eigenen_zweitadressen_weg(app, monkeypatch):
+    """Wie „Allen antworten" in der Oberfläche: weder Haupt- noch Zweitadresse."""
+    from app.models import Konto
+    from app.routers import verfassen as verfassen_router
+    from app.services import aliase as aliasdienst
+    from app.services import entwuerfe
+
+    with SessionLocal() as db:
+        nachricht = db.get(Nachricht, app.mail["owner"])
+        konto = db.get(Konto, nachricht.konto_id)
+        aliasdienst.schreiben(konto, [aliasdienst.Alias("verein@example.com")])
+        db.commit()
+    roh = (
+        b"From: Kim <kim@example.com>\r\nTo: verein@example.com, tobias@example.org\r\n"
+        b"Cc: VEREIN@example.com, sabine@example.org\r\nSubject: Frage\r\n"
+        b"Message-ID: <frage@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nGeht morgen?\r\n"
+    )
+    monkeypatch.setattr(verfassen_router, "_roh", lambda db, konto, nachricht: roh)
+    abgelegt: list[Any] = []
+    monkeypatch.setattr(entwuerfe, "ablegen", lambda db, konto, entwurf, ersetzt=None: abgelegt.append(entwurf) or 3)
+    antwort = call(
+        app, _schluessel(app, "draft"), "draft_reply", {"message_id": app.mail["owner"], "text": "Ja.", "reply_all": True}
+    )
+    assert not antwort["isError"], antwort
+    assert abgelegt[0].an == ["kim@example.com", "tobias@example.org"]
+    assert abgelegt[0].kopie == ["sabine@example.org"]
+
+
 # --- aendern -----------------------------------------------------------------------------------------------------------
 
 

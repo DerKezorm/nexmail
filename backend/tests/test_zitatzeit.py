@@ -85,3 +85,42 @@ def test_ohne_einstellung_die_zone_des_rechners(klient, db, postausgang, monkeyp
         monkeypatch.undo()
         time.tzset()
     assert "Am 20.12.2026 um 21:54 schrieb" in html
+
+
+# --- „Allen antworten" ohne die eigenen Zweitadressen ---------------------- #
+#
+# ⚠️ Hier, weil der Weg derselbe ist: Mail beim Doppelgänger, ``/vorlage``.
+# Bis 20.12.2026 fielen nur die Hauptadressen heraus (``eigene``); wer eine
+# Mail an seinen Alias allen beantwortete, schrieb sich selbst.
+
+
+def _rundmail(eigene: str) -> bytes:
+    m = EmailMessage()
+    m["From"] = "Anja Kessler <anja@example.org>"
+    m["To"] = "Verein <Verein@Example.com>, tobias@example.org"
+    m["Cc"] = f"{eigene}, sabine@example.org, verein@example.com"
+    m["Subject"] = "Sitzung"
+    m["Message-ID"] = "<rund-1@x.test>"
+    m["Date"] = "Sun, 20 Dec 2026 12:54:00 +0000"
+    m.set_content("Wer kommt?")
+    return m.as_bytes()
+
+
+def test_allen_antworten_laesst_die_eigenen_zweitadressen_weg(klient, db, postausgang):  # noqa: F811
+    from app.services import aliase as aliasdienst
+    from app.services.aliase import Alias
+
+    konto, _, server = postausgang
+    aliasdienst.schreiben(konto, [Alias("verein@example.com", "Vorstand")])
+    db.commit()
+    server.einwerfen("INBOX", 1, "Sitzung", roh=_rundmail(konto.adresse))
+    posteingang = next(o for o in konto.ordner if o.pfad == "INBOX")
+    abgleich.ordner_abgleichen(server, db, konto, posteingang)
+    nachricht = db.execute(select(Nachricht).where(Nachricht.ordner_id == posteingang.id)).scalars().one()
+
+    vorlage = klient.get(f"/api/verfassen/vorlage/{nachricht.id}?art=allen").json()
+
+    assert vorlage["an"] == ["anja@example.org", "tobias@example.org"]
+    assert vorlage["kopie"] == ["sabine@example.org"]
+    # Die Hauptadresse stand auch unter den Empfängern; dann bleibt es bei ihr.
+    assert vorlage["von_adresse"] == ""
