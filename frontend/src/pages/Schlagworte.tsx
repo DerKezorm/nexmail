@@ -196,8 +196,9 @@ export function Schlagworte({ aufGeaendert }: Props) {
               <div className="min-w-[min(12rem,100%)] flex-1">
                 <p className="mb-0 truncate text-sm font-medium text-fg-1">{zeile.name}</p>
                 {/* Das Atom sichtbar dazu: Es ist das, was Thunderbird und
-                    das Telefon zeigen — wer dort sucht, braucht diese Form. */}
-                <p className="mb-0 truncate font-mono text-[12px] text-fg-4">
+                    das Telefon zeigen — wer dort sucht, braucht diese Form.
+                    Deshalb umbrechen statt abschneiden (wie die Adresse im Lesekopf). */}
+                <p className="mb-0 font-mono text-[12px] break-words text-fg-4">
                   {zeile.atom} · {t('schlagworte.anzahl_mails', { count: zeile.anzahl })}
                 </p>
               </div>
