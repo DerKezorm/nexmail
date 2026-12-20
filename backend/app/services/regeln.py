@@ -302,7 +302,7 @@ def _flag_setzen(
     Scheitert der Server, bleibt die Spalte, wie sie ist: Ein Haken, den nur
     nexmail kennt, wäre beim nächsten Abgleich ohnehin wieder weg.
     """
-    from . import abgleich, imap as imapdienst
+    from . import abgleich, handeln as handelndienst, imap as imapdienst
 
     gesetzt = 0
     for ordner_id, nachrichten in gruppen.items():
@@ -318,7 +318,10 @@ def _flag_setzen(
                 uids = [n.uid for n in da]
                 klient = imapdienst.fuer_konto(db, ordner.konto)
                 try:
-                    klient.select_folder(ordner.pfad, readonly=False)
+                    # Neu nummeriert und noch nicht abgeglichen: keine Flags an fremde Mails (20.12.2026).
+                    handelndienst._uidvaliditaet_pruefen(
+                        klient.select_folder(ordner.pfad, readonly=False), ordner
+                    )
                     for i in range(0, len(uids), 500):
                         klient.add_flags(uids[i : i + 500], [flag])
                 finally:

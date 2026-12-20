@@ -388,7 +388,7 @@ def _auswahl(ctx: Any, args: dict[str, Any]) -> list[Nachricht]:
 def _gelesen_setzen(db: Any, nachrichten: list[Nachricht], gelesen: bool) -> int:
     """Gelesen setzen wie ``POST /nachrichten/{id}/flags``, aber ein IMAP-Befehl je Ordner (wie
     ``handeln.ordner_als_gelesen``). Erst der Server, dann hier: spielt er nicht mit, aendert sich auch lokal nichts."""
-    from . import abgleich
+    from . import abgleich, handeln
     from . import imap as imapdienst
 
     zu_tun = [n for n in nachrichten if bool(n.gelesen) != gelesen]
@@ -406,7 +406,8 @@ def _gelesen_setzen(db: Any, nachrichten: list[Nachricht], gelesen: bool) -> int
                 continue
             klient = imapdienst.fuer_konto(db, konto)
             try:
-                klient.select_folder(ordner.pfad, readonly=False)
+                # Neu nummeriert und noch nicht abgeglichen: abgelehnt, wie in der Oberfläche (20.12.2026).
+                handeln._uidvaliditaet_pruefen(klient.select_folder(ordner.pfad, readonly=False), ordner)
                 uids = [n.uid for n in liste]
                 if gelesen:
                     klient.add_flags(uids, [rb"\Seen"])

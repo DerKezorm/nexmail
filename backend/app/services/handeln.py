@@ -599,7 +599,9 @@ def ordner_als_gelesen(db: Session, konto: Konto, ordner: Ordner) -> int:
         uids = [n.uid for n in offen]
         klient = imapdienst.fuer_konto(db, konto)
         try:
-            klient.select_folder(ordner.pfad, readonly=False)
+            # ⚠️ Neu nummeriert und noch nicht abgeglichen: Die UIDs meinten
+            # fremde Mails (bis 20.12.2026 bekamen die still ``\Seen``).
+            _uidvaliditaet_pruefen(klient.select_folder(ordner.pfad, readonly=False), ordner)
             # In Blöcken: Ein einzelner Befehl mit zehntausend Nummern
             # sprengt bei manchen Servern die Zeilenlänge.
             for i in range(0, len(uids), 500):

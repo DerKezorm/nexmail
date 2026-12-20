@@ -353,6 +353,28 @@ def test_weist_der_server_ab_bleibt_die_mail_ungelesen(db, postfach, server):
     assert stand["gelesen"] == 0
 
 
+def test_ein_neu_nummerierter_ordner_bekommt_keine_flags(db, postfach, server, monkeypatch):
+    """Der Server hat neu nummeriert, nexmail noch nicht abgeglichen: Die UID meinte eine fremde Mail (20.12.2026)."""
+    person, konto, posteingang, _ = postfach
+    posteingang.uidvalidity = 100
+    db.commit()
+    monkeypatch.setattr(server, "select_folder", lambda pfad, readonly=False: {b"UIDVALIDITY": 200})
+    n = _mail(db, person, konto, posteingang, 1, betreff="Newsletter")
+    _regel(
+        db,
+        person,
+        [{"feld": "betreff", "vergleich": "enthaelt", "wert": "Newsletter"}],
+        [{"art": "gelesen"}],
+    )
+
+    stand = regeln.anwenden(db, person, [n])
+
+    db.refresh(n)
+    assert server.gesetzt == []
+    assert n.gelesen is False
+    assert stand["gelesen"] == 0
+
+
 def test_schon_gelesenes_geht_nicht_noch_einmal_hinaus(db, postfach, server):
     person, konto, posteingang, _ = postfach
     n = _mail(db, person, konto, posteingang, 1, betreff="Newsletter")

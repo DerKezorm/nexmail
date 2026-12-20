@@ -1342,7 +1342,13 @@ def flags_setzen(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
         klient = imapdienst.fuer_konto(db, konto)
         try:
-            klient.select_folder(nachricht.ordner.pfad, readonly=False)
+            zustand = klient.select_folder(nachricht.ordner.pfad, readonly=False)
+            # ⚠️ Neu nummeriert und noch nicht abgeglichen: Die UID meinte eine
+            # fremde Mail (20.12.2026), dieselbe Prüfung wie beim Verschieben.
+            try:
+                handeln._uidvaliditaet_pruefen(zustand, nachricht.ordner)
+            except handeln.HandelnFehler as fehler:
+                raise MeldungHttp.aus(fehler) from fehler
             if wunsch.gelesen is not None:
                 if wunsch.gelesen:
                     klient.add_flags([nachricht.uid], [rb"\Seen"])

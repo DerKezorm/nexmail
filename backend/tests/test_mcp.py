@@ -15,6 +15,7 @@ Oberflaeche mit einem Ersatz an ihrer Stelle: geprueft wird, was das Werkzeug ih
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from pathlib import Path
@@ -508,6 +509,31 @@ def test_gelesen_markieren_aendert_lokal_nichts_wenn_der_server_nein_sagt(app, m
     zweite = _zweite_mail(app)
     antwort = call(app, _schluessel(app, "write"), "mark_read", {"message_ids": [zweite]})
     assert antwort.get("isError") is True
+    with SessionLocal() as db:
+        assert db.get(Nachricht, zweite).gelesen is False
+
+
+def test_gelesen_markieren_in_einem_neu_nummerierten_ordner_setzt_nichts(app, monkeypatch):
+    """Der Server hat neu nummeriert, nexmail noch nicht abgeglichen: Die UIDs meinten fremde Mails (20.12.2026)."""
+    from app.services import imap as imapdienst
+
+    class Neu(_Klient):
+        def select_folder(self, pfad: str, readonly: bool = True) -> dict:
+            super().select_folder(pfad, readonly)
+            return {b"UIDVALIDITY": 200}
+
+    protokoll: list = []
+    monkeypatch.setattr(imapdienst, "fuer_konto", lambda db, konto: Neu(protokoll))
+    zweite = _zweite_mail(app)
+    with SessionLocal() as db:
+        db.get(Nachricht, zweite).ordner.uidvalidity = 100
+        db.commit()
+
+    antwort = call(app, _schluessel(app, "write"), "mark_read", {"message_ids": [zweite]})
+
+    assert antwort.get("isError") is True
+    assert "ordner_veraltet" in json.dumps(antwort)
+    assert not [e for e in protokoll if e[0] == "setzen"]
     with SessionLocal() as db:
         assert db.get(Nachricht, zweite).gelesen is False
 

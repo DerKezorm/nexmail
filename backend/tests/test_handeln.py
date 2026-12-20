@@ -861,6 +861,38 @@ def test_verschieben_nach_neuer_uidvalidity_bewegt_nichts(klient, db, welt):
     assert not [z for z in server.protokoll if z.startswith(("MOVE", "COPY"))]
 
 
+def test_ordner_als_gelesen_nach_neuer_uidvalidity_setzt_nichts(klient, db, welt):
+    """Mit den alten UIDs bekämen fremde Mails ``\\Seen`` (20.12.2026), dieselbe Prüfung wie beim Verschieben."""
+    server, _, posteingang = welt
+    _neu_nummeriert(server, "INBOX")
+    server.protokoll.clear()
+
+    antwort = klient.post(f"/api/nachrichten/ordner/{posteingang.id}/gelesen")
+
+    assert antwort.status_code == 409, antwort.text
+    assert antwort.json()["detail"] == "ordner_veraltet"
+    assert not [z for z in server.protokoll if z.startswith("STORE")]
+    assert not server.ordner["INBOX"]["nachrichten"][1].get("gelesen")
+    db.expire_all()
+    assert db.query(Nachricht).filter(Nachricht.gelesen.is_(False)).count() == 3
+
+
+def test_flags_einer_mail_nach_neuer_uidvalidity_setzen_nichts(klient, db, welt):
+    """Dieselbe Prüfung für die eine Mail: Unter ihrer alten UID liegt jetzt eine fremde."""
+    server, _, _ = welt
+    kennung = _mail(db, "Zweite").id
+    _neu_nummeriert(server, "INBOX")
+    server.protokoll.clear()
+
+    antwort = klient.post(f"/api/nachrichten/{kennung}/flags", json={"gelesen": True, "markiert": True})
+
+    assert antwort.status_code == 409, antwort.text
+    assert antwort.json()["detail"] == "ordner_veraltet"
+    assert not [z for z in server.protokoll if z.startswith("STORE")]
+    db.expire_all()
+    assert not _mail(db, "Zweite").gelesen
+
+
 # --- Der Ordner verschwindet, während auf das Schloss gewartet wird (20.12.2026) --- #
 
 
