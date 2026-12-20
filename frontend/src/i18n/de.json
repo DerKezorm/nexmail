@@ -1596,6 +1596,7 @@
     "ordner_rolle_posteingang": "Der Posteingang bleibt der Posteingang. Das legt der Mailserver fest.",
     "ordner_rolle_unbekannt": "Diese Verwendung gibt es nicht.",
     "ordner_rolle_wiedervorlage": "Die Wiedervorlage bleibt, was sie ist. Als Papierkorb oder Junk würde sie beim Aufräumen geleert.",
+    "ordner_veraltet": "Der Ordner hat sich inzwischen geändert. Bitte neu laden.",
     "vorgang_unbekannt": "Diesen Vorgang gibt es nicht mehr.",
     "kontakt_konflikt": "Der Kontakt wurde inzwischen woanders geändert. nexmail hat nichts überschrieben.",
     "kontakt_zu_viele_eintraege": "Mehr als {{max}} Einträge in einer Liste gehen nicht.",

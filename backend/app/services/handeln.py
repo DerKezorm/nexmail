@@ -36,6 +36,18 @@ class HandelnFehler(Meldung, RuntimeError):
     pass
 
 
+class OrdnerVeraltetFehler(HandelnFehler):
+    """Der Server hat den Ordner neu nummeriert, nexmail ihn noch nicht abgeglichen.
+
+    ⚠️ **409, nicht 400** (20.12.2026): Die Anfrage war richtig, nur der Stand
+    ist überholt; nach dem Neuladen geht sie. Bis dahin hieß das hier
+    ``schlagwort_ordner_veraltet``, die Kennung der Schlagwörter, und die
+    Oberfläche sagte beim Verschieben etwas über Schlagwörter.
+    """
+
+    status = 409
+
+
 @dataclass
 class Rueckweg:
     """Was nötig ist, um einen Zug zurückzunehmen.
@@ -110,12 +122,12 @@ def _uidvaliditaet_pruefen(zustand, ordner: Ordner) -> None:
     abgeglichen, meinen die gespeicherten UIDs andere Mails: Ein ``MOVE``
     verschöbe, ein ``EXPUNGE`` löschte eine fremde. Der nächste Abgleich baut
     den Ordner neu auf; bis dahin wird abgelehnt. Dieselbe Prüfung wie
-    ``schlagworte._uidvaliditaet_pruefen`` und dieselbe Kennung.
+    ``schlagworte._uidvaliditaet_pruefen``, aber eine eigene Kennung.
     """
     gueltigkeit = int((zustand or {}).get(b"UIDVALIDITY", 0) or 0)
     if ordner.uidvalidity and gueltigkeit and gueltigkeit != ordner.uidvalidity:
         logger.info("Folder %s was renumbered on the server; nothing was changed.", ordner.pfad)
-        raise HandelnFehler("schlagwort_ordner_veraltet")
+        raise OrdnerVeraltetFehler("ordner_veraltet")
 
 
 def _je_ordner(db: Session, nachrichten: list[Nachricht], ziel_von, text: str) -> Rueckweg:

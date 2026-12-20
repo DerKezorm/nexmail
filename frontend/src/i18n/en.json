@@ -1596,6 +1596,7 @@
     "ordner_rolle_posteingang": "The inbox stays the inbox. The mail server decides that.",
     "ordner_rolle_unbekannt": "There is no such use.",
     "ordner_rolle_wiedervorlage": "The snooze folder stays what it is. As trash or junk it would be emptied by clean-up.",
+    "ordner_veraltet": "The folder has changed in the meantime. Please reload.",
     "vorgang_unbekannt": "This job no longer exists.",
     "kontakt_konflikt": "This contact has been changed elsewhere in the meantime. nexmail overwrote nothing.",
     "kontakt_zu_viele_eintraege": "A list cannot hold more than {{max}} entries.",

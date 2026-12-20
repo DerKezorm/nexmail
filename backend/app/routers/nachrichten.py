@@ -534,7 +534,8 @@ def wiedervorlage_anlegen(
         # KENNUNG, kein deutscher Satz — die Oberflaeche uebersetzt.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=kennung) from fehler
     except handeln.HandelnFehler as fehler:
-        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+        # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
+        raise MeldungHttp.aus(fehler) from fehler
     return _wiedervorlage_zeile(
         wiedervorlagedienst.Sicht(eintrag=eintrag, nachricht_id=None)
     )
@@ -1409,7 +1410,8 @@ def _zug(db, person, tun) -> Zugergebnis:
     try:
         weg = tun()
     except handeln.HandelnFehler as fehler:
-        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+        # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
+        raise MeldungHttp.aus(fehler) from fehler
     except imapdienst.Verbindungsfehler as fehler:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=fehler.text) from fehler
     # ⚠️ **Die anderen Geräte sollen es auch erfahren.** Der Takt sieht darin
@@ -1448,7 +1450,8 @@ def endgueltig(auswahl: Auswahl, person: AngemeldeterBenutzer, db: DbSession) ->
     try:
         geloescht, liegen = handeln.endgueltig_loeschen(db, nachrichten)
     except handeln.HandelnFehler as fehler:
-        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+        # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
+        raise MeldungHttp.aus(fehler) from fehler
     ereignisdienst.melden(person.id)
     return Zugergebnis(bewegt=geloescht, nicht_bewegt=liegen)
 
@@ -1513,7 +1516,8 @@ def zurueck(wunsch: Rueckwunsch, person: AngemeldeterBenutzer, db: DbSession) ->
     try:
         anzahl = handeln.zurueck(db, weg)
     except handeln.HandelnFehler as fehler:
-        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+        # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
+        raise MeldungHttp.aus(fehler) from fehler
     finally:
         # Auch wenn ein Teil scheiterte: Die anderen haben sich bewegt.
         ereignisdienst.melden(person.id)
@@ -1532,7 +1536,8 @@ def leeren(ordner_id: int, person: AngemeldeterBenutzer, db: DbSession) -> Zuger
     try:
         anzahl = handeln.ordner_leeren(db, ordner)
     except handeln.HandelnFehler as fehler:
-        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+        # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
+        raise MeldungHttp.aus(fehler) from fehler
     ereignisdienst.melden(person.id)
     return Zugergebnis(bewegt=anzahl)
 
@@ -1553,7 +1558,8 @@ def ordner_gelesen(ordner_id: int, person: AngemeldeterBenutzer, db: DbSession) 
     try:
         anzahl = handeln.ordner_als_gelesen(db, konto, ordner)
     except handeln.HandelnFehler as fehler:
-        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+        # 400, außer die Meldung sagt anders (``OrdnerVeraltetFehler``: 409).
+        raise MeldungHttp.aus(fehler) from fehler
     ereignisdienst.melden(person.id)
     return Zugergebnis(bewegt=anzahl)
 

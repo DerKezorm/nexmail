@@ -842,8 +842,8 @@ def test_endgueltig_loeschen_nach_neuer_uidvalidity_loescht_nichts(klient, db, w
 
     antwort = klient.post("/api/nachrichten/endgueltig", json={"ids": [kennung]})
 
-    assert antwort.status_code == 400, antwort.text
-    assert antwort.json()["detail"] == "schlagwort_ordner_veraltet"
+    assert antwort.status_code == 409, antwort.text
+    assert antwort.json()["detail"] == "ordner_veraltet"
     assert not [z for z in server.protokoll if z.startswith(("STORE", "UID EXPUNGE"))]
     assert len(server.ordner["Deleted Messages"]["nachrichten"]) == 2
 
@@ -856,7 +856,8 @@ def test_verschieben_nach_neuer_uidvalidity_bewegt_nichts(klient, db, welt):
 
     antwort = klient.post("/api/nachrichten/loeschen", json={"ids": [kennung]})
 
-    assert antwort.status_code == 400, antwort.text
+    assert antwort.status_code == 409, antwort.text
+    assert antwort.json()["detail"] == "ordner_veraltet"
     assert not [z for z in server.protokoll if z.startswith(("MOVE", "COPY"))]
 
 

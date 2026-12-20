@@ -337,8 +337,8 @@ def test_neue_uidvalidity_der_quelle_loescht_keine_fremde_mail(klient, db, welt)
         "/api/nachrichten/verschieben", json={"ids": [nachrichten[0].id], "ordner_id": ziel.id}
     )
 
-    assert antwort.status_code == 400
-    assert antwort.json()["detail"] == "schlagwort_ordner_veraltet"
+    assert antwort.status_code == 409
+    assert antwort.json()["detail"] == "ordner_veraltet"
     assert quelle_srv.geloescht == [], "Eine fremde Mail wurde an der Quelle gelöscht."
     assert ziel_srv.angehaengt == []
     assert len(quelle_srv.ordner["INBOX"]["nachrichten"]) == 4
