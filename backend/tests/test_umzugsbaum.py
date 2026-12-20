@@ -213,6 +213,23 @@ def test_eine_datei_ohne_from_wird_kein_ordner(klient, db, welt):
     assert stand["ordner_fehler"] == []
 
 
+def test_ein_thunderbird_ordner_mit_punkt_ist_eine_mbox_und_weicht_dem_server_aus(klient, db, welt):
+    """„Kunden.alt“ ohne ``.mbox`` ist ein Thunderbird-Ordner, keine Datei der Art „alt“. Ein Server, der den Punkt im
+    Namen abweist (Dovecot mit Trenner ``/``), bekommt ihn mit ``_``; der zweite Lauf findet ihn wieder."""
+    server, ziel = welt
+    server.weist_ab = {"Kunden.alt"}
+    daten = _zip({"Kunden.alt": _mb(_roh("<a@example.org>", "Eins")), "Kunden.alt.sbd/2024": _mb(_roh("<b@example.org>", "Zwei"))})
+
+    stand = _abwarten(klient, _hoch(klient, ziel.id, daten).json()["id"])
+    assert (stand["fehler"], stand["ordner_fehler"]) == ("", [])
+    assert server.angelegt == ["Archiv/Kunden_alt", "Archiv/Kunden_alt/2024"]
+    assert sorted(p for p, *_ in server.angehaengt) == ["Archiv/Kunden_alt", "Archiv/Kunden_alt/2024"]
+
+    zweiter = _abwarten(klient, _hoch(klient, ziel.id, daten).json()["id"])
+    assert (zweiter["ordner_angelegt"], zweiter["importiert"], zweiter["uebersprungen"]) == ([], 0, 2)
+    assert server.angelegt == ["Archiv/Kunden_alt", "Archiv/Kunden_alt/2024"]
+
+
 def test_der_trenner_im_namen_wird_ersetzt_bei_namensraum_inbox(klient, db, monkeypatch):
     """Ein Server mit ``INBOX.`` und Trenner ``.``: „Kunden.alt“ würde zwei Ebenen, der Punkt wird zu ``_``."""
     server = Baumserver(trenner=b".", praefix="INBOX.")

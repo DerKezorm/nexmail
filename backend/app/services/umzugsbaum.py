@@ -28,6 +28,7 @@ import logging
 import re
 import threading
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -58,7 +59,7 @@ _VERFAHREN = {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfi
 
 #: Dateien, die nie eine mbox sind.
 _UEBERGEHEN_NAMEN = {".ds_store", "info.plist", "table_of_contents", "thumbs.db", "desktop.ini"}
-_UEBERGEHEN_ENDUNGEN = (".msf", ".plist", ".dat", ".json", ".html", ".htm", ".txt", ".eml", ".sqlite", ".db")
+_UEBERGEHEN_ENDUNGEN = (".msf", ".plist", ".sqlite", ".db")
 
 _LAUFWERK = re.compile(r"^[A-Za-z]:")
 _STEUERZEICHEN = re.compile(r"[\x00-\x1f\x7f]")
@@ -109,9 +110,8 @@ def _ordnerpfad(teile: list[str]) -> tuple[str, ...] | None:
     # Apple Mail: ``Name.mbox/mbox`` ist der Ordner ``Name``.
     if klein == "mbox" and teile[:-1] and teile[-2].lower().endswith(".mbox"):
         return tuple(verzeichnisse)
-    if "." in datei.strip(".") and not klein.endswith((".mbox", ".mbx")):
-        # Eine andere Endung (``.pdf``, ``.zip`` …) ist keine mbox; Thunderbird schreibt seine ohne Endung.
-        return None
+    # ⚠️ **Eine andere Endung heißt nichts.** „Kunden.alt“ ist ein Thunderbird-Ordner mit Punkt im Namen, keine Datei
+    # der Art „alt“. Ob es eine mbox ist, entscheidet der Inhalt (``_ist_mbox``), nicht der Name.
     return (*verzeichnisse, _stamm(datei))
 
 
@@ -168,8 +168,12 @@ def pruefen(datei: Path) -> list[Knoten]:
     """Ein hochgeladenes ZIP prüfen, bevor ein Vorgang anläuft: Form und Grenzen, aus dem Verzeichnis."""
     try:
         with zipfile.ZipFile(datei) as archiv:
-            return planen(archiv)
-    except zipfile.BadZipFile as fehler:
+            plan = planen(archiv)
+            # Der Name sagt nicht, ob es eine mbox ist (``_ordnerpfad``); der Anfang jedes Eintrags sagt es.
+            if not any(_ist_mbox(archiv, e) for k in plan for e in k.eintraege):
+                raise AustauschFehler("zip_ohne_mbox")
+            return plan
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError, NotImplementedError) as fehler:
         raise AustauschFehler("zip_unlesbar") from fehler
 
 
@@ -233,6 +237,30 @@ def _ist_mbox(archiv: zipfile.ZipFile, eintrag: zipfile.ZipInfo) -> bool:
         return strom.read(5) == b"From "
 
 
+def _anlegen(db: Session, konto: Konto, name: str, eltern: Ordner, trenner: str) -> Ordner | None:
+    """Einen Ordner des Baums anlegen, oder ``None``, wenn der Server ihn abweist.
+
+    ⚠️ **Ein Punkt im Namen geht nicht überall** (gemessen am 20.12.2026 gegen Dovecot mit Trenner ``/``: „Kunden.alt“
+    abgewiesen, mit Trenner ``.`` ist der Punkt ohnehin schon ersetzt). Weist der Server einen Namen mit Punkt ab, kommt
+    ein zweiter Versuch mit ``_``; vorher wird nachgesehen, ob es den so benannten schon gibt.
+    """
+    try:
+        return ordnerdienst.anlegen(db, konto, name, eltern)
+    except ordnerdienst.OrdnerFehler as fehler:
+        logger.info("A folder from the archive was not created: %s.", fehler.kennung)
+        if fehler.kennung != "ordner_anlegen_abgewiesen" or "." not in name:
+            return None
+    ersatz = name.replace(".", "_")
+    vorhanden = next((o for o in konto.ordner if o.pfad == f"{eltern.pfad}{trenner}{ersatz}"), None)
+    if vorhanden is not None:
+        return vorhanden
+    try:
+        return ordnerdienst.anlegen(db, konto, ersatz, eltern)
+    except ordnerdienst.OrdnerFehler as fehler:
+        logger.info("A folder from the archive was not created: %s.", fehler.kennung)
+        return None
+
+
 def baum_importieren(
     db: Session,
     konto: Konto,
@@ -280,12 +308,14 @@ def baum_importieren(
 
             name = saeubern(knoten.pfad[-1], trenner)
             pfad = f"{eltern.pfad}{trenner}{name}"
-            ordner = next((o for o in konto.ordner if o.pfad == pfad), None)
+            # Auch unter dem Ersatznamen von ``_anlegen`` (Punkt zu ``_``), sonst legt der zweite Lauf ihn neu an.
+            ersatz = f"{eltern.pfad}{trenner}{name.replace('.', '_')}"
+            ordner = next((o for o in konto.ordner if o.pfad == pfad), None) or next(
+                (o for o in konto.ordner if o.pfad == ersatz), None
+            )
             if ordner is None:
-                try:
-                    ordner = ordnerdienst.anlegen(db, konto, name, eltern)
-                except ordnerdienst.OrdnerFehler as fehler:
-                    logger.info("A folder from the archive was not created: %s.", fehler.kennung)
+                ordner = _anlegen(db, konto, name, eltern, trenner)
+                if ordner is None:
                     bericht.ordner_fehler.append(knoten.anzeige)
                     bericht.ordner_fertig += 1
                     continue
