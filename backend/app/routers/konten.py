@@ -630,8 +630,15 @@ def ordner(konto_id: str, person: AngemeldeterBenutzer, db: DbSession) -> list[O
     ]
 
 
+#: ⚠️ **Die Länge prüft ``ordnerdienst.name_pruefen``, nicht das Schema**
+#: (20.12.2026): Mit ``max_length=100`` kam ein 422 ohne Kennung, und die
+#: Oberfläche sagte nur „Das hat nicht geklappt.“ Die Schranke hier fängt nur
+#: Unsinn ab; ab ``MAX_NAME`` sagt die Meldung, ab wann.
+ORDNERNAME_SCHRANKE = 1000
+
+
 class NeuerOrdner(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=ORDNERNAME_SCHRANKE)
     #: Unter welchem Ordner er entstehen soll. Leer heißt: oberste Ebene.
     eltern_id: int | None = None
 
@@ -712,7 +719,7 @@ def ordner_anlegen(
 
 
 class OrdnerName(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=ORDNERNAME_SCHRANKE)
 
 
 @router.put("/{konto_id}/ordner/{ordner_id}", response_model=OrdnerAntwort)

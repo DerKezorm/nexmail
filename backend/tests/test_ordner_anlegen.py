@@ -157,6 +157,21 @@ def test_ein_gescheitertes_abonnement_wirft_den_ordner_nicht_weg(db, konto, monk
     assert neu.pfad == "Rechnungen"
 
 
+@pytest.mark.parametrize("art", ["anlegen", "umbenennen"])
+def test_ein_zu_langer_name_sagt_ab_wann(klient, db, welt, art):
+    """⚠️ Bis 20.12.2026 wies schon das Schema ab 101 Zeichen mit 422 ab, und
+    die Oberfläche sagte nur „Das hat nicht geklappt.“ Jetzt sagt die Meldung
+    die Grenze, wie `name_pruefen` es vorsieht."""
+    _server, konto = welt  # noqa: F811
+    if art == "anlegen":
+        antwort = klient.post(f"/api/konten/{konto.id}/ordner", json={"name": "a" * 101})
+    else:
+        vorhanden = ordnerdienst.anlegen(db, konto, "Kurz")
+        antwort = klient.put(f"/api/konten/{konto.id}/ordner/{vorhanden.id}", json={"name": "a" * 101})
+    assert antwort.status_code == 400, antwort.text
+    assert antwort.json() == {"detail": "ordner_name_zu_lang", "werte": {"max": ordnerdienst.MAX_NAME}}
+
+
 def test_ein_anderer_kann_hier_nichts_anlegen(klient):
     """Die Adresse ist ohne Anmeldung zu."""
     antwort = klient.post("/api/konten/fremd/ordner", json={"name": "Test"})
