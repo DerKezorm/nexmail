@@ -62,6 +62,7 @@ import { Postfachgruppen } from './components/Postfachgruppen'
 import type { Suchbereich } from './components/Kopfleiste'
 import { Kontextmenue } from './components/Kontextmenue'
 import { useNachfrage } from './components/Nachfrage'
+import { endgueltigGemeint } from './lib/endgueltig'
 import type { MenueEintrag } from './components/Kontextmenue'
 import { Aktionsblatt } from './components/Aktionsblatt'
 import { Auswahlleiste } from './components/Auswahlleiste'
@@ -127,6 +128,7 @@ import {
   ordnerUmbenennen,
   ordnerAlsGelesen,
   ordnerLeeren,
+  endgueltigLoeschen,
   schlagwortAnlegen,
   schlagwortSetzen,
   schlagworteLaden,
@@ -1448,20 +1450,46 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
     [vorDerHandlung, merkeRueckweg, nachDerHandlung, stammLaden, listeLaden, danach, t],
   )
 
+  /* ⚠️ **Löschen im Papierkorb heißt endgültig löschen, nach einer Rückfrage**
+     (20.12.2026, `lib/endgueltig.ts`). Gefragt wird wie beim Leeren, gelöscht
+     über `/endgueltig`, ohne Rückgängig. Ein Weg für Entf, Kontextmenü,
+     Kopfleiste, Wisch und Auswahlleiste. */
+  const loeschen = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0) return
+      if (!endgueltigGemeint(ids, nachrichtenRef.current, ordner)) {
+        await handeln(() => zug('loeschen', ids), t('rueck.geloescht'), ids)
+        return
+      }
+      const ja = await fragen({
+        titel: t('aktion.endgueltig_titel'),
+        text: t('aktion.endgueltig_text', { count: ids.length }),
+        knopf: t('aktion.endgueltig_loeschen'),
+        gefaehrlich: true,
+      })
+      if (ja !== true) return
+      await handeln(async () => {
+        const ergebnis = await endgueltigLoeschen(ids)
+        return { bewegt: ergebnis.bewegt, nicht_bewegt: ergebnis.nicht_bewegt, rueckweg: null }
+      }, '', ids)
+    },
+    [ordner, handeln, fragen, t],
+  )
+
   /* Was ein Wisch tut — dieselben Wege wie die Tasten Entf und E bzw. das
      Kontextmenue, samt der Rueckgaengig-Leiste. Der Wisch ist nur eine
      weitere Hand am selben Hebel, kein eigener. */
   const wischAusfuehren = useCallback(
     (n: Nachricht, aktion: WischAktion) => {
       if (aktion === 'loeschen') {
-        void handeln(() => zug('loeschen', [n.id]), t('rueck.geloescht'), [n.id])
+        void loeschen([n.id])
       } else if (aktion === 'archivieren') {
         void handeln(() => zug('archivieren', [n.id]), t('rueck.archiviert'), [n.id])
       } else if (aktion === 'gelesen') {
         void flagSetzen(n.id, { gelesen: !n.gelesen })
       }
     },
-    [handeln, flagSetzen, t],
+    [handeln, loeschen, flagSetzen, t],
   )
 
   async function zurueck() {
@@ -1606,9 +1634,13 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
       const ids = betroffene()
       if (ids.length === 0) return
 
+      // Über einem Fenster (etwa der Rückfrage zum endgültigen Löschen)
+      // gelten Entf und E nicht der Liste dahinter.
+      if (document.querySelector('[aria-modal="true"]')) return
+
       if (e.key === 'Delete') {
         e.preventDefault()
-        void handeln(() => zug('loeschen', ids), t('rueck.geloescht'), ids)
+        void loeschen(ids)
       }
       if (e.key.toLowerCase() === 'e' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault()
@@ -1621,7 +1653,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
     }
     document.addEventListener('keydown', beiTaste)
     return () => document.removeEventListener('keydown', beiTaste)
-  }, [betroffene, handeln, mehrfach.length, menue, t, verfassen.offen, mitLesebereich, lesemodus, geoeffnet, ansicht, nachrichten, schmal])
+  }, [betroffene, handeln, loeschen, mehrfach.length, menue, t, verfassen.offen, mitLesebereich, lesemodus, geoeffnet, ansicht, nachrichten, schmal])
 
   /* ⚠️ **Strg+Umschalt+P, nicht mehr Strg+K** (seit 23.11.2026): Strg+K springt
      in allen nex-Apps in die Suche (`SearchField`); die Palette nimmt das Kürzel,
@@ -2036,7 +2068,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
           text: t('aktion.loeschen'),
           symbol: <Trash2 />,
           gefaehrlich: true,
-          tun: () => void handeln(() => zug('loeschen', ids), t('rueck.geloescht'), ids),
+          tun: () => void loeschen(ids),
         },
       ]
   }
@@ -2852,7 +2884,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
                   if (aktion === 'markieren') {
                     void flagSetzen(n.id, { markiert: !n.markiert })
                   } else if (aktion === 'loeschen') {
-                    void handeln(() => zug('loeschen', [n.id]), t('rueck.geloescht'), [n.id])
+                    void loeschen([n.id])
                   } else {
                     void handeln(() => zug('archivieren', [n.id]), t('rueck.archiviert'), [n.id])
                   }
@@ -2895,7 +2927,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
                     aufLoeschen={() => {
                       const ids = mehrfach
                       setAuswahlmodus(false)
-                      void handeln(() => zug('loeschen', ids), t('rueck.geloescht'), ids)
+                      void loeschen(ids)
                     }}
                     aufArchivieren={() => {
                       const ids = mehrfach

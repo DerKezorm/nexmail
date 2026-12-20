@@ -465,6 +465,11 @@ export async function zug(
   return api.senden(`/api/nachrichten/${weg}`, { ids: ids.map(Number) })
 }
 
+/** Endgültig löschen, ohne Rückweg. Der Server nimmt nur Mails aus Papierkorb und Junk. */
+export async function endgueltigLoeschen(ids: string[]): Promise<Zugergebnis> {
+  return api.senden('/api/nachrichten/endgueltig', { ids: ids.map(Number) })
+}
+
 export async function verschieben(ids: string[], ordnerId: string): Promise<Zugergebnis> {
   return api.senden('/api/nachrichten/verschieben', {
     ids: ids.map(Number),
