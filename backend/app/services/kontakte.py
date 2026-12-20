@@ -653,14 +653,15 @@ def _gruppenname_pruefen(
         raise KontaktFehler("gruppe_name_fehlt")
     # Gross/klein trennt keine Gruppen - dieselbe Regel wie bei den
     # Postfach-Schlagworten. Verglichen wird klein, behalten die Schreibweise.
-    frage = select(Kontaktgruppe).where(
-        Kontaktgruppe.benutzer_id == person.id,
-        func.lower(Kontaktgruppe.name) == sauber.lower(),
-    )
-    if ausser_id is not None:
-        frage = frage.where(Kontaktgruppe.id != ausser_id)
-    if db.execute(frage).scalar_one_or_none() is not None:
-        raise KontaktFehler("gruppe_schon_da", name=sauber)
+    # ⚠️ **In Python, nicht mit SQLites ``lower``.** Das faltet nur ASCII:
+    # Gegen „Ärzte" fand die Pruefung ein zweites „Ärzte" nicht, und erst die
+    # Eindeutigkeit der Tabelle schlug an, mit 500 (20.12.2026). Es sind eine
+    # Handvoll Gruppen je Benutzer.
+    for gruppen_id, vorhanden in db.execute(
+        select(Kontaktgruppe.id, Kontaktgruppe.name).where(Kontaktgruppe.benutzer_id == person.id)
+    ).all():
+        if gruppen_id != ausser_id and vorhanden.strip().lower() == sauber.lower():
+            raise KontaktFehler("gruppe_schon_da", name=sauber)
     return sauber
 
 

@@ -809,3 +809,29 @@ def test_gesammelte_wegwerfen_raeumt_die_mitgliedschaften(db, person):
 
     assert kontakte.gruppen(db, person)[0]["mitglieder"] == 0
     assert _mitgliedszeilen(db, person) == 0
+
+
+@pytest.mark.parametrize("name,doppel", [("Ärzte", "Ärzte"), ("Ärzte", "ärzte"), ("Übungsleiter", "ÜBUNGSLEITER")])
+def test_ein_gruppenname_mit_umlaut_kommt_nicht_zweimal_hinein(klient, name, doppel):
+    """⚠️ SQLites ``lower`` faltet nur ASCII: „Ärzte" ein zweites Mal gab bis
+    zum 20.12.2026 500 statt der Kennung. Über die Adressen, anlegen und
+    umbenennen."""
+    from conftest import einrichten
+
+    einrichten(klient)
+    erste = klient.post("/api/kontakte/gruppen", json={"name": name})
+    assert erste.status_code == 201, erste.text
+    zweite = klient.post("/api/kontakte/gruppen", json={"name": doppel})
+    assert zweite.status_code == 400, zweite.text
+    assert zweite.json()["detail"] == "gruppe_schon_da"
+
+    andere = klient.post("/api/kontakte/gruppen", json={"name": "Nachbarn"}).json()
+    umbenannt = klient.patch(f"/api/kontakte/gruppen/{andere['id']}", json={"name": doppel})
+    assert umbenannt.status_code == 400, umbenannt.text
+    assert umbenannt.json()["detail"] == "gruppe_schon_da"
+    # Die eigene Schreibweise ändern geht.
+    selbst = klient.patch(f"/api/kontakte/gruppen/{erste.json()['id']}", json={"name": doppel})
+    assert selbst.status_code == 200, selbst.text
+    assert [g["name"] for g in klient.get("/api/kontakte/gruppen").json()] == sorted(
+        [doppel, "Nachbarn"], key=str.lower
+    )
