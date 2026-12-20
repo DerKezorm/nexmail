@@ -45,6 +45,7 @@ import logging
 import os
 import threading
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 from datetime import datetime, time, timedelta
 
 import http_ece
@@ -62,6 +63,7 @@ from sqlalchemy.orm import Session
 from .. import crypto
 from ..config import get_settings
 from ..db import SessionLocal, einstellung_lesen, einstellung_schreiben
+from ..meldung import Meldung as Kennung
 from ..models import Benutzer, Konto, Nachricht, Ordner, PushAnmeldung, konto_drin, utcnow
 from .zeit import zone_der_anwendung
 
@@ -233,6 +235,36 @@ def _rumpf(meldung: Meldung) -> bytes:
     return daten[:RUMPF_GRENZE]
 
 
+class EndpunktFehler(Kennung):
+    """Ein Mitteilungs-Endpunkt, an den nexmail nicht sendet (``endpunkt_pruefen``)."""
+
+
+def endpunkt_pruefen(url: str) -> None:
+    """Darf nexmail an diesen Mitteilungs-Endpunkt POSTen? Wirft sonst ``EndpunktFehler`` mit der Kennung.
+
+    ⚠️ **Der Endpunkt kommt aus dem Browser, also vom Benutzer** (20.12.2026). Bis 0.40.3 nahm nexmail jede Adresse
+    und schickte bei jeder Meldung (und bei „Probe“, so oft man wollte) einen POST dorthin, auch ``http://`` in das
+    eigene Netz des Betreibers oder an den Container selbst. Echte Endpunkte sind ``https`` bei den Push-Diensten der
+    Browser (Google, Mozilla, Apple, Microsoft), also im Internet. Darum derselbe Riegel wie beim Bildvermittler:
+    ``https``, kein Benutzer in der Adresse, und jede Adresse, auf die der Name zeigt, liegt draußen. Geprüft beim
+    Anmelden und vor jedem Senden (ein Name kann später woanders hinzeigen); Weiterleitungen folgt ``zustellen`` nicht.
+    Das Restrisiko zwischen Prüfung und Abruf (DNS-Rebinding) steht bei ``bildvermittler.adresse_pruefen``.
+    Der Weg der iPhone-App geht über ``NEXMAIL_PUSH_RELAY`` und ist davon nicht berührt."""
+    from . import bildvermittler
+
+    teile = urlsplit(url)
+    if teile.scheme != "https" or not teile.hostname or teile.username or teile.password:
+        raise EndpunktFehler("push_endpunkt_unerlaubt")
+    try:
+        bildvermittler.adresse_pruefen(url)
+    except bildvermittler.Abgelehnt as fehler:
+        if fehler.kennung == "bild_adresse_im_eigenen_netz":
+            raise EndpunktFehler("push_endpunkt_im_eigenen_netz") from fehler
+        if fehler.kennung == "bild_nicht_erreichbar":
+            raise EndpunktFehler("push_endpunkt_nicht_erreichbar") from fehler
+        raise EndpunktFehler("push_endpunkt_unerlaubt") from fehler
+
+
 def zustellen(db: Session, anmeldung: PushAnmeldung, meldung: Meldung) -> None:
     """Eine Meldung an genau ein Geraet.
 
@@ -270,7 +302,15 @@ def zustellen(db: Session, anmeldung: PushAnmeldung, meldung: Meldung) -> None:
     )
 
     try:
-        with httpx.Client(timeout=10.0) as klient:
+        endpunkt_pruefen(anmeldung.endpunkt)
+    except EndpunktFehler as absage:
+        # Eine Zeile von vor dem 20.12.2026 oder ein Name, der inzwischen ins eigene Netz zeigt: nicht senden, nicht
+        # löschen (ein Namensdienst, der gerade nicht antwortet, ist kein erloschenes Abonnement).
+        logger.warning("A push endpoint was refused before sending (%s).", absage)
+        raise Zustellfehler(str(absage)) from absage
+
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=False, trust_env=False) as klient:
             antwort = klient.post(anmeldung.endpunkt, content=verschluesselt, headers=kopf)
     except httpx.HTTPError as fehler:
         raise Zustellfehler(str(fehler)) from fehler

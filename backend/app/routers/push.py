@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ..deps import AngemeldeterBenutzer, DbSession
+from ..meldung import MeldungHttp
 from ..models import PushAnmeldung
 from ..services import push as dienst
 
@@ -121,10 +122,27 @@ def anmelden(
     Rechner ein zweiter Benutzer an, gehoert das Abonnement ab dann ihm — der
     Browser hat nur eines. Andernfalls bekaeme der Vorgaenger weiter die
     Meldungen, und niemand fuende heraus, warum.
+
+    ⚠️ **Aber nur mit denselben Schluesseln** (seit 20.12.2026). Derselbe Browser schickt zu seinem Abonnement immer
+    dieselben ``p256dh`` und ``auth``; das ``auth``-Geheimnis kennt nur er. Wer bloss die Adresse eines fremden
+    Endpunkts kennt, bekam ihn vorher mit eigenen Schluesseln zugesprochen, und der andere bekam keine Meldung mehr
+    (sie liess sich nicht mehr entschluesseln). Jetzt: 409 ``push_endpunkt_vergeben``, der Besitzer behaelt ihn.
+
+    ⚠️ **Und nur an einen Push-Dienst im Internet** (``dienst.endpunkt_pruefen``): ``https``, nicht ins eigene Netz.
     """
+    try:
+        dienst.endpunkt_pruefen(wunsch.endpunkt)
+    except dienst.EndpunktFehler as absage:
+        raise MeldungHttp.aus(absage, status.HTTP_400_BAD_REQUEST) from absage
     zeile = db.scalar(
         select(PushAnmeldung).where(PushAnmeldung.endpunkt == wunsch.endpunkt)
     )
+    if (
+        zeile is not None
+        and zeile.benutzer_id != person.id
+        and (zeile.p256dh, zeile.auth) != (wunsch.p256dh, wunsch.auth)
+    ):
+        raise MeldungHttp(status.HTTP_409_CONFLICT, "push_endpunkt_vergeben", {})
     if zeile is None:
         zeile = PushAnmeldung(endpunkt=wunsch.endpunkt)
         db.add(zeile)

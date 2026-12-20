@@ -111,6 +111,24 @@ class Postbote:
         return httpx.Response(self.status, request=httpx.Request("POST", url))
 
 
+@pytest.fixture(autouse=True)
+def namen_zeigen_ins_internet(monkeypatch):
+    """Jeder Name löst auf eine Adresse im Internet auf (``push.example.com`` gibt es nicht wirklich): Seit dem
+    20.12.2026 prüft nexmail beim Anmelden und vor jedem Senden, wohin der Endpunkt zeigt. Ein Test, der einen Namen
+    ins eigene Netz zeigen lassen will, setzt ``NAMEN`` für diesen Namen."""
+    from app.services import bildvermittler
+
+    def aufloesen(host, *_a, **_k):
+        return [(2, 1, 6, "", (NAMEN.get(host, "93.184.216.34"), 443))]
+
+    NAMEN.clear()
+    monkeypatch.setattr(bildvermittler.socket, "getaddrinfo", aufloesen)
+
+
+#: Abweichende Antworten des Namensdienstes je Test (``namen_zeigen_ins_internet``).
+NAMEN: dict[str, str] = {}
+
+
 @pytest.fixture
 def welt(klient, db):
     einrichten(klient)
@@ -623,3 +641,86 @@ def test_den_browser_eines_anderen_kontos_entfernt_niemand(klient, zweiter_klien
     db.expire_all()
     assert db.get(PushAnmeldung, fremd) is not None
     assert zweiter_klient.get("/api/push/geraete").json() == []
+
+
+# --------------------------------------------------------------------------- #
+# Wohin ein Endpunkt zeigen darf, und wem er gehört (20.12.2026)
+# --------------------------------------------------------------------------- #
+
+
+def _anmelden(klient, endpunkt: str, p256dh: str = "BPp256dh-schluessel", auth: str = "auth-geheimnis"):
+    return klient.post("/api/push/anmelden", json={"endpunkt": endpunkt, "p256dh": p256dh, "auth": auth})
+
+
+@pytest.mark.parametrize(
+    ("endpunkt", "kennung"),
+    [
+        ("http://push.example.com/abo", "push_endpunkt_unerlaubt"),
+        ("ftp://push.example.com/abo", "push_endpunkt_unerlaubt"),
+        ("https://jemand:geheim@push.example.com/abo", "push_endpunkt_unerlaubt"),
+        ("https://127.0.0.1/abo", "push_endpunkt_im_eigenen_netz"),
+        ("https://10.0.0.5:8740/abo", "push_endpunkt_im_eigenen_netz"),
+        ("https://169.254.169.254/latest", "push_endpunkt_im_eigenen_netz"),
+        ("https://[::1]/abo", "push_endpunkt_im_eigenen_netz"),
+        ("https://drinnen.example.com/abo", "push_endpunkt_im_eigenen_netz"),
+    ],
+)
+def test_ein_endpunkt_ausserhalb_des_internets_wird_nicht_angenommen(klient, welt, db, postbote, endpunkt, kennung):
+    NAMEN["drinnen.example.com"] = "172.16.0.9"
+    antwort = _anmelden(klient, endpunkt)
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == kennung
+    assert db.query(PushAnmeldung).count() == 0
+    assert klient.post("/api/push/probe").status_code == 400  # kein Gerät da
+    assert postbote.sendungen == []
+
+
+def test_ein_endpunkt_bei_einem_push_dienst_geht_weiter(klient, welt, db, postbote):
+    browser = Browser("https://fcm.googleapis.com/fcm/send/abc")
+    antwort = _anmelden(klient, browser.endpunkt, p256dh=browser.p256dh, auth=browser.auth)
+    assert antwort.status_code == 200, antwort.text
+    assert klient.post("/api/push/probe").status_code == 204
+    assert [u for u, _, _ in postbote.sendungen] == ["https://fcm.googleapis.com/fcm/send/abc"]
+
+
+def test_vor_dem_senden_wird_noch_einmal_geprueft(welt, db, postbote):
+    """Eine Zeile von vorher (``http://`` ins eigene Netz) und ein Name, der inzwischen nach drinnen zeigt: kein POST,
+    und die Zeile bleibt (ein Namensdienst, der irrt, ist kein erloschenes Abonnement)."""
+    alt = Browser("http://10.0.0.5:8740/abo").anmelden(db, welt)
+    umgezogen = Browser("https://umgezogen.example.com/abo").anmelden(db, welt)
+    NAMEN["umgezogen.example.com"] = "172.16.1.20"
+    for anmeldung in (alt, umgezogen):
+        with pytest.raises(push.Zustellfehler):
+            push.zustellen(db, anmeldung, push.Meldung(titel="t", text="t", ziel="/", marke="m"))
+    assert postbote.sendungen == []
+    assert db.query(PushAnmeldung).count() == 2
+
+
+def test_den_endpunkt_eines_anderen_kontos_uebernimmt_niemand(klient, zweiter_klient, welt, db):
+    from conftest import anmelden, zweiten_benutzer_anlegen
+
+    assert _anmelden(klient, "https://push.example.com/fremd").status_code == 200
+    _, geheimnis = zweiten_benutzer_anlegen(db)
+    anmelden(zweiter_klient, "zweiter", "auch-geheim-456", geheimnis)
+
+    antwort = _anmelden(zweiter_klient, "https://push.example.com/fremd", p256dh="BPandere", auth="anderes-auth")
+    assert antwort.status_code == 409
+    assert antwort.json()["detail"] == "push_endpunkt_vergeben"
+    db.expire_all()
+    (zeile,) = db.query(PushAnmeldung).all()
+    assert zeile.benutzer_id == welt.id
+    assert (zeile.p256dh, zeile.auth) == ("BPp256dh-schluessel", "auth-geheimnis")
+
+
+def test_am_geteilten_rechner_wandert_das_abonnement_weiter(klient, zweiter_klient, welt, db):
+    """Derselbe Browser, ein anderes Konto: dieselben Schlüssel, also derselbe Browser; das Abonnement wandert mit."""
+    from conftest import anmelden, zweiten_benutzer_anlegen
+
+    assert _anmelden(klient, "https://push.example.com/geteilt").status_code == 200
+    zweiter, geheimnis = zweiten_benutzer_anlegen(db)
+    anmelden(zweiter_klient, "zweiter", "auch-geheim-456", geheimnis)
+
+    assert _anmelden(zweiter_klient, "https://push.example.com/geteilt").status_code == 200
+    db.expire_all()
+    (zeile,) = db.query(PushAnmeldung).all()
+    assert zeile.benutzer_id == zweiter.id

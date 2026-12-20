@@ -90,6 +90,10 @@ class Relay:
         return [json.loads(oeffnen(r["enc"], privat)) for _, r in self.sendungen]
 
 
+# Die Browser-Endpunkte hier (``test_push.Browser``) zeigen ins Internet; seit 20.12.2026 wird das vor dem Senden geprüft.
+from test_push import namen_zeigen_ins_internet  # noqa: E402, F401
+
+
 @pytest.fixture(autouse=True)
 def bremse_frei():
     anmeldebremse.zuruecksetzen()
