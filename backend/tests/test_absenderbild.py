@@ -382,10 +382,13 @@ def test_die_adresse_liefert_das_logo_mit_schutz(klient, db, netz, person, monke
     assert "private" in antwort.headers["cache-control"]
 
 
-def test_ohne_logo_wunsch_ist_es_404(klient, db, netz, person, monkeypatch, test_wurzel):
+def test_ohne_logo_wunsch_gibt_es_kein_bild(klient, db, netz, person, monkeypatch, test_wurzel):
+    """Die eigene Oberflaeche bekommt 204 (ohne Konsolenfehler im Browser), die iPhone-App weiter 404."""
     _mit_bank(netz, monkeypatch, test_wurzel)
     antwort = klient.get("/api/absenderbild", params={"adresse": "info@bank.test"})
-    assert antwort.status_code == 404
+    assert antwort.status_code == 204
+    assert antwort.content == b""
+    assert "private" in antwort.headers["cache-control"]
     assert netz.fragen == []
 
 

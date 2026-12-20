@@ -4,7 +4,7 @@
  * Server (`services/absenderbild.py`); hier steht nur, wie es aussieht.
  *
  * ⚠️ **Die Initialen liegen immer darunter.** Das Bild legt sich erst
- * darüber, wenn es geladen ist, und ein 404 („kein Bild") lässt sie stehen.
+ * darüber, wenn es geladen ist, und ein 204 („kein Bild"; vor dem 20.12.2026 ein 404, das der Browser als Fehler in die Konsole schrieb) lässt sie stehen.
  * So springt die Zeile nicht, und ein fehlendes Bild sieht nicht aus wie ein
  * kaputtes.
  *
@@ -35,7 +35,7 @@ export function Absenderbild({ person, quelle, groesse }: Props) {
     <span
       aria-hidden
       data-absenderbild={geladen ? 'bild' : 'initialen'}
-      // Für die Tests: Nach einem 404 ist das `img` weg, die Adresse bleibt.
+      // Für die Tests: Ohne Bild (204) ist das `img` weg, die Adresse bleibt.
       data-quelle={quelle || undefined}
       className={
         'relative flex shrink-0 items-center justify-center overflow-hidden rounded-pill ' +
