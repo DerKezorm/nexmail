@@ -178,6 +178,10 @@ export function VerfassenFenster({
   const [betreff, setBetreff] = useState('')
   const [html, setHtml] = useState('')
   const [anlagen, setAnlagen] = useState<Anlage[]>([])
+  /* Dateien, die nicht angehängt wurden (zu groß, nicht lesbar). ⚠️ **Sie gehen nicht still verloren** (20.12.2026):
+     Bis dahin stand nur ein roter Satz da, Senden blieb frei, und die Mail ging ohne die Datei hinaus. Jetzt fragt
+     Senden einmal nach, wie die Anhang-Erinnerung. */
+  const [abgelehnt, setAbgelehnt] = useState<string[]>([])
   const [ziehtDatei, setZiehtDatei] = useState(false)
 
   const [kopieZeigen, setKopieZeigen] = useState(false)
@@ -372,6 +376,7 @@ export function VerfassenFenster({
     if (!offen) return
     setFehler('')
     setAnlagen([])
+    setAbgelehnt([])
     setBlindkopie('')
     setBlindZeigen(false)
     setPlanOffen(false)
@@ -611,6 +616,7 @@ export function VerfassenFenster({
     for (const datei of Array.from(dateien)) {
       if (datei.size > MAX_ANHANG_MB * 1024 * 1024) {
         setFehler(t('serverfehler.anhang_zu_gross', { name: datei.name, max_mb: MAX_ANHANG_MB }))
+        setAbgelehnt((alt) => [...alt, datei.name])
         continue
       }
       /* ⚠️ **Die Zeile ist ihr eigener Schlüssel, nicht der Dateiname.** Zwei
@@ -632,6 +638,7 @@ export function VerfassenFenster({
            nicht lesen. Eine leere Zeile bliebe stehen und ginge nie hinaus. */
         setAnlagen((alt) => alt.filter((a) => a !== zeile))
         setFehler(t('verfassen.anhang_nicht_lesbar', { name: datei.name }))
+        setAbgelehnt((alt) => [...alt, datei.name])
       }
     }
   }
@@ -841,14 +848,34 @@ export function VerfassenFenster({
     )
   }
 
+  /** Hängt eine gewählte Datei nicht an, wird vor dem Senden einmal gefragt, über dieselbe Nachfrage wie die
+   *  Anhang-Erinnerung. `false` heißt: nicht senden, das Fenster bleibt, wie es ist. Nach einem Ja gilt die Wahl;
+   *  die Liste leert sich, damit dieselbe Datei nicht bei jedem Versuch wieder gefragt wird. */
+  async function ohneAbgelehnteEinverstanden(): Promise<boolean> {
+    if (abgelehnt.length === 0) return true
+    frageOffen.current = true
+    const trotzdem = await fragen({
+      titel: t('verfassen.abgelehnt_frage_titel', { count: abgelehnt.length }),
+      text: t('verfassen.abgelehnt_frage_text', { namen: abgelehnt.join(', '), count: abgelehnt.length }),
+      knopf: t('aktion.senden'),
+    })
+    frageOffen.current = false
+    if (trotzdem !== true) return false
+    setAbgelehnt([])
+    return true
+  }
+
   async function senden() {
+    const gefragt = abgelehnt.length > 0
+    if (!(await ohneAbgelehnteEinverstanden())) return
     /* Die Anhang-Erinnerung: Steht im eigenen Text etwas von einem Anhang und
        hängt keiner dran, wird einmal nachgefragt. Abbrechen lässt das Fenster
        unverändert offen; mit Anhang oder ohne Treffer ändert sich nichts am
        bisherigen Weg. ⚠️ Gezählt werden **alle** Anlagen, auch eingefügte
        Bilder: Wer „anbei das Foto" schreibt und es in den Text setzt, hat es
        dran — eine Nachfrage wäre da schlicht falsch. */
-    if (anlagen.length === 0 && erwaehntAnhang(eigenerText(html, signaturHtml))) {
+    // Wer eben „ohne die Datei" bestätigt hat, wird nicht ein zweites Mal gefragt.
+    if (!gefragt && anlagen.length === 0 && erwaehntAnhang(eigenerText(html, signaturHtml))) {
       frageOffen.current = true
       const trotzdem = await fragen({
         titel: t('verfassen.anhang_frage_titel'),
@@ -932,6 +959,7 @@ export function VerfassenFenster({
 
   async function planen(zeitpunkt: Date) {
     setPlanOffen(false)
+    if (!(await ohneAbgelehnteEinverstanden())) return
     setFehler('')
     setSendet(true)
     try {

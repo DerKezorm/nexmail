@@ -1991,6 +1991,10 @@
     "anhang_frage_titel": "Ohne Anhang senden?",
     "anhang_nicht_lesbar": "„{{name}}“ ließ sich nicht lesen. Ordner lassen sich nicht anhängen.",
     "anhang_frage_text": "Im Text steht etwas von einem Anhang, aber es ist keiner dran. Trotzdem senden?",
+    "abgelehnt_frage_titel_one": "Ohne diese Datei senden?",
+    "abgelehnt_frage_titel_other": "Ohne diese Dateien senden?",
+    "abgelehnt_frage_text_one": "Nicht angehängt: {{namen}}. Die Nachricht geht ohne sie hinaus.",
+    "abgelehnt_frage_text_other": "Nicht angehängt: {{namen}}. Die Nachricht geht ohne sie hinaus.",
     "empfaenger_entfernen": "{{adresse}} entfernen",
     "dateien_waehlen": "Dateien wählen …",
     "aus_immich": "Aus Immich …"

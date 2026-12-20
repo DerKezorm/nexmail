@@ -1991,6 +1991,10 @@
     "anhang_frage_titel": "Send without an attachment?",
     "anhang_nicht_lesbar": "“{{name}}” could not be read. Folders cannot be attached.",
     "anhang_frage_text": "The text mentions an attachment, but nothing is attached. Send anyway?",
+    "abgelehnt_frage_titel_one": "Send without this file?",
+    "abgelehnt_frage_titel_other": "Send without these files?",
+    "abgelehnt_frage_text_one": "Not attached: {{namen}}. The message goes out without it.",
+    "abgelehnt_frage_text_other": "Not attached: {{namen}}. The message goes out without them.",
     "empfaenger_entfernen": "Remove {{adresse}}",
     "dateien_waehlen": "Choose files …",
     "aus_immich": "From Immich …"
