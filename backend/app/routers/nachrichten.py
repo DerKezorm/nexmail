@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import case, false, func, or_, select
+from sqlalchemy.orm.exc import StaleDataError
 
 from ..config import get_settings
 from ..db import einstellung_lesen
@@ -1317,6 +1318,11 @@ def flags_setzen(
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     with abgleich.HALTER.schloss(konto.id):
+        # ⚠️ **Beim Warten kann der Abgleich sie entfernt haben** (B-002): Dann
+        # gibt es sie nicht mehr, und ihre alte UID hieße beim Server vielleicht
+        # schon eine andere Mail.
+        if not abgleich.noch_da(db, nachricht):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
         klient = imapdienst.fuer_konto(db, konto)
         try:
             klient.select_folder(nachricht.ordner.pfad, readonly=False)
@@ -1344,7 +1350,12 @@ def flags_setzen(
         .filter(Nachricht.ordner_id == nachricht.ordner_id, Nachricht.gelesen.is_(False))
         .count()
     )
-    db.commit()
+    try:
+        db.commit()
+    except StaleDataError as fehler:
+        # Während der Server den Befehl ausführte, ist sie verschwunden.
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from fehler
     ereignisdienst.melden(person.id)
     return _zeile(nachricht)
 

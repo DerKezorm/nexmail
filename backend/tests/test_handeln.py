@@ -588,3 +588,68 @@ def test_ein_scheiternder_faden_ist_kein_fehler(db, welt, im_faden, monkeypatch,
         im_faden[0].target()
     assert "not refreshed right away" in caplog.text
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+# --- B-002: Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
+
+
+def _wegnehmen(*kennungen: int) -> None:
+    """Die Zeilen so entfernen wie der Abgleich: von außen, an der Sitzung vorbei."""
+    from sqlalchemy import delete
+
+    from app.db import SessionLocal
+
+    with SessionLocal() as andere:
+        andere.execute(delete(Nachricht).where(Nachricht.id.in_(kennungen)))
+        andere.commit()
+
+
+@pytest.fixture
+def weg_beim_warten(monkeypatch):
+    """Wer das Schloss nimmt, findet die genannten Zeilen schon entfernt vor."""
+    echt = abgleich.HALTER.schloss
+    kennungen: list[int] = []
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            if kennungen:
+                _wegnehmen(*kennungen)
+                kennungen.clear()
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+    return kennungen
+
+
+def test_flags_an_einer_mail_die_beim_warten_verschwand_sind_404(klient, db, welt, weg_beim_warten):
+    """Und der Server bekommt keinen Befehl an eine UID, die nichts mehr meint."""
+    server, _, _ = welt
+    kennung = _mail(db, "Zweite").id
+    weg_beim_warten.append(kennung)
+
+    antwort = klient.post(f"/api/nachrichten/{kennung}/flags", json={"gelesen": True})
+
+    assert antwort.status_code == 404
+    assert not [z for z in server.protokoll if z.startswith("STORE")]
+
+
+def test_flags_an_einer_mail_die_beim_befehl_verschwand_sind_404(klient, db, welt, monkeypatch):
+    server, _, _ = welt
+    kennung = _mail(db, "Zweite").id
+    echt = server.add_flags
+
+    def add_flags(uids, flags):
+        echt(uids, flags)
+        _wegnehmen(kennung)
+
+    monkeypatch.setattr(server, "add_flags", add_flags)
+
+    antwort = klient.post(f"/api/nachrichten/{kennung}/flags", json={"markiert": True})
+
+    assert antwort.status_code == 404
