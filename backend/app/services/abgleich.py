@@ -107,7 +107,7 @@ class WartenFehler(Meldung):
 class NachrichtWeg(Exception):
     """Die Zeile der Mail ist fort, während auf Schloss oder Mailserver gewartet wurde.
 
-    ⚠️ **B-002 (Live-Protokoll seit 14.12.2026).** Wer den Text holt, markiert,
+    ⚠️ **Live-Protokoll seit 14.12.2026.** Wer den Text holt, markiert,
     verschiebt oder löscht, wartet: auf das Schloss des Postfachs, auf den
     Faden, auf den Mailserver. In der Zeit kann der Abgleich die Mail entfernen
     oder ein anderer Griff sie löschen. Danach warf ``db.refresh`` „Could not
@@ -174,7 +174,7 @@ def noch_da(db: Session, nachricht: Nachricht) -> bool:
 def noch_vorhanden(db: Session, nachrichten: list[Nachricht]) -> list[Nachricht]:
     """Die Mails der Auswahl, deren Zeile es noch gibt. Eine Abfrage je 500.
 
-    ⚠️ **Unter dem Schloss rufen, vor dem ersten Befehl an den Server** (B-002).
+    ⚠️ **Unter dem Schloss rufen, vor dem ersten Befehl an den Server** (20.12.2026).
     Der Abgleich, der vor uns dran war, kann Zeilen entfernt haben, und nach
     einer neuen ``UIDVALIDITY`` meint ihre alte UID beim Server eine andere
     Mail. Ein ``MOVE``, ``STORE`` oder ``EXPUNGE`` damit träfe die falsche, und
@@ -1199,7 +1199,7 @@ def koerper_holen(klient, db: Session, nachricht: Nachricht, *, waehlen: bool = 
     try:
         db.commit()
     except StaleDataError as fehler:
-        # Während der Server lieferte, ist die Zeile verschwunden (B-002).
+        # Während der Server lieferte, ist die Zeile verschwunden (20.12.2026).
         db.rollback()
         raise NachrichtWeg(kennung) from fehler
 

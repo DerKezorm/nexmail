@@ -396,7 +396,7 @@ def _gelesen_setzen(db: Any, nachrichten: list[Nachricht], gelesen: bool) -> int
         ordner = liste[0].ordner
         konto = db.get(Konto, liste[0].konto_id)
         with abgleich.HALTER.schloss(konto.id):
-            # Was beim Warten auf das Schloss verschwand, bleibt draussen (B-002).
+            # Was beim Warten auf das Schloss verschwand, bleibt draussen (20.12.2026).
             liste = abgleich.noch_vorhanden(db, liste)
             if not liste:
                 continue

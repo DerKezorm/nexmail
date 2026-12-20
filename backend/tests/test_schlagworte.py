@@ -850,7 +850,7 @@ def test_die_zahl_zaehlt_ohne_gross_und_klein(klient, db, welt):
     assert dienst.betroffene_zaehlen(db, nachricht.benutzer_id, "Wichtig") == 1
 
 
-# --- B-002: Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
+# --- Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
 
 
 @pytest.fixture

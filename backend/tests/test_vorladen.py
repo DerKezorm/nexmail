@@ -413,7 +413,7 @@ def _wegnehmen(kennung: int) -> None:
 def test_verschwindet_die_mail_waehrend_des_wartens_aufs_schloss_ist_sie_404(
     klient, db, konto, monkeypatch
 ):
-    """B-002: Der Abgleich hat sie entfernt, während das Öffnen anstand."""
+    """Der Abgleich hat sie entfernt, während das Öffnen anstand."""
     server = _welt(db, konto, monkeypatch)
     _einwerfen(server, "INBOX", 1, "Gleich weg", tage=900)
     abgleich.konto_abgleichen(db, konto)

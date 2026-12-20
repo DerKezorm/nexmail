@@ -1417,7 +1417,7 @@ def _doppel(monkeypatch, beim_abruf=None) -> FalscherServer:
 
 
 def test_verschwindet_die_mail_bevor_der_abruf_beginnt_ist_sie_404(api, db, person, monkeypatch):
-    """B-002: Der Faden findet sie nicht mehr; danach darf nichts sie neu lesen wollen."""
+    """Der Faden findet sie nicht mehr; danach darf nichts sie neu lesen wollen."""
     konto, eingang, _ = postfach(db, person)
     n = mail(db, person, konto, eingang, 1, koerper_geholt=None)
     _doppel(monkeypatch)

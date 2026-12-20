@@ -548,7 +548,7 @@ def test_eine_fremde_signatur_gehoert_mir_nicht(db, postfach):
         signaturen.entfernen(db, person, seine.id)
 
 
-# --- B-002: Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
+# --- Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
 
 
 @pytest.fixture

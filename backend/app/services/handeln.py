@@ -580,7 +580,7 @@ def ordner_als_gelesen(db: Session, konto: Konto, ordner: Ordner) -> int:
         return 0
 
     with abgleich.HALTER.schloss(konto.id):
-        # ⚠️ Was beim Warten auf das Schloss verschwand, bleibt draußen (B-002).
+        # ⚠️ Was beim Warten auf das Schloss verschwand, bleibt draußen (20.12.2026).
         offen = abgleich.noch_vorhanden(db, offen)
         if not offen:
             return 0
@@ -669,7 +669,7 @@ def endgueltig_loeschen(db: Session, nachrichten: list[Nachricht]) -> tuple[int,
 
     # ⚠️ **Das Postfach steht im Schlüssel, nicht erst an der Zeile.** Nach dem
     # ``rollback`` unten wird jede Zeile neu geladen, und eine, die inzwischen
-    # fort ist, wirft dann selbst (B-002).
+    # fort ist, wirft dann selbst (20.12.2026).
     gruppen: dict[tuple[str, int], list[Nachricht]] = {}
     for nachricht in {n.id: n for n in nachrichten}.values():
         gruppen.setdefault((nachricht.konto_id, nachricht.ordner_id), []).append(nachricht)

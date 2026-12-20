@@ -569,7 +569,7 @@ def _koerper_sicherstellen(db, nachricht: Nachricht) -> None:
     """Den Körper nachholen, falls er noch nie geholt wurde.
 
     ⚠️ **Verschwindet die Mail beim Warten, ist sie 404** wie in ``_meine``
-    (B-002): Schloss, Faden und Mailserver lassen dem Abgleich Zeit, sie zu
+    (20.12.2026): Schloss, Faden und Mailserver lassen dem Abgleich Zeit, sie zu
     entfernen.
     """
     if nachricht.koerper_geholt is not None:
@@ -1316,7 +1316,7 @@ def flags_setzen(
     konto = db.get(Konto, nachricht.konto_id)
 
     with abgleich.HALTER.schloss(konto.id):
-        # ⚠️ **Beim Warten kann der Abgleich sie entfernt haben** (B-002): Dann
+        # ⚠️ **Beim Warten kann der Abgleich sie entfernt haben** (20.12.2026): Dann
         # gibt es sie nicht mehr, und ihre alte UID hieße beim Server vielleicht
         # schon eine andere Mail.
         if not abgleich.noch_da(db, nachricht):

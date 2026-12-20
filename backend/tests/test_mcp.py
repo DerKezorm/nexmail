@@ -462,7 +462,7 @@ def test_gelesen_markieren_aendert_lokal_nichts_wenn_der_server_nein_sagt(app, m
 
 
 def test_gelesen_markieren_uebergeht_eine_mail_die_beim_warten_verschwand(app, monkeypatch):
-    """B-002: Der Abgleich vor uns hat sie entfernt; die andere wird trotzdem gelesen, am Server nur sie."""
+    """Der Abgleich vor uns hat sie entfernt; die andere wird trotzdem gelesen, am Server nur sie."""
     from sqlalchemy import delete
 
     from app.services import abgleich

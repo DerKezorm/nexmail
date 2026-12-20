@@ -629,7 +629,7 @@ async def _verbindungsfehler(request: Request, fehler: imapdienst.Verbindungsfeh
 async def _nachricht_weg(request: Request, fehler: NachrichtWeg):
     """Eine Mail, die verschwand, während auf Schloss oder Server gewartet wurde.
 
-    Dieselbe Antwort wie für „gibt es nicht" (B-002), an einer Stelle für jede
+    Dieselbe Antwort wie für „gibt es nicht" (20.12.2026), an einer Stelle für jede
     Handlung, die wartet: verschieben, löschen, weglegen, Aufgaben, die App.
     """
     return await meldungsmodul.als_antwort(request, HTTPException(status_code=status.HTTP_404_NOT_FOUND))

@@ -287,7 +287,7 @@ def _flag_setzen(
             continue
         try:
             with abgleich.HALTER.schloss(ordner.konto_id):
-                # ⚠️ Was beim Warten auf das Schloss verschwand, bleibt draußen (B-002).
+                # ⚠️ Was beim Warten auf das Schloss verschwand, bleibt draußen (20.12.2026).
                 da = abgleich.noch_vorhanden(db, list(nachrichten.values()))
                 if not da:
                     continue

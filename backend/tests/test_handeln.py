@@ -590,7 +590,7 @@ def test_ein_scheiternder_faden_ist_kein_fehler(db, welt, im_faden, monkeypatch,
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
-# --- B-002: Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
+# --- Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
 
 
 def _wegnehmen(*kennungen: int) -> None:
