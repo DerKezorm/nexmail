@@ -24,7 +24,6 @@ async function listeSteht(page: Page) {
   await expect(page.locator('h2.truncate + *').first(), 'Im Kopf fehlen die Zahlen.').toContainText(/\d/)
 }
 
-
 test('Mail-Ansicht: nichts läuft über, nichts ist kaputt', async ({ page }) => {
   await keinTextLaeuftUeber(page)
   await keineKaputtenBilder(page)
@@ -188,6 +187,9 @@ test('Unterordner stehen eingerückt unter ihrem Ordner', async ({ page }, info)
      wegräumen, **bevor** es losgeht: Nach dem Rechtsklick steht schon ein
      Fenster offen, und das fängt jeden weiteren Klick ab. */
   const alter = baum.getByRole('button', { name: 'ZZ-Testordner', exact: true })
+  // Ein liegen gebliebener steckt womöglich im zugeklappten Posteingang (Issue #32, siehe unten).
+  const zeigen = baum.getByRole('button', { name: 'Unterordner von „Posteingang“ zeigen' })
+  if (await zeigen.count()) await zeigen.first().click()
   if (await alter.count()) {
     await rechtsklick(page, alter.first())
     await page.getByRole('menuitem', { name: 'Ordner entfernen' }).click()
@@ -200,13 +202,33 @@ test('Unterordner stehen eingerückt unter ihrem Ordner', async ({ page }, info)
 
   const name = 'ZZ-Testordner'
   await page.getByRole('dialog').getByRole('textbox').fill(name)
+  const angelegt = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && /\/api\/konten\/[^/]+\/ordner$/.test(new URL(r.url()).pathname),
+  )
   await page.getByRole('dialog').getByRole('button', { name: 'Anlegen' }).click()
 
   const neuer = baum.getByRole('button', { name, exact: true })
   // ⚠️ Zuerst die Ursache: Hat der Server den Ordner abgelehnt, ist „taucht
   // nicht auf" nur die Folge.
-  await page.waitForTimeout(2500)
+  await angelegt
   await absagen.pruefen()
+  /* ⚠️ **Seit Issue #32 klappen Ordner mit Unterordnern ab Werk zu** (Schalter
+     „Unterordner einklappen" in der Darstellung, an). Der neue Ordner liegt
+     dann hinter dem Pfeil am Posteingang, oder der Zweig ist schon offen
+     (gemerkt am Konto). Der Pfeil wird in beide Richtungen geprüft: zu, dann
+     auf. Nur mit ausgeschaltetem Schalter gibt es keinen. */
+  const ausblenden = baum.getByRole('button', { name: 'Unterordner von „Posteingang“ ausblenden' })
+  await expect(
+    zeigen.or(ausblenden).or(neuer).first(),
+    'Der Unterordner taucht nicht auf, auch kein Pfeil am Posteingang.',
+  ).toBeVisible({ timeout: 20_000 })
+  if ((await zeigen.count()) + (await ausblenden.count()) > 0) {
+    if (await ausblenden.count()) {
+      await ausblenden.first().click()
+      await expect(neuer, 'Zugeklappt steht der Unterordner noch da.').toHaveCount(0)
+    }
+    await zeigen.first().click()
+  }
   await expect(neuer.first(), 'Der Unterordner taucht nicht auf.').toBeVisible({ timeout: 20_000 })
 
   const lage = await page.evaluate((n) => {
