@@ -273,9 +273,13 @@ export function Regeln({ vorlage = null, aufVorlageGenommen }: Props = {}) {
       ) : (
         <ul className="flex flex-col gap-2">
           {liste.map((r, i) => (
+            /* ⚠️ **Umbrechen statt quetschen** (20.12.2026): Bei 420 px bekam der Name
+               0 px, und „Regel entfernen“ stand über den Rand. Wie die Schlagworte und
+               nexui `Row` bricht die Zeile um; der Name verlangt 12rem (wie der Lesekopf),
+               die Knöpfe gehen zusammen in die nächste Zeile. */
             <li
               key={r.id}
-              className="flex items-center gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2.5"
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line bg-surface-2 px-3 py-2.5"
             >
               {/* Die Nummer steht sichtbar davor: Die Reihenfolge wirkt. */}
               <span className="w-5 shrink-0 text-right text-[12px] tabular-nums text-fg-4">
@@ -284,7 +288,7 @@ export function Regeln({ vorlage = null, aufVorlageGenommen }: Props = {}) {
               <button
                 type="button"
                 onClick={() => setOffen(r)}
-                className="min-w-0 flex-1 text-left"
+                className="min-w-[min(12rem,100%)] flex-1 text-left"
               >
                 <span className="block truncate text-[13px] font-medium text-fg-1">{r.name}</span>
                 <span className="block truncate text-[12px] text-fg-3">
@@ -295,23 +299,25 @@ export function Regeln({ vorlage = null, aufVorlageGenommen }: Props = {}) {
                   {r.stopp ? ` · ${t('regeln.stopp_kurz')}` : ''}
                 </span>
               </button>
-              <CheckboxRow checked={r.aktiv} label={t('regeln.aktiv')} onChange={(an) =>
-                  void mit(() => api.aendern(`/api/regeln/${r.id}`, { ...r, aktiv: an }))
-                } />
-              <IconButton icon="ArrowUp" aria-label={t('regeln.hoch')} disabled={i === 0} onClick={() => void schieben(i, -1)} />
-              <IconButton icon="ArrowDown" aria-label={t('regeln.runter')} disabled={i === liste.length - 1} onClick={() => void schieben(i, 1)} />
-              <Button kind="danger" size="sm" icon={Trash2} onClick={() =>
-                  void (async () => {
-                    const ja = await fragen({
-                      titel: t('regeln.entfernen'),
-                      text: t('regeln.entfernen_sicher', { name: r.name }),
-                      knopf: t('regeln.entfernen'),
-                      gefaehrlich: true,
-                    })
-                    if (ja !== true) return
-                    await mit(() => api.loeschen(`/api/regeln/${r.id}`))
-                  })()
-                }>{t('regeln.entfernen')}</Button>
+              <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+                <CheckboxRow checked={r.aktiv} label={t('regeln.aktiv')} onChange={(an) =>
+                    void mit(() => api.aendern(`/api/regeln/${r.id}`, { ...r, aktiv: an }))
+                  } />
+                <IconButton icon="ArrowUp" aria-label={t('regeln.hoch')} disabled={i === 0} onClick={() => void schieben(i, -1)} />
+                <IconButton icon="ArrowDown" aria-label={t('regeln.runter')} disabled={i === liste.length - 1} onClick={() => void schieben(i, 1)} />
+                <Button kind="danger" size="sm" icon={Trash2} onClick={() =>
+                    void (async () => {
+                      const ja = await fragen({
+                        titel: t('regeln.entfernen'),
+                        text: t('regeln.entfernen_sicher', { name: r.name }),
+                        knopf: t('regeln.entfernen'),
+                        gefaehrlich: true,
+                      })
+                      if (ja !== true) return
+                      await mit(() => api.loeschen(`/api/regeln/${r.id}`))
+                    })()
+                  }>{t('regeln.entfernen')}</Button>
+              </div>
             </li>
           ))}
         </ul>
