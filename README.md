@@ -481,6 +481,12 @@ Everything is under `/data`:
 
 > ⚠️ **`secret.key` and the database belong together.** Without the key the
 > database is unreadable. With both, whoever holds them holds your mailboxes.
+>
+> If `nexmail.db` is from an earlier start and `secret.key` is missing or empty
+> (and `NEXMAIL_SECRET_KEY` is not set), nexmail does not start and writes no
+> new key, because a new one cannot open the stored passwords. The log names the
+> path: put `secret.key` from your backup back there, next to `nexmail.db`, or
+> set `NEXMAIL_SECRET_KEY` to its content, then start nexmail again.
 
 ### Backup and restore
 
@@ -918,9 +924,12 @@ worthless.
 **One question goes out by itself: whether a newer version is out.** Once a day,
 when an operator opens *Settings › About nexmail*, nexmail asks GitHub for the
 newest release, without names, contents, settings or its own version, and never
-through a proxy from the environment. The setup asks once whether to do this;
-the operator switches it on the About page, where *Check now* works either way.
-Members see their version and nothing of the check. `NEXMAIL_UPDATE_URL` points
+through a proxy from the environment. While the check is on, the same question
+also goes out in the background, at most once a day (an hour later again after
+a failed one), but only as long as a paired device of an operator has asked to
+hear about new versions; such a device is told once per version. The setup
+asks once whether to do this; the operator switches it on the About page, where
+*Check now* works either way. Members see their version and nothing of the check. `NEXMAIL_UPDATE_URL` points
 the question elsewhere.
 
 **And one goes out when you type a mail address.** To fill in the server
