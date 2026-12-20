@@ -372,7 +372,7 @@ def _entwurf_bauen(konto: Konto, wunsch: Sendewunsch) -> verfassen.Entwurf:
     # Adresse senden, denn der Mailserver sieht nur unsere Anmeldung. Ein Alias
     # ohne eigenen Namen behält den Absendernamen des Kontos.
     absender = aliasdienst.absender_pruefen(konto, wunsch.von_adresse)
-    return verfassen.Entwurf(
+    entwurf = verfassen.Entwurf(
         # ⚠️ Der Absendername, nicht der Name aus der Ordnerspalte.
         von_name=absender.name or kontendienst.absendername(konto),
         von_adresse=absender.adresse,
@@ -387,6 +387,13 @@ def _entwurf_bauen(konto: Konto, wunsch: Sendewunsch) -> verfassen.Entwurf:
         references=wunsch.references,
         wichtigkeit=wunsch.wichtigkeit,
     )
+    # Hier und nicht erst beim Bauen: Sonst wäre schon ein voriger Versuch
+    # ersetzt (``ersetzt_ausgang``), bevor die Anfrage abgewiesen wird.
+    try:
+        verfassen.kopfzeilen_pruefen(entwurf)
+    except verfassen.KopfzeilenFehler as fehler:
+        raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
+    return entwurf
 
 
 class SignaturAntwort(BaseModel):

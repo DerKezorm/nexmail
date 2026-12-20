@@ -498,3 +498,69 @@ def test_date_ist_der_zeitpunkt_der_zustellung(db, mx, ablage, monkeypatch, weg)
 def test_mit_versanddatum(monkeypatch, roh, erwartet):
     monkeypatch.setattr(senden, "formatdate", lambda localtime=False: "NEU")
     assert senden.mit_versanddatum(roh) == erwartet
+
+
+# --- Zeilenumbrüche in Kopfzeilen aus der Anfrage -------------------------- #
+
+
+def test_ein_betreff_mit_umbruch_wird_einzeilig(klient, db, mx, ablage):
+    """Kein 500 mehr, und nichts wird eingeschleust: Der Umbruch wird ein Leerzeichen."""
+    konto, server = ablage
+    ergebnis = _senden(klient, konto, betreff="F5 inj\r\nBcc: heimlich@example.org")
+
+    assert ergebnis["stand"] == "gesendet"
+    empfaenger, daten = mx.zugestellt[0]
+    assert empfaenger == ["carla@example.net"]
+    mail = message_from_bytes(daten)
+    assert mail["Subject"] == "F5 inj Bcc: heimlich@example.org"
+    assert mail["Bcc"] is None
+
+
+def test_ein_dateiname_mit_umbruch_wird_einzeilig(klient, db, mx, ablage):
+    import base64
+
+    konto, _ = ablage
+    _senden(
+        klient,
+        konto,
+        anlagen=[{"dateiname": "a\r\nb.txt", "mime_typ": "text/plain", "inhalt_b64": base64.b64encode(b"x").decode()}],
+    )
+    mail = message_from_bytes(mx.zugestellt[0][1])
+    assert [t.get_filename() for t in mail.walk() if t.get_filename()] == ["a b.txt"]
+
+
+@pytest.mark.parametrize(
+    ("feld", "wert"),
+    [
+        ("an", ["carla@example.net\r\nBcc: heimlich@example.org"]),
+        ("kopie", ["sabine@example.org\nX-Y: z"]),
+        ("blindkopie", ["heimlich@example.org\r\n"]),
+        ("in_reply_to", "<a@example.com>\r\nX-Y: z"),
+        ("references", ["<a@example.com>\nX-Y: z"]),
+    ],
+)
+@pytest.mark.parametrize("weg", ["/api/verfassen/senden", "/api/verfassen/entwurf"])
+def test_ein_umbruch_in_einer_adresse_ist_ein_400_mit_kennung(klient, db, mx, ablage, feld, wert, weg):
+    konto, _ = ablage
+    nutzlast = {"konto_id": konto.id, "an": ["carla@example.net"], "betreff": "F5", "html": "<p>x</p>", feld: wert}
+
+    antwort = klient.post(weg, json=nutzlast)
+
+    assert antwort.status_code == 400, antwort.text
+    assert antwort.json() == {"detail": "kopfzeile_mit_umbruch", "werte": {"feld": feld}}
+    assert db.query(Ausgang).count() == 0
+    assert mx.zugestellt == []
+
+
+def test_ein_abgewiesener_umbruch_ersetzt_den_vorigen_versuch_nicht(klient, db, mx, ablage):
+    konto, _ = ablage
+    mx.ablehnen["niemand@example.com"] = UNBEKANNT
+    erst = _senden(klient, konto, an=["niemand@example.com"])
+
+    antwort = klient.post(
+        "/api/verfassen/senden",
+        json={"konto_id": konto.id, "an": ["x@example.org\r\n"], "ersetzt_ausgang": erst["id"]},
+    )
+
+    assert antwort.status_code == 400
+    assert db.query(Ausgang).filter(Ausgang.id == erst["id"]).count() == 1

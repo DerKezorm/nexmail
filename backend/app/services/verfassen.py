@@ -14,6 +14,7 @@ einem Formular, das Mails verschickt.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from email import message_from_bytes
@@ -21,6 +22,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
 from .. import anfragesprache
+from ..meldung import Meldung
 from . import bereinigen, mime
 
 logger = logging.getLogger("nexmail.verfassen")
@@ -70,11 +72,53 @@ def _adressen(roh: list[str]) -> list[str]:
     return [a.strip() for a in roh if a and a.strip()]
 
 
+class KopfzeilenFehler(Meldung, ValueError):
+    """Ein Wert, der in eine Kopfzeile gehört, trägt einen Zeilenumbruch."""
+
+
+_UMBRUCH = re.compile(r"[\r\n]+")
+
+
+def einzeilig(text: str) -> str:
+    """Betreff und Dateiname auf einer Zeile: jeder Umbruch ein Leerzeichen."""
+    return _UMBRUCH.sub(" ", text or "")
+
+
+def kopfzeilen_pruefen(entwurf: Entwurf) -> None:
+    """Kein Zeilenumbruch in einem Wert, der in eine Kopfzeile oder auf den
+    Umschlag geht.
+
+    ⚠️ **Aus der Anfrage kam ein Betreff mit CR LF, und es gab 500**
+    (20.12.2026). Eingeschleust wurde nichts, ``email`` weist jeden Umbruch in
+    einer Kopfzeile ab; aber eine Absage an eine Anfrage ist ein 400 mit
+    Kennung, kein Rückverfolg. Betreff und Dateiname werden einzeilig gemacht
+    (``einzeilig``, wie es ein Eingabefeld der Oberfläche täte, und wie er beim
+    Weiterleiten aus einer fremden Mail kommen kann); in Adressen, Kennungen
+    und Typen ist ein Umbruch nie gemeint und wird abgewiesen. ``feld`` ist der
+    Name des Felds in der Anfrage.
+    """
+    werte: list[tuple[str, str]] = [
+        ("von_adresse", entwurf.von_adresse),
+        ("von_name", entwurf.von_name),
+        ("in_reply_to", entwurf.in_reply_to),
+        *(("an", a) for a in entwurf.an),
+        *(("kopie", a) for a in entwurf.kopie),
+        *(("blindkopie", a) for a in entwurf.blindkopie),
+        *(("references", r) for r in entwurf.references),
+        *(("mime_typ", a.mime_typ) for a in entwurf.anlagen),
+        *(("cid", a.cid) for a in entwurf.anlagen),
+    ]
+    for feld, wert in werte:
+        if wert and _UMBRUCH.search(wert):
+            raise KopfzeilenFehler("kopfzeile_mit_umbruch", feld=feld)
+
+
 def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
     """Aus einem Entwurf eine versandfertige Mail machen.
 
     Rückgabe: die rohen Bytes und die vergebene ``Message-ID``.
     """
+    kopfzeilen_pruefen(entwurf)
     # ⚠️ **Eingebettete Bilder werden Teile der Mail** (Issue #24): Ein Logo in
     # der Signatur steht als ``data:``-Adresse im Text, das Säubern ließe es
     # fallen, und viele Empfänger zeigen ``data:`` ohnehin nicht. Daraus wird
@@ -98,7 +142,7 @@ def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
     nachricht["To"] = ", ".join(_adressen(entwurf.an))
     if entwurf.kopie:
         nachricht["Cc"] = ", ".join(_adressen(entwurf.kopie))
-    nachricht["Subject"] = entwurf.betreff
+    nachricht["Subject"] = einzeilig(entwurf.betreff)
     nachricht["Date"] = formatdate(localtime=True)
 
     kennung = make_msgid(domain=entwurf.von_adresse.split("@")[-1] or None)
@@ -156,7 +200,7 @@ def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
                 maintype=haupt or "image",
                 subtype=unter or "png",
                 cid=f"<{anlage.cid}>",
-                filename=anlage.dateiname,
+                filename=einzeilig(anlage.dateiname),
             )
 
     for anlage in anlagen:
@@ -172,14 +216,14 @@ def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
             # Kopfzeilen und Körper, wie sie sind; nur die Zeilenenden werden
             # auf die der umgebenden Mail vereinheitlicht.
             nachricht.add_attachment(
-                message_from_bytes(anlage.inhalt), filename=anlage.dateiname
+                message_from_bytes(anlage.inhalt), filename=einzeilig(anlage.dateiname)
             )
             continue
         nachricht.add_attachment(
             anlage.inhalt,
             maintype=haupt or "application",
             subtype=unter or "octet-stream",
-            filename=anlage.dateiname,
+            filename=einzeilig(anlage.dateiname),
         )
 
     return nachricht.as_bytes(), kennung

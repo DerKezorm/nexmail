@@ -1532,6 +1532,7 @@
     "elternordner_unbekannt": "Den übergeordneten Ordner gibt es in diesem Postfach nicht.",
     "empfaenger_abgelehnt": "Der Postausgang hat den Empfänger {{an}} abgelehnt: {{grund}}",
     "empfaenger_fehlt": "Ohne Empfänger geht es nicht.",
+    "kopfzeile_mit_umbruch": "Im Feld „{{feld}}“ steht ein Zeilenumbruch. Dort ist nur eine Zeile erlaubt.",
     "endgueltig_nicht_allein": "Im Ordner sind noch andere Mails als gelöscht markiert, und dieser Server kann nicht nur die gewählten entfernen. Gelöscht wurde nichts.",
     "erinnerung_unbekannt": "Diese Erinnerung gibt es nicht.",
     "feld_unbekannt": "Das Feld „{{feld}}“ gibt es nicht.",
