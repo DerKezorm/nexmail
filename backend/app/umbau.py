@@ -15,8 +15,8 @@ jede Zeile, also per ``ON DELETE CASCADE`` alle Anhaenge (bei ``nachricht``) ode
 Pragma wirkt nur ausserhalb einer Transaktion, deshalb eine eigene Verbindung am Treiber. Bricht der Umbau ab
 (Container gestoppt, Platte voll), rollt SQLite zurueck, und die alte Tabelle steht unveraendert.
 
-⚠️ **Erst pruefen, dann sichern, dann umbauen.** Ob eine Tabelle umgebaut werden kann, wird vorher billig
-entschieden. Gesichert wird nur, wenn in diesem
+⚠️ **Erst pruefen, dann sichern, dann umbauen.** Ob eine Tabelle umgebaut werden kann (Doppelte gegen eine
+Eindeutigkeit, die die alte Tabelle nicht kannte), wird vorher billig entschieden. Gesichert wird nur, wenn in diesem
 Start wirklich eine Tabelle umgebaut wird, und je Fassung einmal: Eine Sicherung bei jedem Start verdraengte die
 Ruecksetzpunkte des Betreibers (es bleiben fuenf).
 
@@ -151,15 +151,37 @@ def _zustand_schreiben(zustand: dict) -> None:
 # --- Der Plan je Tabelle -------------------------------------------------- #
 
 
+def _vorgabe(spalte) -> str | None:
+    """Die feste Vorgabe einer Spalte als SQL-Literal, ``None`` ohne (oder mit einer ausgerechneten wie ``utcnow``)."""
+    vorgabe = spalte.default.arg if spalte.default is not None else None
+    if vorgabe is not None and not callable(vorgabe):
+        if isinstance(vorgabe, bool):
+            return "1" if vorgabe else "0"
+        if isinstance(vorgabe, (int, float)):
+            return str(vorgabe)
+        return "'" + str(vorgabe).replace("'", "''") + "'"
+    tabellenvorgabe = getattr(spalte.server_default, "arg", None)
+    if isinstance(tabellenvorgabe, str):
+        return "'" + tabellenvorgabe.replace("'", "''") + "'"
+    return None
+
+
 def _plan(verbindung: sqlite3.Connection, tabelle) -> dict:
     """Wie die Tabelle umgebaut wird, oder ``NichtUmbauen`` mit dem Grund. Liest nur.
 
-    Die neue Tabelle entsteht aus dem Modell. Eine Spalte, die das Modell nicht kennt, fiele beim Umkopieren weg;
-    das entscheidet keine Automatik, die Tabelle bleibt dann, wie sie ist.
-    """
-    from sqlalchemy.schema import CreateTable
+    ⚠️ **Die neue Tabelle entsteht aus dem Modell, aber sie verliert nichts, was die alte hatte:**
 
-    from .db import _vorgabe_als_sql, engine
+    * Spalten, die das Modell nicht kennt, kommen mit ihrer alten Erklaerung (``PRAGMA table_info``) und ihren Werten
+      mit. Bis zum 20.12.2026 verschwand in der Geschichte von ``models.py`` keine Spalte; eine Datenbank, die doch
+      eine hat (von Hand, aus einer Vorabfassung), verliert sie so nicht und wird trotzdem umgebaut.
+    * ``_fehlende_spalten`` legt nachgezogene Spalten ohne ``NOT NULL`` an. Wo das Modell ``NOT NULL`` sagt, kann die
+      alte Tabelle also NULL enthalten. Mit fester Vorgabe wird daraus beim Kopieren die Vorgabe
+      (``COALESCE``); ohne bleibt die Spalte so nachsichtig wie bisher, statt mittendrin zu scheitern.
+    * Eine Eindeutigkeit des Modells, die die alte Tabelle verletzt, haelt den Umbau vorher auf, nicht mittendrin.
+    """
+    from sqlalchemy.schema import CreateColumn, CreateTable
+
+    from .db import engine
 
     name = tabelle.name
     dialekt = engine.dialect
@@ -167,25 +189,76 @@ def _plan(verbindung: sqlite3.Connection, tabelle) -> dict:
     if not alte:
         raise NichtUmbauen("the table is missing")
     zeilen = verbindung.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0]
-    fremd = sorted(set(alte) - {s.name for s in tabelle.columns})
-    if fremd:
-        raise NichtUmbauen("columns the model does not know: " + ", ".join(fremd))
+
+    nachsichtig: set[str] = set()
+    quelle: dict[str, str] = {}
+    for spalte in tabelle.columns:
+        vorgabe = _vorgabe(spalte)
+        if spalte.name in alte:
+            ausdruck = f'"{spalte.name}"'
+            if not spalte.nullable and not alte[spalte.name][3]:
+                if vorgabe is not None:
+                    ausdruck = f'COALESCE("{spalte.name}", {vorgabe})'
+                elif verbindung.execute(
+                    f'SELECT 1 FROM "{name}" WHERE "{spalte.name}" IS NULL LIMIT 1'
+                ).fetchone():
+                    nachsichtig.add(spalte.name)
+        else:
+            ausdruck = vorgabe if vorgabe is not None else "NULL"
+            if not spalte.nullable and vorgabe is None and zeilen:
+                nachsichtig.add(spalte.name)
+        quelle[spalte.name] = ausdruck
+    fremd = [z for n, z in alte.items() if n not in quelle]
+
+    # Die Eindeutigkeiten des Modells am Bestand pruefen, mit den Werten, die die neue Tabelle bekaeme.
+    gruppen: list[tuple[str, list[str], str]] = []
+    for bedingung in tabelle.constraints:
+        if type(bedingung).__name__ == "UniqueConstraint":
+            gruppen.append((bedingung.name or "unique", [s.name for s in bedingung.columns], ""))
+    for index in tabelle.indexes:
+        if index.unique:
+            wo = index.dialect_options["sqlite"].get("where")
+            bedingung = str(wo.compile(dialect=dialekt, compile_kwargs={"literal_binds": True})) if wo is not None else ""
+            gruppen.append((index.name, [s.name for s in index.columns], bedingung))
+    for gruppe, spalten, bedingung in gruppen:
+        ausdruecke = [quelle[s] for s in spalten]
+        wo = " AND ".join([f"{a} IS NOT NULL" for a in ausdruecke] + ([f"({bedingung})"] if bedingung else []))
+        if verbindung.execute(
+            f'SELECT 1 FROM "{name}" WHERE {wo} GROUP BY {", ".join(ausdruecke)} HAVING count(*) > 1 LIMIT 1'
+        ).fetchone():
+            raise NichtUmbauen(f"duplicate values against {gruppe} ({', '.join(spalten)})")
+
+    # Die Anlage: das ``CREATE TABLE`` des Modells, Spalte fuer Spalte angepasst.
     zitiert = dialekt.identifier_preparer.format_table(tabelle)
     anlage = str(CreateTable(tabelle).compile(dialect=dialekt)).strip()
-    kopf = f"CREATE TABLE {zitiert} ("
-    if not anlage.startswith(kopf):
+    kopf = f"CREATE TABLE {zitiert} (\n\t"
+    if not anlage.startswith(kopf) or not anlage.endswith("\n)"):
         raise NichtUmbauen("unexpected table definition")
-    neu = f"{name}__neu"
+    teile = anlage[len(kopf):-2].split(", \n\t")
     spalten = list(tabelle.columns)
+    for i, spalte in enumerate(spalten):
+        erklaert = str(CreateColumn(spalte).compile(dialect=dialekt))
+        if i >= len(teile) or teile[i] != erklaert:
+            raise NichtUmbauen("unexpected table definition")
+        if spalte.name in nachsichtig:
+            teile[i] = erklaert.replace(" NOT NULL", "", 1)
+    for _cid, spaltenname, typ, nicht_null, vorgabe, _pk in fremd:
+        teile.insert(
+            len(spalten),
+            f'"{spaltenname}" {typ or ""}'.rstrip()
+            + (" NOT NULL" if nicht_null else "")
+            + (f" DEFAULT {vorgabe}" if vorgabe is not None else ""),
+        )
+    neu = f"{name}__neu"
     return {
         "neu": neu,
-        "anlage": f'CREATE TABLE "{neu}" (' + anlage[len(kopf):],
-        "ziel": [f'"{s.name}"' for s in spalten],
-        "quelle": [f'"{s.name}"' if s.name in alte else _vorgabe_als_sql(s) for s in spalten],
+        "anlage": f'CREATE TABLE "{neu}" (\n\t' + ", \n\t".join(teile) + "\n)",
+        "ziel": [f'"{s.name}"' for s in spalten] + [f'"{z[1]}"' for z in fremd],
+        "quelle": [quelle[s.name] for s in spalten] + [f'"{z[1]}"' for z in fremd],
         "kennung": next(iter(tabelle.primary_key.columns)).name,
         "zeilen": zeilen,
-        "nachsichtig": [],
-        "fremd": [],
+        "nachsichtig": sorted(nachsichtig),
+        "fremd": [z[1] for z in fremd],
     }
 
 

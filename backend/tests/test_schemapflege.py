@@ -615,19 +615,67 @@ def test_ein_umbau_laenger_als_das_startfenster_wartet_auf_die_variable(monkeypa
     assert _ohne_autoincrement_in_sqlite() == []
 
 
-def test_eine_spalte_die_das_modell_nicht_kennt_haelt_den_umbau_auf_und_sichert_nie(caplog):
-    """Sie fiele beim Umkopieren weg. Das entscheidet keine Automatik; die Tabelle bleibt, wie sie ist, und fuer sie
-    entsteht weder beim ersten noch bei einem weiteren Start eine Sicherung."""
-    _allein_alt("signatur", _alte_anlage("signatur"), [
-        "ALTER TABLE signatur ADD COLUMN von_hand TEXT DEFAULT 'bleibt'",
+def test_eine_spalte_die_das_modell_nicht_kennt_kommt_mit():
+    """Bis zum 20.12.2026 verschwand keine Spalte aus dem Modell; kommt doch eine vor (von Hand, aus einer
+    Vorabfassung), geht sie samt Werten mit, und die Tabelle wird trotzdem umgebaut."""
+    _bestand_von_0403()
+    with engine.begin() as verbindung:
+        verbindung.execute(text("ALTER TABLE signatur ADD COLUMN von_hand TEXT NOT NULL DEFAULT 'bleibt'"))
+        verbindung.execute(text(
+            "INSERT INTO signatur (id, benutzer_id, konto_id, name, html, standard, angelegt, von_hand) "
+            "VALUES (5, 'u1', '', 'Kurz', '<p>Gruss</p>', 0, '2026-12-01 10:00:00', 'eigener Wert')"
+        ))
+
+    init_db()
+
+    assert _ohne_autoincrement_in_sqlite() == []
+    with engine.connect() as verbindung:
+        spalte = [z for z in verbindung.execute(text("PRAGMA table_info(signatur)")) if z[1] == "von_hand"]
+        assert spalte and spalte[0][3] == 1 and spalte[0][4] == "'bleibt'"
+        assert verbindung.execute(text("SELECT von_hand, name FROM signatur WHERE id = 5")).one() == (
+            "eigener Wert", "Kurz"
+        )
+
+
+def test_null_in_einer_spalte_die_das_modell_nicht_leer_kennt_bricht_den_umbau_nicht():
+    """``_fehlende_spalten`` zieht Spalten ohne ``NOT NULL`` nach. Mit fester Vorgabe wird NULL zur Vorgabe, ohne
+    bleibt die Spalte so nachsichtig wie vorher; der Umbau findet in beiden Faellen statt."""
+    anlage = _alte_anlage("regel").replace("name VARCHAR(200) NOT NULL", "name VARCHAR(200)").replace(
+        "angelegt DATETIME NOT NULL", "angelegt DATETIME"
+    )
+    _allein_alt("regel", anlage, [
+        "INSERT INTO regel (id, benutzer_id, konto_id, name, aktiv, reihenfolge, verknuepfung, bedingungen_json, "
+        "aktionen_json, stopp, angelegt) VALUES (3, 'u1', '', NULL, 1, 0, 'und', '[]', '[]', 0, NULL)",
     ])
+
+    init_db()
+
+    assert _ohne_autoincrement_in_sqlite() == []
+    with engine.connect() as verbindung:
+        assert verbindung.execute(text("SELECT name, angelegt FROM regel WHERE id = 3")).one() == ("", None)
+        erklaert = {z[1]: z[3] for z in verbindung.execute(text("PRAGMA table_info(regel)"))}
+    assert erklaert["name"] == 1 and erklaert["angelegt"] == 0
+
+
+def test_doppelte_gegen_eine_neue_eindeutigkeit_halten_den_umbau_vorher_auf_und_sichern_nie(caplog):
+    """⚠️ Vorher geprueft, nicht mittendrin gescheitert, und fuer eine Tabelle, die so nie umgebaut werden kann,
+    entsteht weder beim ersten noch bei einem weiteren Start eine Sicherung."""
+    anlage = _alte_anlage("schlagwort").replace(", \n\tCONSTRAINT uq_schlagwort_atom UNIQUE (benutzer_id, atom)", "")
+    assert "UNIQUE" not in anlage
+    zeile = (
+        "INSERT INTO schlagwort (benutzer_id, name, atom, farbe, angelegt) "
+        "VALUES ('u1', 'Wichtig', 'wichtig', 1, '2026-12-01 10:00:00')"
+    )
+    _allein_alt("schlagwort", anlage, [zeile, zeile])
 
     init_db()
     init_db()
 
     assert _sicherungen() == set()
-    assert _ohne_autoincrement_in_sqlite() == ["signatur"]
-    assert "signatur (columns the model does not know: von_hand)" in caplog.text
+    assert _ohne_autoincrement_in_sqlite() == ["schlagwort"]
+    assert "schlagwort (duplicate values against uq_schlagwort_atom (benutzer_id, atom))" in caplog.text
+    with engine.connect() as verbindung:
+        assert verbindung.execute(text("SELECT count(*) FROM schlagwort")).scalar() == 2
 
 
 def test_eine_aeltere_fassung_mit_der_alten_kontakttabelle_kommt_in_einem_start_auf_den_stand():
