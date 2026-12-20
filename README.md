@@ -937,9 +937,11 @@ settings of a mailbox, nexmail's server looks them up the way Thunderbird does,
 in this order and stopping at the first answer: `autoconfig.<domain>` and
 `<domain>/.well-known/autoconfig/`, both asked with the **whole mail address**
 (`?emailaddress=`), then Mozilla's directory at `autoconfig.thunderbird.net`
-with the domain alone. No password goes with it. Only an operator's lookup
-reaches addresses on the local network, as with testing a connection; for other
-members a domain there looks like one without settings, and such a domain or an
+with the domain alone. No password goes with it. An operator's lookup also
+reaches addresses on the local network; other members' lookups do so only once
+the operator allows the local network under *Settings › Server › General ›
+Features for every account* (the same switch as for calendar servers), and
+until then a domain there looks like one without settings. Such a domain or an
 IP address is never sent to Mozilla. It runs half a second after a
 complete address stands in the form for a new mailbox, and when you edit a
 mailbox only once you change its address; testing the connection and saving

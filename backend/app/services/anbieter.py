@@ -33,6 +33,7 @@ from xml.etree import ElementTree
 
 import httpx
 
+from . import netzfreigabe
 from .bildvermittler import Abgelehnt, adresse_pruefen
 
 logger = logging.getLogger("nexmail.anbieter")
@@ -78,7 +79,7 @@ class Vorschlag:
 class _Suche:
     """Was eine laufende Suche ueber das eigene Netz weiss (``autoconfig`` legt sie an, ``_holen`` liest sie)."""
 
-    #: Darf diese Suche ins eigene Netz (LAN, VPN)? Nur fuer den Betreiber, wie beim Verbindungstest.
+    #: Sucht der Betreiber? Er darf immer ins eigene Netz (LAN, VPN), andere nur mit dem Schalter (``_darf``).
     eigenes_netz: bool = False
     #: Zeigte eine der Adressen der Domaene selbst ins eigene Netz? Dann wird Mozilla nicht gefragt.
     innen: bool = False
@@ -239,14 +240,16 @@ def _klient() -> httpx.Client:
 
 
 def _darf(url: str, suche: _Suche, merken: bool) -> bool:
-    """Der Riegel des Bildvermittlers: nur ``http(s)`` und nichts im eigenen Netz, ausser die Suche des Betreibers
-    (dann LAN und VPN, nie der eigene Rechner oder ``169.254.…``).
+    """Der Riegel des Bildvermittlers: nur ``http(s)`` und nichts im eigenen Netz, ausser fuer den Betreiber oder mit
+    dem Schalter ``netzfreigabe`` (dann LAN und VPN, nie der eigene Rechner oder ``169.254.…``).
 
-    ⚠️ **Dieselbe Regel wie beim Verbindungstest, nicht der Schalter fuer Kalender** (20.12.2026). Bis dahin oeffnete
-    ``netzfreigabe`` die Suche fuer jeden angemeldeten Benutzer, und dem Betreiber blieb sie ohne den Schalter zu. Der
-    Betreiber verwaltet das Netz selbst (``postfachnetz.py``); ein gewoehnlicher Benutzer loest keinen Abruf ins
-    eigene Netz aus und bekommt dieselbe Antwort wie bei einer Domaene ohne Angaben. ``merken``: nur die erste Adresse
-    eines Abrufs sagt etwas ueber die Domaene, eine Weiterleitung waehlt der fremde Server.
+    ⚠️ **Betreiber oder Schalter** (20.12.2026). Bis dahin entschied allein der Schalter, und dem Betreiber blieb die
+    Suche im eigenen Netz ohne ihn zu. Der Betreiber verwaltet das Netz selbst (wie in ``postfachnetz.py``); mit dem
+    Schalter erreicht jeder Benutzer das eigene Netz ohnehin ueber Kalender und Adressbuecher, und die Familie mit
+    eigenem Mailserver braucht die Suche dort. Ohne beides loest ein gewoehnlicher Benutzer keinen Abruf ins eigene
+    Netz aus und bekommt dieselbe Antwort wie bei einer Domaene ohne Angaben. Gefragt wird der Schalter erst hier,
+    wenn eine Adresse wirklich innen liegt. ``merken``: nur die erste Adresse eines Abrufs sagt etwas ueber die
+    Domaene, eine Weiterleitung waehlt der fremde Server.
     """
     try:
         adresse_pruefen(url)
@@ -256,7 +259,7 @@ def _darf(url: str, suche: _Suche, merken: bool) -> bool:
             return False
     if merken:
         suche.innen = True
-    if not suche.eigenes_netz:
+    if not suche.eigenes_netz and not netzfreigabe.erlaubt_jetzt():
         return False
     try:
         adresse_pruefen(url, eigenes_netz=True)
@@ -274,7 +277,7 @@ def _ist_ip(domaene: str) -> bool:
 
 
 def autoconfig(adresse: str, eigenes_netz: bool = False) -> Vorschlag | None:
-    """Die drei Quellen der Reihe nach abfragen. ``eigenes_netz`` nur fuer den Betreiber (siehe ``_darf``).
+    """Die drei Quellen der Reihe nach abfragen. ``eigenes_netz``: sucht der Betreiber (siehe ``_darf``).
 
     ⚠️ **Der Name einer Domaene, die innen liegt, geht nicht an Mozilla** (20.12.2026), auch nicht beim Betreiber,
     und eine IP-Adresse an Stelle der Domaene ebenso wenig: Sonst stuende der Name eines inneren Rechners in einem
@@ -386,7 +389,7 @@ def aus_tabelle(adresse: str) -> Vorschlag | None:
 
 
 def vorschlagen(adresse: str, eigenes_netz: bool = False) -> Vorschlag | None:
-    """Autoconfig zuerst, Tabelle danach. Nichts davon ist Pflicht. ``eigenes_netz`` nur fuer den Betreiber."""
+    """Autoconfig zuerst, Tabelle danach. Nichts davon ist Pflicht. ``eigenes_netz``: sucht der Betreiber."""
     gefunden = autoconfig(adresse, eigenes_netz)
     if gefunden is not None:
         # Die Tabelle weiss zusaetzlich, ob ein app-spezifisches Passwort

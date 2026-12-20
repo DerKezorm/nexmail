@@ -1,9 +1,10 @@
 """Die Anbieter-Suche (``POST /api/konten/vorschlag``) und das eigene Netz.
 
 ⚠️ **Die Adressen der Suche entstehen aus einer Eingabe des Benutzers** (20.12.2026): ``autoconfig.<domäne>``,
-``<domäne>/.well-known/…`` und Mozillas Verzeichnis. Dieselbe Regel wie beim Verbindungstest: Der Betreiber verwaltet
-das Netz selbst, bei ihm sucht nexmail auch im LAN und im VPN; ein gewöhnlicher Benutzer löst keinen Abruf ins eigene
-Netz aus, und die Antwort ist dann dieselbe wie bei einer Domäne ohne Angaben. Der Name einer Domäne, die innen liegt,
+``<domäne>/.well-known/…`` und Mozillas Verzeichnis. Der Betreiber verwaltet das Netz selbst, bei
+ihm sucht nexmail auch im LAN und im VPN; ein gewöhnlicher Benutzer nur, wenn der Betreiber den Schalter fürs eigene Netz
+umgelegt hat. Sonst löst er keinen Abruf ins eigene Netz aus, und die Antwort ist dieselbe wie bei einer Domäne ohne
+Angaben. Der Name einer Domäne, die innen liegt,
 geht nie an Mozilla.
 
 Kein Test geht ins Netz: Der Namensdienst ist ersetzt, die Abrufe laufen über ``anbieter.TRANSPORT``.
@@ -95,7 +96,7 @@ def zwei(klient, zweiter_klient, db):
     return klient, zweiter_klient
 
 
-def test_eine_domaene_im_eigenen_netz_sucht_nur_der_betreiber(zwei, netz):
+def test_ohne_schalter_sucht_im_eigenen_netz_nur_der_betreiber(zwei, netz):
     betreiber, benutzer = zwei
 
     leer = _suchen(benutzer, "anna@heim.test")
@@ -113,10 +114,22 @@ def test_eine_domaene_im_eigenen_netz_sucht_nur_der_betreiber(zwei, netz):
     assert _innen(netz) == []
 
 
-def test_der_schalter_fuer_kalender_oeffnet_die_suche_nicht(zwei, netz, db):
-    """Der Schalter gilt für Kalender, Adressbücher und Webhooks (``netzfreigabe.py``), nicht für die Suche."""
-    _, benutzer = zwei
+def test_mit_dem_schalter_sucht_auch_der_benutzer_im_eigenen_netz(zwei, netz, db):
+    """Die Familie mit eigenem Mailserver: Hat der Betreiber das eigene Netz freigegeben (``netzfreigabe.py``), sucht
+    nexmail dort auch für die anderen; ohne den Schalter nicht. Der Betreiber sucht in beiden Stellungen."""
+    betreiber, benutzer = zwei
     netzfreigabe.erlauben(db, True)
+    gefunden = _suchen(benutzer, "anna@heim.test")
+    assert gefunden["gefunden"] is True
+    assert gefunden["imap"]["server"] == "imap.heim.test"
+    assert _innen(netz)[0].startswith("https://autoconfig.heim.test/")
+
+    netz.clear()
+    assert _suchen(betreiber, "anna@heim.test")["gefunden"] is True
+    assert _innen(netz)
+
+    netzfreigabe.erlauben(db, False)
+    netz.clear()
     assert _suchen(benutzer, "anna@heim.test")["gefunden"] is False
     assert _innen(netz) == []
 

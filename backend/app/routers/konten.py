@@ -373,8 +373,8 @@ def vorschlag(eingabe: NurAdresse, person: AngemeldeterBenutzer) -> VorschlagAnt
     ein, und das ist der Hauptweg. Jedes IMAP-Postfach muss ohne Vorwissen von
     nexmail funktionieren.
 
-    ⚠️ **Ins eigene Netz sucht nur der Betreiber**, wie beim Verbindungstest (``services/anbieter._darf``). Für einen
-    gewöhnlichen Benutzer sieht eine Domäne im eigenen Netz aus wie eine ohne Angaben.
+    ⚠️ **Ins eigene Netz sucht der Betreiber, andere nur mit dem Schalter fürs eigene Netz** (``services/anbieter._darf``).
+    Ohne ihn sieht eine Domäne im eigenen Netz für einen gewöhnlichen Benutzer aus wie eine ohne Angaben.
     """
     gefunden = kontendienst.vorschlag_fuer(eingabe.adresse.strip(), eigenes_netz=person.ist_betreiber)
     if gefunden is None:
