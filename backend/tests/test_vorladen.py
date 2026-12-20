@@ -213,6 +213,63 @@ def test_der_ordner_wird_nur_einmal_gewaehlt(db, konto, monkeypatch, an):
     assert server.geoeffnet == ["INBOX"]
 
 
+def test_eine_mail_die_sich_nicht_zerlegen_laesst_haelt_die_uebrigen_nicht_auf(
+    db, konto, monkeypatch, an
+):
+    """Die Leitung ist heil: Nur die eine Mail bleibt liegen, die anderen kommen."""
+    server = _welt(db, konto, monkeypatch)
+    for uid in (1, 2, 3):
+        _einwerfen(server, "INBOX", uid, f"Mail {uid}", tage=uid)
+    abgleich.konto_abgleichen(db, konto)
+    for n in db.query(Nachricht).all():
+        n.koerper_geholt = None
+    db.commit()
+    echt = abgleich.mime.zerlegen
+
+    def zerlegen(roh):
+        if b"Mail 1" in roh:
+            raise ValueError("kaputter Kopf")
+        return echt(roh)
+
+    monkeypatch.setattr(abgleich.mime, "zerlegen", zerlegen)
+    monkeypatch.setattr(vorladen, "_gescheitert", set())
+    server.ganz.clear()
+
+    assert vorladen.runde(db, konto) == 2
+    assert _geholt(db) == {"Mail 2", "Mail 3"}
+    # Die neueste zuerst, und nach ihr ging es weiter.
+    assert [u for _, u in server.ganz] == [1, 2, 3]
+    # Beim nächsten Mal wird die kaputte nicht wieder gefragt.
+    server.ganz.clear()
+    assert vorladen.runde(db, konto) == 0
+    assert server.ganz == []
+
+
+def test_ein_abgebrochener_abruf_beendet_die_runde(db, konto, monkeypatch, an):
+    """Dann kann die Leitung Reste tragen: Kein weiterer Befehl auf ihr."""
+    server = _welt(db, konto, monkeypatch)
+    for uid in (1, 2, 3):
+        _einwerfen(server, "INBOX", uid, f"Mail {uid}", tage=uid)
+    abgleich.konto_abgleichen(db, konto)
+    for n in db.query(Nachricht).all():
+        n.koerper_geholt = None
+    db.commit()
+    echt = server.fetch
+
+    def fetch(uids, felder):
+        if any(str(f) == "BODY.PEEK[]" for f in felder) and 1 in uids:
+            server.ganz.append(("INBOX", 1))
+            raise abgleich.imapdienst.imaplib.IMAP4.abort("socket error: EOF")
+        return echt(uids, felder)
+
+    monkeypatch.setattr(server, "fetch", fetch)
+    monkeypatch.setattr(vorladen, "_gescheitert", set())
+    server.ganz.clear()
+
+    assert vorladen.runde(db, konto) == 0
+    assert server.ganz == [("INBOX", 1)]
+
+
 def test_eine_mail_ohne_inhalt_wird_nicht_in_jeder_runde_wieder_gefragt(
     db, konto, monkeypatch, an
 ):

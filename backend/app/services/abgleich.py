@@ -1388,6 +1388,18 @@ def koerper_holen(klient, db: Session, nachricht: Nachricht, *, waehlen: bool = 
     ``waehlen=False``: Der Ordner ist auf dieser Verbindung schon gewählt
     (das Vorladen holt mehrere Mails aus demselben).
     """
+    roh = koerper_abrufen(klient, nachricht, waehlen=waehlen)
+    if roh:
+        koerper_ablegen(db, nachricht, roh)
+
+
+def koerper_abrufen(klient, nachricht: Nachricht, *, waehlen: bool = True) -> bytes | None:
+    """Der Teil von ``koerper_holen``, der mit dem Server spricht: die rohe Mail.
+
+    ⚠️ Getrennt vom Ablegen (20.12.2026), damit das Vorladen unterscheiden
+    kann: Scheitert DAS hier, kann die Leitung Reste tragen; scheitert das
+    Zerlegen, ist sie heil, und es geht mit der nächsten Mail weiter.
+    """
     ordner = nachricht.ordner
     if waehlen:
         klient.select_folder(ordner.pfad, readonly=True)
@@ -1395,8 +1407,12 @@ def koerper_holen(klient, db: Session, nachricht: Nachricht, *, waehlen: bool = 
     roh = antwort.get(nachricht.uid, {}).get(GANZE_MAIL_SCHLUESSEL)
     if not roh:
         logger.warning("Message %s is gone from %s.", nachricht.uid, ordner.pfad)
-        return
+        return None
+    return roh
 
+
+def koerper_ablegen(db: Session, nachricht: Nachricht, roh: bytes) -> None:
+    """Der Teil von ``koerper_holen`` ohne Server: zerlegen, bereinigen, ablegen."""
     zerlegt = mime.zerlegen(roh)
     html, geblockt = bereinigen.fuer_anzeige(zerlegt.html) if zerlegt.html else ("", 0)
 

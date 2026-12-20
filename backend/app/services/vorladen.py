@@ -134,7 +134,7 @@ def holen(db: Session, konto: Konto, kennungen: list[int], *, anstellen: bool = 
                     continue
                 pfad = nachricht.ordner.pfad
                 try:
-                    abgleich.koerper_holen(klient, db, nachricht, waehlen=pfad != gewaehlt)
+                    roh = abgleich.koerper_abrufen(klient, nachricht, waehlen=pfad != gewaehlt)
                 except Exception as fehler:  # noqa: BLE001 - das Öffnen versucht es wieder
                     db.rollback()
                     _gescheitert.add(kennung)
@@ -142,6 +142,20 @@ def holen(db: Session, konto: Konto, kennungen: list[int], *, anstellen: bool = 
                     # Die Verbindung kann jetzt Reste in der Leitung haben.
                     break
                 gewaehlt = pfad
+                if roh:
+                    # ⚠️ **Eine Mail, die sich nicht zerlegen lässt, hält die
+                    # übrigen nicht auf** (20.12.2026). Bis dahin endete die
+                    # ganze Runde an ihr, auch wenn die Leitung heil war: Die
+                    # Antwort des Servers ist da vollständig gelesen.
+                    try:
+                        abgleich.koerper_ablegen(db, nachricht, roh)
+                    except Exception as fehler:  # noqa: BLE001 - das Öffnen versucht es wieder
+                        db.rollback()
+                        _gescheitert.add(kennung)
+                        logger.info(
+                            "Preloading message %s failed: %s", kennung, type(fehler).__name__
+                        )
+                        continue
                 if nachricht.koerper_geholt is None:
                     _gescheitert.add(kennung)
                 else:
