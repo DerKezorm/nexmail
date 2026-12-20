@@ -37,8 +37,13 @@ REGELN: tuple[tuple[str, str], ...] = (
     (r"(?i)(\bLOGIN\s+\S+\s+)(\S+)", r"\1***"),
     # SMTP: AUTH PLAIN <base64>
     (r"(?i)(\bAUTH\s+\w+\s+)(\S+)", r"\1***"),
-    # Alles, was sich selbst Passwort nennt.
-    (r"(?i)((?:passwor[dt]|kennwort|secret|token)\W{0,3})([^\s,;)\"']+)", r"\1***"),
+    # Alles, was sich selbst Passwort nennt: mit ``=`` oder ``:`` dahinter (auch in JSON) …
+    # Was das Modul schon geschwärzt hat (``…``), bleibt so stehen.
+    (r"(?i)((?:passwor[dt]|kennwort|secret|token)[\"']?\s*[=:]\s*[\"']?)(?!…|\*\*\*)([^\s,;)\"']+)", r"\1***"),
+    # … oder nur mit Leerzeichen, wenn das Folgende wie ein Wert aussieht (mindestens sechs Zeichen, eine Ziffer).
+    # ⚠️ **Nicht jedes Wort danach** (20.12.2026): Die Regel davor nahm jedes Wort nach „token“, „secret“ oder
+    # „password“ für einen Wert und zerstückelte gewöhnliche Sätze („give NEXMAIL_SETUP_TOKEN *** the setup code“).
+    (r"(?i)((?:passwor[dt]|kennwort|secret|token)\s+)(?=[^\s,;)\"']*\d)([^\s,;)\"']{6,})", r"\1***"),
 )
 
 #: Die Vorsilben der Schlüssel: API-Schlüssel (``nxm_``), Gerätetoken der iPhone-App (``nxa_``), MCP-Schlüssel und

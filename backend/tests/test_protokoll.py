@@ -34,7 +34,38 @@ def test_kein_passwort_kommt_durch(zeile):
 
     assert "geheim" not in sauber, f"Passwort steht noch in der Zeile: {sauber}"
     assert "abc123def" not in sauber
-    assert "***" in sauber
+    # Die Form ``name=wert`` schwärzt schon das Modul log (``…``); nexmail schwärzt den Rest (``***``).
+    assert "***" in sauber or "…" in sauber
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
+        "token abc123def",
+        "Token: abc123def",
+        '"secret": "abc123def"',
+        "NEXMAIL_SETUP_TOKEN=abc123def",
+        "client_secret=abc123def",
+    ],
+)
+def test_auch_diese_formen_verlieren_ihren_wert(zeile):
+    assert "abc123def" not in protokoll.zensieren(zeile)
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
+        "nexmail is not set up yet. Open it and give NEXMAIL_SETUP_TOKEN as the setup code.",
+        "The token endpoint at 'https://id.example.com/token' refused the exchange (client_secret_basic).",
+        "The password is wrong for this mailbox.",
+        "A secret was stored for 2 providers.",
+    ],
+)
+def test_ein_gewoehnlicher_satz_bleibt_ganz(zeile):
+    """⚠️ **Der Zensor zerstückelte Sätze** (20.12.2026): Er nahm jedes Wort nach „token“, „secret“ oder „password“
+    für einen Wert. Aus „give NEXMAIL_SETUP_TOKEN as the setup code“ wurde „… TOKEN *** the setup code“, und wer
+    im Protokoll suchte, las nur noch Lücken."""
+    assert protokoll.zensieren(zeile) == zeile
 
 
 def test_der_zensor_haengt_an_jedem_handler(tmp_path, monkeypatch):
