@@ -877,8 +877,15 @@ def test_ein_weckruf_vor_der_zeit_dreht_keine_gewoehnliche_runde(db, konto, monk
     assert runden == []
 
 
-def test_ein_klick_bekommt_das_schloss_binnen_eines_blocks(db, konto, monkeypatch):
-    """Eine begrenzte Runde macht nach jedem Block Platz, nicht erst nach dem Ordner."""
+@pytest.mark.parametrize("takt_an", [True, False])
+def test_ein_klick_bekommt_das_schloss_binnen_eines_blocks(db, konto, monkeypatch, takt_an):
+    """Eine begrenzte Runde macht nach jedem Block Platz, nicht erst nach dem Ordner.
+
+    Nur, wenn der Takt läuft und den Rest nachholt; ohne Takt läuft der Ordner zu Ende.
+    """
+    from app.models import Nachricht
+
+    monkeypatch.setattr(takt, "laeuft", lambda: takt_an)
     server = StatusServer()
     server.anlegen("INBOX")
     for uid in range(1, abgleich.BLOCK * 6 + 1):
@@ -910,9 +917,15 @@ def test_ein_klick_bekommt_das_schloss_binnen_eines_blocks(db, konto, monkeypatc
     with abgleich.HALTER.schloss(konto.id):
         gewartet = time.monotonic() - beginn
     faden.join(10)
-    assert gewartet < 1.0, gewartet
-    assert ergebnis["INBOX"].platz_gemacht
-    assert ergebnis["INBOX"].weiter_bei == "INBOX"
+    if takt_an:
+        assert gewartet < 1.0, gewartet
+        assert ergebnis["INBOX"].platz_gemacht
+        assert ergebnis["INBOX"].weiter_bei == "INBOX"
+    else:
+        assert not ergebnis["INBOX"].platz_gemacht
+        assert not ergebnis["INBOX"].unfertig
+        db.expire_all()
+        assert db.query(Nachricht).count() == abgleich.BLOCK * 6
 
 
 def test_das_oeffnen_eines_ordners_macht_nicht_nach_jedem_block_platz(db, konto, monkeypatch):

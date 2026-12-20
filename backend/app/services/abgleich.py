@@ -2082,6 +2082,14 @@ def konto_abgleichen(
             if ab is not None:
                 stelle = next((i for i, o in enumerate(ordner) if o.pfad == ab), 0)
                 ordner = ordner[stelle:]
+            # ⚠️ **Platz je Block nur, wenn jemand nachholt.** Den Rest einer
+            # gekürzten Runde holt der Takt nach 10 s Ruhe; ist er abgeschaltet
+            # (``NEXMAIL_TAKT_SEKUNDEN=0``), liest niemand den Vormerker, und
+            # der Abruf der App oder ein neues Postfach liefe nach einem Block
+            # aus. Dann bleibt es beim Platz an der Ordnergrenze.
+            from . import takt  # kreisfrei erst hier
+
+            je_block = takt.laeuft()
             for eintrag in ordner:
                 # Vorher gemerkt: Nach dem Zurückrollen ist die Zeile abgelaufen.
                 pfad = eintrag.pfad
@@ -2127,7 +2135,7 @@ def konto_abgleichen(
                 ordner_seit = time.monotonic()
                 try:
                     ergebnis[pfad] = ordner_abgleichen(
-                        klient, db, konto, eintrag, bis=bis, status=status, platz_je_block=True
+                        klient, db, konto, eintrag, bis=bis, status=status, platz_je_block=je_block
                     )
                     if ergebnis[pfad].unfertig:
                         # Mitten im Ordner aufgehört: Dort geht es weiter.
