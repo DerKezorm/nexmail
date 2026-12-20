@@ -402,6 +402,7 @@
     "laeuft_seit": "Läuft seit {{uhr}} Uhr"
   },
   "fenster": {
+    "nicht_gefunden": "Diese Nachricht gibt es in deinen Postfächern nicht. Vielleicht wurde sie gelöscht.",
     "nicht_ladbar": "Die Nachricht ließ sich nicht laden. Sie ist nicht weg. Vielleicht ist die Anmeldung in diesem Fenster abgelaufen."
   },
   "format": {

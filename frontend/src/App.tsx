@@ -1039,6 +1039,11 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
     .filter((o) => o.rolle === 'posteingang')
     .reduce((s, o) => s + o.ungelesen, 0)
   useEffect(() => {
+    /* ⚠️ Das eigene Fenster (`?nachricht=`, `?mail=`) trägt den Betreff
+       (20.12.2026): Die Ordner kamen nach der Mail und schrieben „(1888)
+       nexmail“ darüber. */
+    const suche = new URLSearchParams(window.location.search)
+    if (suche.has('nachricht') || suche.has('mail')) return
     document.title = ungelesen > 0 ? `(${ungelesen}) nexmail` : 'nexmail'
   }, [ungelesen])
 
@@ -2380,7 +2385,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
     [],
   )
   const [soloNachricht, setSoloNachricht] = useState<VolleNachricht | null>(null)
-  const [soloStand, setSoloStand] = useState<'laedt' | 'da' | 'fehlt'>('laedt')
+  const [soloStand, setSoloStand] = useState<'laedt' | 'da' | 'fehlt' | 'weg'>('laedt')
   useEffect(() => {
     if (!soloId && !soloMail) return
     const kennung = soloId
@@ -2397,7 +2402,9 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
         setSoloStand('da')
         document.title = `${n.betreff || t('liste.kein_betreff')} — nexmail`
       })
-      .catch(() => setSoloStand('fehlt'))
+      /* ⚠️ Ein 404 heißt: Die Mail gibt es nicht (mehr). Bis 20.12.2026 hieß
+         jeder Fehler „Vielleicht ist die Anmeldung abgelaufen“. */
+      .catch((f) => setSoloStand(f instanceof ApiFehler && f.status === 404 ? 'weg' : 'fehlt'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [soloId, soloMail])
   /* ⚠️ **Auch das eigene Fenster markiert als gelesen** (17.12.2026). Bis dahin
@@ -2561,14 +2568,15 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
   if (soloId || soloMail) {
     return (
       <div className="flex h-full flex-col bg-canvas">
-        {soloStand === 'fehlt' ? (
+        {soloStand === 'fehlt' || soloStand === 'weg' ? (
           <div className="flex flex-1 items-center justify-center p-6 text-sm text-fg-3">
-            {t('fenster.nicht_ladbar')}
+            {t(soloStand === 'weg' ? 'fenster.nicht_gefunden' : 'fenster.nicht_ladbar')}
           </div>
         ) : (
           <Lesebereich
             dunkelmodus={modus === 'dark'}
             nachricht={soloNachricht}
+            schlagworte={schlagworte}
             laedt={soloStand === 'laedt'}
             imEigenenFenster
             aufVerfassen={(art, n) => setVerfassen({ offen: true, art, bezug: n })}

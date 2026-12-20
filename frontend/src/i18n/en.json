@@ -402,6 +402,7 @@
     "laeuft_seit": "Running since {{uhr}}"
   },
   "fenster": {
+    "nicht_gefunden": "This message is not in your mailboxes. It may have been deleted.",
     "nicht_ladbar": "The message could not be loaded. It is not gone. The sign-in in this window may have expired."
   },
   "format": {
