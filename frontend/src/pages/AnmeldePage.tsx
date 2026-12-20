@@ -145,7 +145,8 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
        einer Kopfzeile, nicht aus dem Rumpf — „warte 43 Sekunden" lässt sich
        nicht als Kennung ausdrücken. */
     if (f instanceof ApiFehler && f.status === 429) {
-      return t('anmeldung.zu_viele', { s: f.wartenSekunden ?? 60 })
+      // Mit Mehrzahl (20.12.2026): Bei einer Sekunde stand „Warte 1 Sekunden“.
+      return t('anmeldung.zu_viele', { count: f.wartenSekunden ?? 60 })
     }
     return servermeldung(f, t('anmeldung.fehler_allgemein'))
   }

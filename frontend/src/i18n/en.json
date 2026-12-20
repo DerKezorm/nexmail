@@ -87,7 +87,8 @@
     "faktor_fehlt_titel": "The second factor is still missing",
     "abmelden": "Sign out",
     "fehler_allgemein": "That did not work.",
-    "zu_viele": "Too many attempts. Wait {{s}} seconds."
+    "zu_viele_one": "Too many attempts. Wait {{count}} second.",
+    "zu_viele_other": "Too many attempts. Wait {{count}} seconds."
   },
   "anmeldeweg": {
     "gespeichert": "Saved.",

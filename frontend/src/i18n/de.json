@@ -87,7 +87,8 @@
     "faktor_fehlt_titel": "Der zweite Faktor fehlt noch",
     "abmelden": "Abmelden",
     "fehler_allgemein": "Das hat nicht geklappt.",
-    "zu_viele": "Zu viele Versuche. Warte {{s}} Sekunden."
+    "zu_viele_one": "Zu viele Versuche. Warte {{count}} Sekunde.",
+    "zu_viele_other": "Zu viele Versuche. Warte {{count}} Sekunden."
   },
   "anmeldeweg": {
     "gespeichert": "Gespeichert.",
