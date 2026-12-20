@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from app.models import Aufgabe, Benutzer
-from app.services import nextasks
+from app.services import nextasks, zeit
 from test_aufgaben import ohne_netz, welt  # noqa: F401
 from test_app_flaeche import PFAD, bearer, bremse_frei, kein_cookie, person, token  # noqa: F401
 from test_nextasks import _verbinden, fern, verbunden  # noqa: F401
@@ -32,6 +32,14 @@ def _ich(db) -> Benutzer:
 
 def _tag(zone=BERLIN, tage: int = 0) -> date:
     return datetime.now(zone).date() + timedelta(days=tage)
+
+
+def _tag_der_anwendung(db, tage: int = 0) -> date:
+    """„Heute" dort, wo die Anwendung ohne nextasks zählt: in ihrer eigenen Zone.
+
+    ⚠️ Nicht in der Zone des Rechners und nicht in Berlin: In der Stunde nach Mitternacht (im Sommer in zweien) liegt
+    der Tag dort schon einen weiter, und „heute fällig" galt dem Test, aber nicht der Anwendung."""
+    return _tag(zeit.zone(zeit.zonenname_der_anwendung(db)), tage)
 
 
 def _aus_mail(db, faellig: date | None, *, art: str = "", erledigt: bool = False, nur_gesendet: bool = False) -> None:
@@ -62,13 +70,13 @@ def _zahl(klient) -> int:
 
 def test_ohne_nextasks_zaehlen_offene_aufgaben_aus_mails_bis_heute(klient, welt, db):  # noqa: F811
     assert _zahl(klient) == 0
-    _aus_mail(db, _tag(tage=-3))
-    _aus_mail(db, _tag())
-    _aus_mail(db, _tag(tage=1))
+    _aus_mail(db, _tag_der_anwendung(db, -3))
+    _aus_mail(db, _tag_der_anwendung(db))
+    _aus_mail(db, _tag_der_anwendung(db, 1))
     _aus_mail(db, None)
-    _aus_mail(db, _tag(tage=-1), erledigt=True)
-    _aus_mail(db, _tag(tage=-1), nur_gesendet=True)
-    _aus_mail(db, _tag(tage=-1), art="todoist")
+    _aus_mail(db, _tag_der_anwendung(db, -1), erledigt=True)
+    _aus_mail(db, _tag_der_anwendung(db, -1), nur_gesendet=True)
+    _aus_mail(db, _tag_der_anwendung(db, -1), art="todoist")
     assert _zahl(klient) == 3
 
 
