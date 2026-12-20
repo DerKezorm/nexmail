@@ -1286,13 +1286,31 @@ def inline_bild(nachricht_id: int, anhang_id: int, person: AngemeldeterBenutzer,
     zeile = db.get(Anhang, anhang_id)
     if zeile is None or zeile.nachricht_id != nachricht.id or not zeile.blob_hash:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
-    if not zeile.mime.startswith("image/"):
+    typ = _bildtyp(zeile)
+    if typ is None or not zeile.mime.startswith("image/"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
     datei = get_settings().blob_dir / zeile.blob_hash
     if not datei.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
-    return FileResponse(datei, media_type=zeile.mime)
+    # ⚠️ **Zur Anzeige nur Rasterbilder** (20.12.2026). Ein SVG ist ein
+    # Dokument mit Skripten; direkt geöffnet liefe es unter nexmails Herkunft,
+    # und davor stand allein die Inhaltsregel. Alles andere geht als Download,
+    # und die Antwort trägt ihre eigene, strenge Regel.
+    anzeigen = typ in _RASTERBILDER
+    return FileResponse(
+        datei,
+        media_type=typ if anzeigen else "application/octet-stream",
+        headers={
+            "Content-Disposition": "inline" if anzeigen else "attachment",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+#: Was ``inline_bild`` zur Anzeige ausliefert.
+_RASTERBILDER = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"}
 
 
 class Flagwunsch(BaseModel):
