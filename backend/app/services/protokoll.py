@@ -40,10 +40,23 @@ REGELN: tuple[tuple[str, str], ...] = (
     # Alles, was sich selbst Passwort nennt: mit ``=`` oder ``:`` dahinter (auch in JSON) …
     # Was das Modul schon geschwärzt hat (``…``), bleibt so stehen.
     (r"(?i)((?:passwor[dt]|kennwort|secret|token)[\"']?\s*[=:]\s*[\"']?)(?!…|\*\*\*)([^\s,;)\"']+)", r"\1***"),
-    # … oder nur mit Leerzeichen, wenn das Folgende wie ein Wert aussieht (mindestens sechs Zeichen, eine Ziffer).
+    # … in Anführungszeichen nach einem Leerzeichen (``password 'wert'``), bis zum schließenden Zeichen …
+    (r"(?i)((?:passwor[dt]|kennwort|secret|token)\s+[\"'])(?!…|\*\*\*)([^\"'\n]+)", r"\1***"),
+    # … direkt hinter einer Klammer oder Marke (``token(wert)``, ``<password>wert</password>``) …
+    (r"(?i)((?:passwor[dt]|kennwort|secret|token)[>(\[{][\"']?)(?!…|\*\*\*)([^\s,;)\"'<>\]}]+)", r"\1***"),
+    # … hinter einem frei stehenden Strich oder Pfeil (``password - wert``, ``token -> wert``) …
+    (r"(?i)((?:passwor[dt]|kennwort|secret|token)\s+(?:-{1,2}>?|=>|[|–—])\s*)(?!…|\*\*\*)([^\s,;)\"']+)", r"\1***"),
+    # … oder nur mit Leerzeichen, wenn das Folgende kein gewöhnliches Wort ist (eine Ziffer, ein Sonderzeichen).
     # ⚠️ **Nicht jedes Wort danach** (20.12.2026): Die Regel davor nahm jedes Wort nach „token“, „secret“ oder
     # „password“ für einen Wert und zerstückelte gewöhnliche Sätze („give NEXMAIL_SETUP_TOKEN *** the setup code“).
-    (r"(?i)((?:passwor[dt]|kennwort|secret|token)\s+)(?=[^\s,;)\"']*\d)([^\s,;)\"']{6,})", r"\1***"),
+    # Stehen bleibt nur, was aus Buchstaben allein besteht, also so, wie ein Satz weitergeht; alles andere gilt
+    # weiter als Wert, auch wenn es kurz ist. Der Zaun bleibt damit für jede Form, die ein Programm schreibt.
+    (
+        r"(?i)((?:passwor[dt]|kennwort|secret|token)\s+)"
+        r"(?![A-Za-zÀ-ÿ]+(?:['’][A-Za-zÀ-ÿ]+)?[.,;:)…]*(?:\s|$))(?!…|\*\*\*|[=:\-–—|>])"
+        r"([^\s,;)\"'(]+)",
+        r"\1***",
+    ),
 )
 
 #: Die Vorsilben der Schlüssel: API-Schlüssel (``nxm_``), Gerätetoken der iPhone-App (``nxa_``), MCP-Schlüssel und

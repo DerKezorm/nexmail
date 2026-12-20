@@ -55,6 +55,43 @@ def test_auch_diese_formen_verlieren_ihren_wert(zeile):
 @pytest.mark.parametrize(
     "zeile",
     [
+        "Login failed with password 'Sommer!'",
+        'the secret "Sommer!" was refused',
+        "<password>Sommer!</password>",
+        "token(Sommer!)",
+        "password Sommer!",
+        "password So1",
+        "Passwort Sommer!, danach",
+        "password - Sommer!",
+        "token -> Sommer!",
+    ],
+)
+def test_ein_wert_bleibt_ein_wert_auch_ohne_gleichheitszeichen(zeile):
+    """Der Zaun steht für jede Form, die ein Programm schreibt: in Anführungszeichen, in einer Marke, in Klammern,
+    und für jedes bloße Wort, das kein gewöhnliches ist, auch ein kurzes ohne sechs Zeichen."""
+    sauber = protokoll.zensieren(zeile)
+
+    assert "Sommer" not in sauber and "So1" not in sauber, sauber
+    assert "***" in sauber
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
+        "Todoist refused the token (HTTP 401).",
+        "The password didn't match, try again.",
+        "Username and Password not accepted.",
+        "Das Kennwort wurde geändert.",
+        "The Token-Endpunkt answered.",
+    ],
+)
+def test_auch_diese_saetze_bleiben_ganz(zeile):
+    assert protokoll.zensieren(zeile) == zeile
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
         "nexmail is not set up yet. Open it and give NEXMAIL_SETUP_TOKEN as the setup code.",
         "The token endpoint at 'https://id.example.com/token' refused the exchange (client_secret_basic).",
         "The password is wrong for this mailbox.",
