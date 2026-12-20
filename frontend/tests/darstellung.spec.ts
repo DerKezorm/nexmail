@@ -4,12 +4,26 @@
  * überlaufende Beschriftung, abgeschnittener Auswahlwert, weiße Auswahlliste,
  * kaputtes Bildsymbol, persönlicher Name im Platzhalter.
  */
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import { anmelden, auswahllistenSindGefaerbt, bereich, jederKnopfHatEinenNamen, keineKaputtenBilder, keineRohenSchluessel, keinSeitlichesScrollen, keinTextLaeuftUeber, postfach, rechtsklick, serverabsagen, tabuWoerter, TESTPOSTFACH, zuEinstellungen, zurAnsicht } from './hilfen'
 
 test.beforeEach(async ({ page }) => {
   await anmelden(page)
 })
+
+/** Warten, bis die Liste steht: Zeilen da, Zahlen im Kopf.
+ *
+ * ⚠️ **Nicht `waitForLoadState('networkidle')`.** Seit der Ereignisschleife
+ * (`lauschen()` in `App.tsx`) hängt immer eine Anfrage
+ * `/api/nachrichten/ereignisse` offen; das Netz wird nie ruhig, und der Test
+ * lief nach 30 s in die Zeitgrenze, ohne etwas gemessen zu haben. */
+async function listeSteht(page: Page) {
+  await expect
+    .poll(() => page.locator('button[draggable="true"]').count(), { message: 'Die Liste steht nicht.', timeout: 20_000 })
+    .toBeGreaterThan(0)
+  await expect(page.locator('h2.truncate + *').first(), 'Im Kopf fehlen die Zahlen.').toContainText(/\d/)
+}
+
 
 test('Mail-Ansicht: nichts läuft über, nichts ist kaputt', async ({ page }) => {
   await keinTextLaeuftUeber(page)
@@ -407,7 +421,7 @@ test('Der Kopf über der Liste schneidet nichts ab', async ({ page }) => {
      Ungelesen-Teil, mit Platz für alles. Am Telefon bekam der Ordnername
      währenddessen null Pixel, und dieser Test war grün. */
   await anmelden(page)
-  await page.waitForLoadState('networkidle')
+  await listeSteht(page)
 
   const zu_eng = await page.evaluate(() => {
     function breite(el: HTMLElement, text: string) {
@@ -535,7 +549,7 @@ test('Am Telefon steht der Ordnername im Kopf, und die Zeile läuft nicht über'
      ⚠️ **360 px, nicht die 420 des Projekts.** Bei 420 passt auch der alte
      Kopf gerade so; die meisten Telefone sind schmaler. */
   await page.setViewportSize({ width: 360, height: 800 })
-  await page.waitForLoadState('networkidle')
+  await listeSteht(page)
 
   async function kopf() {
     return page.evaluate(() => {
