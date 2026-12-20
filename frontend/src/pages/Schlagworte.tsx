@@ -190,7 +190,10 @@ export function Schlagworte({ aufGeaendert }: Props) {
               className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-1 px-4 py-3"
             >
               <Schlagwortmarke farbe={zeile.farbe} gross />
-              <div className="min-w-0 flex-1">
+              {/* ⚠️ **Umbrechen statt quetschen** (20.12.2026), wie die Regelliste: Bei 420 px blieben dem Namen 72 px
+                  neben den sechs Farben („Projekt-…“). Der Name verlangt 12rem, die Farben gehen sonst in die nächste
+                  Zeile. */}
+              <div className="min-w-[min(12rem,100%)] flex-1">
                 <p className="mb-0 truncate text-sm font-medium text-fg-1">{zeile.name}</p>
                 {/* Das Atom sichtbar dazu: Es ist das, was Thunderbird und
                     das Telefon zeigen — wer dort sucht, braucht diese Form. */}
