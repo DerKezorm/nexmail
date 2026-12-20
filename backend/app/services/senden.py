@@ -28,6 +28,7 @@ import smtplib
 import threading
 from datetime import datetime, timedelta, timezone
 from email import message_from_bytes
+from email.header import decode_header, make_header
 from email.utils import getaddresses, parseaddr
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -687,18 +688,33 @@ def _mit_blindkopie(roh: bytes, empfaenger: list[str]) -> bytes:
     # UTF-8 im Kopf als Blindkopie (``Header`` statt Text, bis 20.12.2026).
     nachricht = message_from_bytes(roh, policy=LESEREGEL)
     sichtbar = {
-        adresse.lower()
+        _vergleichsform(adresse)
         for _, adresse in getaddresses(
-            nachricht.get_all("To", []) + nachricht.get_all("Cc", [])
+            [str(z) for z in nachricht.get_all("To", []) + nachricht.get_all("Cc", [])]
         )
         if adresse
     }
-    blind = [a for a in empfaenger if a.lower() not in sichtbar]
+    # ⚠️ **Verglichen wird die Adresse, nicht der Eintrag** (20.12.2026): „Kim <kim@example.com>“ in der Liste ist
+    # dieselbe Person wie ``kim@example.com`` im Kopf, und ``jörg@…`` steht im Kopf als ``=?utf-8?q?j=C3=B6rg?=@…``.
+    blind = [a for a in empfaenger if _vergleichsform(parseaddr(a)[1] or a) not in sichtbar]
     if not blind:
         return roh
     # Vor die uebrigen Kopfzeilen gestellt statt neu zusammengebaut: Ein
     # erneutes Serialisieren koennte an Kodierungen nur verlieren.
-    return b"Bcc: " + ", ".join(blind).encode("ascii", "ignore") + b"\r\n" + roh
+    # ⚠️ **UTF-8, nicht ASCII mit „ignore“**: Das warf jedes Zeichen außerhalb von ASCII weg, aus ``jörg@…`` wurde eine
+    # fremde Adresse ``jrg@…``. Rohes UTF-8 im Kopf liest nexmail (``LESEREGEL``) wie jeder Leser nach RFC 6532.
+    return b"Bcc: " + ", ".join(blind).encode("utf-8") + b"\r\n" + roh
+
+
+def _vergleichsform(adresse: str) -> str:
+    """Eine Adresse zum Vergleichen: klein, ein kodiertes Wort vor dem ``@`` (so schreibt Python ``jörg@…``) gelesen."""
+    lokal, at, domain = adresse.strip().rpartition("@")
+    if "=?" in lokal:
+        try:
+            lokal = str(make_header(decode_header(lokal)))
+        except (ValueError, LookupError, UnicodeDecodeError):
+            pass
+    return f"{lokal}{at}{domain}".lower() if at else adresse.strip().lower()
 
 
 def abbrechen(db: Session, zeile: Ausgang) -> Fassung:

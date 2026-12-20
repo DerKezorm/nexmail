@@ -654,6 +654,28 @@ def _entwurfs_mail() -> bytes:
     return m.as_bytes()
 
 
+
+def test_blindkopie_mit_umlaut_vor_dem_at_bleibt_ganz():
+    """Ein Empfänger mit Umlaut vor dem ``@`` (EAI) und einer mit Namen galten als Blindkopie, und die ``Bcc``-Zeile
+    verlor beim Abbrechen jedes Zeichen außerhalb von ASCII (``jörg`` wurde ``jrg``, 20.12.2026)."""
+    from app.services import mime
+
+    entwurf = verfassen.Entwurf(
+        von_name="Ich",
+        von_adresse="ich@example.org",
+        an=["jörg@example.org", "Kim <kim@example.com>"],
+        kopie=["Ärger Ölmann <ölmann@example.net>"],
+        blindkopie=["blind@example.com", "geheimé@example.net"],
+        betreff="Hallo",
+        html="<p>x</p>",
+        text="x",
+    )
+    roh, _ = verfassen.bauen(entwurf)
+    zerlegt = mime.zerlegen(senden._mit_blindkopie(roh, entwurf.an + entwurf.kopie + entwurf.blindkopie))
+    assert [p.adresse for p in zerlegt.blindkopie] == ["blind@example.com", "geheimé@example.net"]
+    # Ohne Blindkopie bleiben die Bytes, wie sie waren.
+    assert senden._mit_blindkopie(roh, entwurf.an + entwurf.kopie) == roh
+
 def test_entwurfs_vorlage_behaelt_blindkopie_und_anhaenge(klient, db, postausgang):
     """⚠️ **Der wieder geöffnete Entwurf ist die ganze Nachricht.**
 
