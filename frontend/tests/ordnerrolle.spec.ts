@@ -29,6 +29,14 @@ test.afterEach(async ({ page }, info) => {
 })
 
 /** Das Untermenü „Verwenden als" an einem Ordner des Testpostfachs öffnen. */
+/* ⚠️ **Der Ordner „Archiv", nicht jeder, dessen Name so anfängt.** Ein Name
+   als Zeichenkette passt bei `getByRole` auch als Teilwort: Liegt daneben ein
+   „Archive" (Dovecot legt die englischen Sonderordner mit `auto = subscribe`
+   bei jedem Verbinden wieder an), rückt dieser nach vorn, sobald „Archiv" zum
+   gewöhnlichen Ordner wird und im Baum nach unten wandert, und der Test
+   prüfte den Haken am falschen Ordner. */
+const ARCHIV_ORDNER = /^Archiv(?!\p{L})/u
+
 async function verwendenAls(page: import('@playwright/test').Page, name: string | RegExp) {
   await rechtsklick(page, postfach(page).getByRole('button', { name }).first())
   await page.getByRole('menuitem', { name: 'Verwenden als' }).hover()
@@ -44,7 +52,7 @@ async function verwendenAls(page: import('@playwright/test').Page, name: string 
  * während sie in der Datenbank längst wieder stand. */
 async function hakenSteht(
   page: import('@playwright/test').Page,
-  ordner: string,
+  ordner: string | RegExp,
   eintrag: string,
 ) {
   await expect(async () => {
@@ -59,7 +67,7 @@ async function hakenSteht(
 }
 
 test('Der Haken steht an dem, was der Ordner ist', async ({ page }) => {
-  await verwendenAls(page, 'Archiv')
+  await verwendenAls(page, ARCHIV_ORDNER)
   await expect(page.getByRole('menuitemcheckbox', { name: 'Archiv' })).toHaveAttribute(
     'aria-checked',
     'true',
@@ -91,7 +99,7 @@ test('Vor Papierkorb wird gefragt, und Abbrechen ändert nichts', async ({ page 
     if (a.method() === 'PUT' && /\/ordner\/\d+\/rolle$/.test(a.url())) geschrieben += 1
   })
 
-  await verwendenAls(page, 'Archiv')
+  await verwendenAls(page, ARCHIV_ORDNER)
   await page.getByRole('menuitemcheckbox', { name: 'Papierkorb' }).click()
 
   const fenster = page.getByRole('dialog')
@@ -111,7 +119,7 @@ test('Eine Zuweisung gilt sofort und lässt sich zurücknehmen', async ({ page }
   const absagen = serverabsagen(page)
 
   /* Das Archiv des Testpostfachs wird zum gewöhnlichen Ordner … */
-  await verwendenAls(page, 'Archiv')
+  await verwendenAls(page, ARCHIV_ORDNER)
   const antwort = page.waitForResponse(
     (a) => a.request().method() === 'PUT' && /\/ordner\/\d+\/rolle$/.test(a.url()),
   )
@@ -119,7 +127,7 @@ test('Eine Zuweisung gilt sofort und lässt sich zurücknehmen', async ({ page }
   expect((await antwort).status()).toBe(200)
   await absagen.pruefen()
 
-  await hakenSteht(page, 'Archiv', 'Gewöhnlicher Ordner')
+  await hakenSteht(page, ARCHIV_ORDNER, 'Gewöhnlicher Ordner')
   await expect(page.getByRole('menuitemcheckbox', { name: 'Archiv' })).toHaveAttribute(
     'aria-checked',
     'false',
@@ -133,6 +141,6 @@ test('Eine Zuweisung gilt sofort und lässt sich zurücknehmen', async ({ page }
   await page.getByRole('menuitem', { name: 'Wieder selbst erkennen' }).click()
   expect((await zurueck).status()).toBe(200)
 
-  await hakenSteht(page, 'Archiv', 'Archiv')
+  await hakenSteht(page, ARCHIV_ORDNER, 'Archiv')
   await expect(page.getByRole('menuitem', { name: 'Wieder selbst erkennen' })).toBeDisabled()
 })
