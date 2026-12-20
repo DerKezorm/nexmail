@@ -381,7 +381,13 @@ def init_db() -> None:
     # des Modells selbst an.
     from . import umbau
 
-    umgebaut = umbau.nachruesten(gesichert, _sichern)
+    # ⚠️ **Der Start scheitert nie am Umbau** (20.12.2026): Was immer darin schiefgeht, nexmail startet mit den
+    # Tabellen, wie sie sind; ``umbau`` zaehlt den unfertigen Lauf und versucht es nach zwei nicht mehr von selbst.
+    try:
+        umgebaut = umbau.nachruesten(gesichert, _sichern)
+    except Exception:  # noqa: BLE001
+        logger.exception("Rebuilding the tables for unique ids failed; nexmail starts with the tables as they are.")
+        umgebaut = []
     if umgebaut:
         logger.info("Schema updated, ids are never given out twice in: %s", ", ".join(umgebaut))
 

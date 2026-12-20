@@ -130,8 +130,12 @@ def _zustand_lesen() -> dict:
     if zustand.get("fassung") != __version__:
         # ⚠️ Eine neue Fassung darf es wieder versuchen: Sie bringt vielleicht genau die Behebung mit.
         zustand = {"fassung": __version__, "gesichert": False, "ausgelassen": {}, "begonnen": {}}
+    # ``laeufe``: begonnene Laeufe, die nie bis zum Ende kamen (Absturz, ``docker kill``, ein Fehler vor der
+    # Schleife). ``sicherung_gescheitert``: Sicherungen, die nicht gelangen.
     zustand.setdefault("ausgelassen", {})
     zustand.setdefault("begonnen", {})
+    zustand.setdefault("laeufe", 0)
+    zustand.setdefault("sicherung_gescheitert", 0)
     return zustand
 
 
@@ -285,7 +289,7 @@ def _groessen() -> dict:
     return {"belegt": (seiten - frei) * groesse, "datei": seiten * groesse, "wal": wal}
 
 
-def _bedarf(groessen: dict, sichern: bool) -> int:
+def _bedarf(groessen: dict, sichern: bool, mit_grossen: bool = True) -> int:
     """Spitzenbedarf an Platz: die Sicherung, die Kopie samt Journal, ein Zuschlag.
 
     Gemessen am 20.12.2026: 52.000 echte Mails (98 MB) brauchten das 2,6-Fache der Datei, 500.000 kuenstliche
@@ -293,7 +297,10 @@ def _bedarf(groessen: dict, sichern: bool) -> int:
     """
     belegt = groessen["belegt"]
     reserve = max(RESERVE_MINDESTENS, int(belegt * RESERVE_ANTEIL))
-    return (belegt + groessen["wal"] if sichern else 0) + int(belegt * SCHREIBFAKTOR) + reserve
+    # Ohne die grossen Tabellen (``PROBE_ZEILEN`` Zeilen und weniger je Tabelle) ist die Kopie klein: Sie steckt in der
+    # Reserve. Mit ihnen wird gerechnet, als waere die ganze belegte Datenbank umzukopieren.
+    kopie = int(belegt * SCHREIBFAKTOR) if mit_grossen else 0
+    return (belegt + groessen["wal"] if sichern else 0) + kopie + reserve
 
 
 def _schreibtempo_messen() -> float:
@@ -367,22 +374,16 @@ def _umbauzeit_messen(tabelle) -> float:
         verbindung.close()
 
 
-def _dauer_schaetzen(groessen: dict, sichern: bool, offen: list) -> float:
-    """Sekunden fuer Sicherung und Umbau, mit einem Zuschlag.
-
-    Erst mit vorsichtigen Annahmen; sprengt das ``BUDGET_SEKUNDEN``, wird gemessen: die Sicherung mit einer
-    Schreibprobe, der Umbau an einem Fuenfzigstel der Tabelle (``_umbauzeit_messen``).
-    """
+def _annahme(groessen: dict, sichern: bool) -> float:
+    """Sekunden fuer Sicherung und Umbau aller Tabellen nach vorsichtigen Annahmen, ohne etwas zu messen."""
     belegt = groessen["belegt"]
     geschrieben = (belegt if sichern else 0) + belegt * SCHREIBFAKTOR
-    dauer = geschrieben / ANNAHME_BYTES_JE_SEKUNDE + belegt / ANNAHME_RECHNEN_BYTES_JE_SEKUNDE
-    if dauer <= BUDGET_SEKUNDEN:
-        return dauer
-    try:
-        umbau = sum(_umbauzeit_messen(t) for t in offen)
-    except (sqlite3.Error, NichtUmbauen):
-        return dauer
-    return ZUSCHLAG * (umbau + ((belegt + groessen["wal"]) / _schreibtempo_messen() if sichern else 0))
+    return geschrieben / ANNAHME_BYTES_JE_SEKUNDE + belegt / ANNAHME_RECHNEN_BYTES_JE_SEKUNDE
+
+
+def _sicherungsdauer(groessen: dict) -> float:
+    """Sekunden fuer die Sicherung, gemessen mit der Schreibprobe."""
+    return SICHERUNG_ZUSCHLAG * (groessen["belegt"] + groessen["wal"]) / _schreibtempo_messen()
 
 
 #: Vorsichtige Annahme fuer das Rechnen, solange nichts gemessen ist: Bytes der Datenbank je Sekunde (gemessen am
@@ -396,6 +397,10 @@ PROBE_ZEILEN = 5000
 #: Sortieren fuer die Indizes der ganzen Tabelle und das Loeschen der alten. Lieber zu lang geschaetzt als ein Start,
 #: der das Fenster sprengt.
 ZUSCHLAG = 3.0
+#: Zuschlag auf die Schreibprobe fuer die Sicherung: Sie schreibt der Reihe nach, wie die Probe. Gemessen am
+#: 20.12.2026: 4 s statt 2 s auf schneller Platte, 75 s statt 170 s bei 20 MB/s (die Datenbank liess sich dort
+#: packen, die Zufallsbytes der Probe nicht).
+SICHERUNG_ZUSCHLAG = 1.5
 
 
 # --- Der Ablauf ----------------------------------------------------------- #
@@ -405,7 +410,15 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
     """Bestehende Tabellen einmal mit ``AUTOINCREMENT`` neu anlegen. Gibt die umgebauten Tabellen zurueck.
 
     ``sichern`` ist ``db._sichern``; ``schon_gesichert`` heisst, dieser Start hat schon einen Ruecksetzpunkt angelegt.
-    Scheitert hier etwas, startet nexmail trotzdem: mit den Tabellen, wie sie waren.
+
+    ⚠️ **Erst das Billige, dann das Teure** (20.12.2026): der Zustand, dann der Platz, dann ``_plan`` (ganze Durchgaenge
+    fuer NULL und Doppelte), dann die Dauer (Schreibprobe, Stichprobe samt ``COMMIT``). Was wegen der Dauer liegen
+    bleibt, steht danach mit Grund in ``ausgelassen``: Spaetere Starts planen und messen nicht mehr, sie schreiben nur
+    ihre eine Zeile. ⚠️ **Ins Fenster kommt, was hineinpasst:** kleine Tabellen kosten nichts und werden immer
+    umgebaut, grosse aufsteigend nach Aufwand, solange Sicherung plus Summe unter ``BUDGET_SEKUNDEN`` bleiben.
+
+    ⚠️ **Der Start scheitert hier nie.** ``db.init_db`` faengt jede Ausnahme; ``laeufe`` zaehlt Laeufe, die nicht bis
+    zum Ende kamen, damit ein Fehler vor der Schleife sich nicht bei jedem Start wiederholt.
     """
     tabellen = ohne_autoincrement()
     if not tabellen:
@@ -414,31 +427,49 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
     zustand = _zustand_lesen()
     ausgelassen, begonnen = zustand["ausgelassen"], zustand["begonnen"]
 
-    offen = []
+    if not erzwingen and zustand["sicherung_gescheitert"] >= VERSUCHE:
+        logger.warning(
+            "The tables for unique ids are not rebuilt: the backup before it failed %s times. %s",
+            zustand["sicherung_gescheitert"], _WEG,
+        )
+        return []
+    if not erzwingen and zustand["laeufe"] >= VERSUCHE:
+        logger.warning(
+            "The tables for unique ids are not rebuilt: the rebuild did not finish %s times. %s",
+            zustand["laeufe"], _WEG,
+        )
+        return []
+
     liegen: list[str] = []
+    kandidaten = []
     for tabelle in tabellen:
         name = tabelle.name
         if not erzwingen and name in ausgelassen:
             liegen.append(f"{name} ({ausgelassen[name]})")
-            continue
-        if not erzwingen and begonnen.get(name, 0) >= VERSUCHE:
+        elif not erzwingen and begonnen.get(name, 0) >= VERSUCHE:
             liegen.append(f"{name} ({begonnen[name]} attempts did not finish)")
-            continue
-        verbindung = _treiberverbindung()
-        try:
-            _plan(verbindung, tabelle)
-        except NichtUmbauen as grund:
-            ausgelassen[name] = str(grund)
-            liegen.append(f"{name} ({grund})")
-            continue
-        except sqlite3.Error as fehler:
-            ausgelassen[name] = f"could not be checked: {fehler}"
-            liegen.append(f"{name} ({ausgelassen[name]})")
-            continue
-        finally:
-            verbindung.close()
-        offen.append(tabelle)
+        else:
+            kandidaten.append(tabelle)
+    if not kandidaten:
+        _liegen_melden(liegen)
+        return []
 
+    # Ab hier kann es teuer werden: Kommt dieser Lauf nicht bis zum Ende, zaehlt der naechste Start ihn mit.
+    zustand["laeufe"] += 1
+    _zustand_schreiben(zustand)
+    try:
+        umgebaut = _ablauf(zustand, kandidaten, liegen, schon_gesichert, sichern, erzwingen)
+    finally:
+        _liegen_melden(liegen)
+    zustand["laeufe"] = 0
+    _zustand_schreiben(zustand)
+    return umgebaut
+
+
+_WEG = "nexmail starts with the tables as they are; set " + _VARIABLE + " for one start to rebuild them."
+
+
+def _liegen_melden(liegen: list[str]) -> None:
     if liegen:
         # ⚠️ Je Start genau eine Zeile, nicht eine je Tabelle und Versuch.
         logger.warning(
@@ -446,53 +477,77 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
             "; ".join(liegen),
             _HINWEIS_ERZWINGEN,
         )
-    if not offen:
-        _zustand_schreiben(zustand)
-        return []
 
+
+def _ablauf(zustand: dict, kandidaten: list, liegen: list[str], schon_gesichert: bool, sichern, erzwingen: bool):
+    ausgelassen, begonnen = zustand["ausgelassen"], zustand["begonnen"]
+    zeilen = {t.name: _zeilen(t.name) for t in kandidaten}
+    klein = [t for t in kandidaten if zeilen[t.name] <= PROBE_ZEILEN]
+    gross = [t for t in kandidaten if zeilen[t.name] > PROBE_ZEILEN]
+
+    # 1. Platz: billig, und er kann sich bis zum naechsten Start aendern, darum ohne Vermerk.
     neu_sichern = not schon_gesichert and not zustand["gesichert"]
     groessen = _groessen()
-    bedarf = _bedarf(groessen, neu_sichern)
     frei = shutil.disk_usage(get_settings().data_dir).free
+    bedarf = _bedarf(groessen, neu_sichern, mit_grossen=bool(gross))
+    if frei < bedarf and gross:
+        bedarf_klein = _bedarf(groessen, neu_sichern, mit_grossen=False)
+        if frei >= bedarf_klein:
+            _platz_melden(frei, bedarf, "the large tables " + ", ".join(t.name for t in gross) + " wait")
+            liegen.extend(f"{t.name} (not enough free space)" for t in gross)
+            gross, bedarf = [], bedarf_klein
     if frei < bedarf:
-        logger.warning(
-            "Not enough free space to rebuild the tables for unique ids: %s free, %s needed (a backup, a copy of the "
-            "tables and their journal). nexmail starts as before; free up space next to the data folder (for example "
-            "old backups under Settings, Server, Storage and backups) and restart, the rebuild runs then.",
-            _mb(frei),
-            _mb(bedarf),
-        )
-        _zustand_schreiben(zustand)
+        _platz_melden(frei, bedarf, "nexmail starts as before")
         return []
 
-    dauer = _dauer_schaetzen(groessen, neu_sichern, offen)
-    zeilen = sum(_zeilen(t.name) for t in offen)
-    if dauer > BUDGET_SEKUNDEN and not erzwingen:
-        logger.warning(
-            "Rebuilding the tables for unique ids would take about %s minutes (%s rows, %s): longer than a start "
-            "should. nexmail starts with the tables as they are. To rebuild them, set %s for one start and give it "
-            "the time: past ten minutes Docker shows it as unhealthy until it is done, so pause anything that "
-            "restarts unhealthy containers.",
-            max(1, round(dauer / 60)),
-            f"{zeilen:,}",
-            _mb(groessen["belegt"]),
-            _VARIABLE,
-        )
-        _zustand_schreiben(zustand)
+    # 2. Pruefen: was so nie umgebaut werden kann, wird vermerkt.
+    offen = []
+    for tabelle in klein + gross:
+        name = tabelle.name
+        verbindung = _treiberverbindung()
+        try:
+            _plan(verbindung, tabelle)
+        except NichtUmbauen as grund:
+            ausgelassen[name] = str(grund)
+            liegen.append(f"{name} ({grund})")
+            continue
+        except Exception as fehler:  # noqa: BLE001 - eine Tabelle haelt die anderen nicht auf
+            ausgelassen[name] = f"could not be checked: {fehler}"
+            liegen.append(f"{name} ({ausgelassen[name]})")
+            logger.exception("Checking table %s for the rebuild failed.", name)
+            continue
+        finally:
+            verbindung.close()
+        offen.append(tabelle)
+    if not offen:
         return []
+    # ⚠️ **Die kleinen zuerst.** Bricht der Start in der grossen ab, sind die anderen schon fertig. Die Reihenfolge ist
+    # sonst gleich: Fremdschluessel sind beim Umbau aus, und die Kennungen bleiben.
+    offen.sort(key=lambda t: zeilen[t.name])
+
+    # 3. Dauer: erst die Annahme fuer alles; reicht sie nicht, je grosse Tabelle gemessen und ins Fenster genommen.
+    dauer = _annahme(groessen, neu_sichern)
+    if dauer > BUDGET_SEKUNDEN and not erzwingen:
+        offen, dauer = _ins_fenster(offen, zeilen, groessen, neu_sichern, ausgelassen, liegen)
+        if not offen:
+            return []
 
     # ⚠️ Vorher sagen, womit zu rechnen ist: sonst sieht ein langer Start wie ein Haenger aus.
     logger.info(
-        "Rebuilding %s tables so that no id is ever given out twice: %s rows, %s, about %s s; do not stop nexmail "
-        "now.",
+        "Rebuilding %s tables so that no id is ever given out twice: %s rows, about %s s; do not stop nexmail now.",
         len(offen),
-        f"{zeilen:,}",
-        _mb(groessen["belegt"]),
+        f"{sum(zeilen[t.name] for t in offen):,}",
         max(1, round(dauer)),
     )
     if neu_sichern:
-        sichern()
+        try:
+            sichern()
+        except Exception:  # noqa: BLE001 - nie ohne Sicherung umbauen, aber der Start geht weiter
+            zustand["sicherung_gescheitert"] += 1
+            logger.exception("The backup before rebuilding the tables for unique ids failed; nothing is rebuilt now.")
+            return []
     zustand["gesichert"] = True
+    zustand["sicherung_gescheitert"] = 0
     _zustand_schreiben(zustand)
 
     umgebaut: list[str] = []
@@ -501,13 +556,13 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
         begonnen[name] = begonnen.get(name, 0) + 1
         _zustand_schreiben(zustand)
         beginn = time.monotonic()
-        logger.info("Rebuilding table %s (%s rows) ...", name, f"{_zeilen(name):,}")
+        logger.info("Rebuilding table %s (%s rows) ...", name, f"{zeilen[name]:,}")
         try:
             anzahl, plan = _umbauen(tabelle)
         except NichtUmbauen as grund:
             ausgelassen[name] = str(grund)
             logger.warning("Table %s keeps its ids as before: %s.", name, grund)
-        except sqlite3.Error as fehler:
+        except Exception as fehler:  # noqa: BLE001 - die Tabelle bleibt, die naechste laeuft
             ausgelassen[name] = f"failed: {fehler}"
             logger.exception(
                 "Rebuilding table %s failed; it is unchanged. It is tried again with the next version, or set %s "
@@ -532,6 +587,63 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
         finally:
             verbindung.close()
     return umgebaut
+
+
+def _ins_fenster(offen: list, zeilen: dict, groessen: dict, neu_sichern: bool, ausgelassen: dict, liegen: list):
+    """Was in ``BUDGET_SEKUNDEN`` passt: die Sicherung zuerst, dann die Tabellen aufsteigend nach gemessener Dauer.
+
+    Kleine Tabellen kosten nichts und werden nicht gemessen. Was nicht hineinpasst, wird mit seiner Dauer vermerkt.
+    Passt schon die Sicherung nicht, bleibt alles liegen: nie ohne Sicherung.
+    """
+    sicherung = _sicherungsdauer(groessen) if neu_sichern else 0.0
+    if sicherung > BUDGET_SEKUNDEN:
+        for tabelle in offen:
+            ausgelassen[tabelle.name] = f"the backup before it would take about {_minuten(sicherung)} minutes"
+            liegen.append(f"{tabelle.name} ({ausgelassen[tabelle.name]})")
+        _fenster_melden(sicherung, "the backup alone")
+        return [], 0.0
+    geschaetzt = []
+    for tabelle in offen:
+        try:
+            dauer = ZUSCHLAG * _umbauzeit_messen(tabelle) if zeilen[tabelle.name] > PROBE_ZEILEN else 0.0
+        except Exception as fehler:  # noqa: BLE001 - nicht messbar heisst: nicht im Fenster
+            logger.exception("Timing table %s for the rebuild failed.", tabelle.name)
+            ausgelassen[tabelle.name] = f"could not be timed: {fehler}"
+            liegen.append(f"{tabelle.name} ({ausgelassen[tabelle.name]})")
+            continue
+        geschaetzt.append((dauer, zeilen[tabelle.name], tabelle))
+    gewaehlt, summe = [], sicherung
+    for dauer, _anzahl, tabelle in sorted(geschaetzt, key=lambda e: (e[0], e[1])):
+        if summe + dauer <= BUDGET_SEKUNDEN:
+            gewaehlt.append(tabelle)
+            summe += dauer
+        else:
+            ausgelassen[tabelle.name] = f"would take about {_minuten(dauer)} minutes"
+            liegen.append(f"{tabelle.name} ({ausgelassen[tabelle.name]})")
+            _fenster_melden(dauer, f"table {tabelle.name}")
+    return gewaehlt, summe
+
+
+def _minuten(sekunden: float) -> int:
+    return max(1, round(sekunden / 60))
+
+
+def _fenster_melden(dauer: float, was: str) -> None:
+    logger.warning(
+        "Rebuilding %s for unique ids would take about %s minutes: longer than a start should, so it waits. To "
+        "rebuild it, set %s for one start and give it the time: past ten minutes Docker shows it as unhealthy until "
+        "it is done, so pause anything that restarts unhealthy containers.",
+        was, _minuten(dauer), _VARIABLE,
+    )
+
+
+def _platz_melden(frei: int, bedarf: int, folge: str) -> None:
+    logger.warning(
+        "Not enough free space to rebuild the tables for unique ids: %s free, %s needed (a backup, a copy of the "
+        "tables and their journal), so %s. Free up space next to the data folder (for example old backups under "
+        "Settings, Server, Storage and backups) and restart, the rebuild runs then.",
+        _mb(frei), _mb(bedarf), folge,
+    )
 
 
 def _nachsicht_text(plan: dict) -> str:

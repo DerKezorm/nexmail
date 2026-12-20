@@ -537,8 +537,7 @@ def test_zwei_unfertige_versuche_dann_startet_nexmail_mit_der_alten_tabelle(monk
     init_db()
 
     assert "Rebuilding table nachricht" not in caplog.text
-    assert "nachricht (2 attempts did not finish)" in caplog.text
-    assert caplog.text.count("left out of the rebuild") == 1
+    assert caplog.text.count("the rebuild did not finish 2 times") == 1, "Eine Zeile je Start."
     assert [t.name for t in umbau.ohne_autoincrement()] == ["nachricht"]
     assert len(_sicherungen()) == 1
     assert _stand()["zeilen:nachricht"] == vorher["zeilen:nachricht"]
@@ -575,9 +574,11 @@ def test_bei_zu_wenig_platz_wird_nichts_angefangen(monkeypatch, caplog):
     echte = shutil.disk_usage
     Belegung = collections.namedtuple("Belegung", "total used free")
     monkeypatch.setattr(umbau.shutil, "disk_usage", lambda _pfad: Belegung(10 * 2**30, 10 * 2**30 - 2**20, 2**20))
+    geplant = _zaehler(monkeypatch, umbau, "_plan")
 
     init_db()
 
+    assert geplant == [], "Erst das Billige: ohne Platz keine Durchgaenge durch die Tabellen."
     assert _sicherungen() == set()
     assert len(_ohne_autoincrement_in_sqlite()) > 20
     assert _stand()["zeilen:nachricht"] == vorher["zeilen:nachricht"]
@@ -763,3 +764,171 @@ def test_ein_bestand_von_0403_kommt_durch_den_ganzen_start_mit_umbau_und_nachhol
         pass
 
     assert _sicherungen() == sicherungen
+
+
+def _zaehler(monkeypatch, modul, name, ergebnis=None):
+    """Ersetzt ``modul.name`` durch einen Zaehler; ``ergebnis`` ist eine Funktion oder eine Ausnahme."""
+    aufrufe = []
+    echte = getattr(modul, name)
+
+    def ersatz(*argumente, **benannt):
+        aufrufe.append(argumente)
+        if isinstance(ergebnis, BaseException):
+            raise ergebnis
+        return (ergebnis or echte)(*argumente, **benannt)
+
+    monkeypatch.setattr(modul, name, ersatz)
+    return aufrufe
+
+
+def test_ein_unerwarteter_fehler_in_einer_tabelle_haelt_die_anderen_und_den_start_nicht_auf(monkeypatch, caplog):
+    """⚠️ Nicht nur ``sqlite3.Error``: Auch ein Programmierfehler laesst die Tabelle, wie sie war, und vermerkt sie;
+    die uebrigen werden umgebaut, und ein spaeterer Start versucht sie nicht noch einmal."""
+    from app import umbau
+
+    _bestand_von_0403()
+    echte = umbau._umbauen
+
+    def kaputt_bei_ordner(tabelle):
+        if tabelle.name == "ordner":
+            raise RuntimeError("kaputt")
+        return echte(tabelle)
+
+    aufrufe = _zaehler(monkeypatch, umbau, "_umbauen", kaputt_bei_ordner)
+    init_db()
+
+    assert _ohne_autoincrement_in_sqlite() == ["ordner"]
+    assert "Rebuilding table ordner failed" in caplog.text
+    versucht = [a[0].name for a in aufrufe]
+    assert {"nachricht", "kontakt", "anhang"} <= set(versucht)
+
+    aufrufe.clear()
+    init_db()
+    init_db()
+    assert aufrufe == []
+    assert "ordner (failed: kaputt)" in caplog.text
+
+
+def test_eine_gescheiterte_sicherung_baut_nichts_um_und_haelt_nach_zwei_still(monkeypatch, caplog):
+    """⚠️ **Nie ohne Sicherung umbauen**, und eine Sicherung, die nicht gelingt (Platte schreibgeschuetzt, Rechte),
+    darf nicht bei jedem Start Minuten kosten. Der Start laeuft in jedem Fall."""
+    from app import db as datenbank
+
+    _bestand_von_0403()
+    vorher = _stand()
+    aufrufe = _zaehler(monkeypatch, datenbank, "_sichern", OSError("read-only file system"))
+
+    init_db()
+    init_db()
+    assert len(aufrufe) == 2
+    assert len(_ohne_autoincrement_in_sqlite()) > 20
+    assert _stand()["zeilen:nachricht"] == vorher["zeilen:nachricht"]
+    caplog.clear()
+
+    init_db()
+
+    assert len(aufrufe) == 2
+    assert caplog.text.count("the backup before it failed 2 times") == 1
+    assert "NEXMAIL_KENNUNGEN_UMBAUEN=true" in caplog.text
+
+
+def test_ein_fehler_vor_der_schleife_laesst_den_start_laufen_und_wiederholt_sich_nicht_ewig(monkeypatch, caplog):
+    from app import umbau
+
+    _bestand_von_0403()
+    aufrufe = _zaehler(monkeypatch, umbau, "_groessen", RuntimeError("kaputt"))
+
+    init_db()
+    init_db()
+    assert len(aufrufe) == 2
+    assert caplog.text.count("nexmail starts with the tables as they are") >= 2
+    caplog.clear()
+
+    init_db()
+
+    assert len(aufrufe) == 2
+    assert "the rebuild did not finish 2 times" in caplog.text
+
+
+def _nachricht_ist_gross(monkeypatch):
+    """Im kleinen Bestand ist ``nachricht`` (4 Zeilen) die einzige grosse Tabelle; die Annahme sprengt das Fenster."""
+    from app import umbau
+
+    monkeypatch.setattr(umbau, "PROBE_ZEILEN", 3)
+    monkeypatch.setattr(umbau, "ANNAHME_BYTES_JE_SEKUNDE", 1)
+
+
+def test_ueber_dem_fenster_werden_die_kleinen_tabellen_umgebaut_und_die_grosse_wartet(monkeypatch, caplog):
+    """⚠️ Kleine Tabellen kosten Millisekunden: Sie warten nicht auf die grosse. Und ein spaeterer Start plant und
+    misst nicht noch einmal, er schreibt nur seine Zeile."""
+    from app import umbau
+
+    _bestand_von_0403()
+    _nachricht_ist_gross(monkeypatch)
+    _zaehler(monkeypatch, umbau, "_sicherungsdauer", lambda _g: 60.0)
+    gemessen = _zaehler(monkeypatch, umbau, "_umbauzeit_messen", lambda t: 400.0 if t.name == "nachricht" else 0.0)
+
+    init_db()
+
+    assert [a[0].name for a in gemessen] == ["nachricht"], "Kleine Tabellen werden nicht gemessen."
+    assert _ohne_autoincrement_in_sqlite() == ["nachricht"]
+    assert len(_sicherungen()) == 1
+    assert "Rebuilding table nachricht for unique ids would take about 20 minutes" in caplog.text
+
+    geplant = _zaehler(monkeypatch, umbau, "_plan")
+    geschrieben = _zaehler(monkeypatch, umbau, "_schreibtempo_messen", lambda: 1e9)
+    gemessen.clear()
+    caplog.clear()
+    init_db()
+
+    assert (geplant, gemessen, geschrieben) == ([], [], [])
+    assert caplog.text.count("nachricht (would take about 20 minutes)") == 1
+    assert len(_sicherungen()) == 1
+
+
+def test_passt_die_sicherung_allein_nicht_ins_fenster_bleibt_alles(monkeypatch, caplog):
+    from app import umbau
+
+    _bestand_von_0403()
+    _nachricht_ist_gross(monkeypatch)
+    _zaehler(monkeypatch, umbau, "_sicherungsdauer", lambda _g: 900.0)
+    gemessen = _zaehler(monkeypatch, umbau, "_umbauzeit_messen", lambda _t: 0.0)
+
+    init_db()
+
+    assert _sicherungen() == set()
+    assert len(_ohne_autoincrement_in_sqlite()) > 20
+    assert gemessen == []
+    assert "the backup alone for unique ids would take about 15 minutes" in caplog.text
+
+    caplog.clear()
+    init_db()
+    assert "the backup before it would take about 15 minutes" in caplog.text
+    assert _sicherungen() == set()
+
+
+def test_reicht_der_platz_nur_fuer_die_kleinen_tabellen_werden_die_umgebaut(monkeypatch, caplog):
+    """Der Platzbedarf richtet sich nach dem, was umgebaut wird; die grosse wartet ohne Vermerk, denn Platz kann
+    bis zum naechsten Start frei werden."""
+    import collections
+
+    from app import umbau
+
+    _bestand_von_0403()
+    monkeypatch.setattr(umbau, "PROBE_ZEILEN", 3)
+    groessen = umbau._groessen()
+    klein, alles = umbau._bedarf(groessen, True, mit_grossen=False), umbau._bedarf(groessen, True)
+    assert klein < alles
+    Belegung = collections.namedtuple("Belegung", "total used free")
+    frei = (klein + alles) // 2
+    monkeypatch.setattr(umbau.shutil, "disk_usage", lambda _pfad: Belegung(10 * 2**30, 0, frei))
+
+    init_db()
+
+    assert _ohne_autoincrement_in_sqlite() == ["nachricht"]
+    assert "the large tables nachricht wait" in caplog.text
+    assert "nachricht (not enough free space)" in caplog.text
+
+    monkeypatch.undo()
+    init_db()
+    assert _ohne_autoincrement_in_sqlite() == []
