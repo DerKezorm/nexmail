@@ -22,7 +22,7 @@ import logging
 import threading
 from dataclasses import dataclass, field
 
-from sqlalchemy import func
+from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
 from ..models import Konto, Nachricht, Ordner, utcnow
@@ -92,6 +92,30 @@ def _ziel_finden(db: Session, konto: Konto, rolle: str) -> Ordner:
             "rolle_ohne_ordner", rolle=rolle
         )
     return ordner
+
+
+def _noch_da(db: Session, nachrichten: list[Nachricht]) -> list[Nachricht]:
+    """Was beim Warten auf das Schloss verschwand, fällt heraus (B-002).
+
+    ⚠️ **Unter dem Schloss rufen, vor dem ersten Befehl an den Server.** Der
+    Abgleich, der vor uns dran war, kann Zeilen entfernt haben, und nach einer
+    neuen ``UIDVALIDITY`` meint ihre alte UID beim Server eine andere Mail. Ein
+    ``MOVE`` oder ``EXPUNGE`` damit träfe die falsche. Ist keine mehr da, gibt
+    es die Auswahl nicht mehr (404).
+    """
+    # Die Kennung aus der Sitzung, nicht vom Attribut: Nach einem ``rollback``
+    # lüde ``n.id`` die Zeile neu und würfe, wenn sie fort ist.
+    kennungen = [inspect(n).identity[0] for n in nachrichten]
+    da: set[int] = set()
+    for i in range(0, len(kennungen), 500):
+        block = kennungen[i : i + 500]
+        da.update(db.scalars(select(Nachricht.id).where(Nachricht.id.in_(block))))
+    bleiben = [n for n, kennung in zip(nachrichten, kennungen) if kennung in da]
+    if not bleiben:
+        raise abgleich.NachrichtWeg(kennungen[0])
+    if len(bleiben) < len(nachrichten):
+        logger.info("%s selected message(s) were gone after waiting.", len(nachrichten) - len(bleiben))
+    return bleiben
 
 
 def _je_ordner(db: Session, nachrichten: list[Nachricht], ziel_von, text: str) -> Rueckweg:
@@ -165,11 +189,12 @@ def _ein_ordner(
 
     konto = db.get(Konto, nachrichten[0].konto_id)
     quelle = nachrichten[0].ordner
-    uids = [n.uid for n in nachrichten]
-    message_ids = [n.message_id for n in nachrichten if n.message_id]
 
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
+        nachrichten = _noch_da(db, nachrichten)
+        uids = [n.uid for n in nachrichten]
+        message_ids = [n.message_id for n in nachrichten if n.message_id]
         klient = imapdienst.fuer_konto(db, konto)
         try:
             klient.select_folder(quelle.pfad, readonly=False)
@@ -629,38 +654,49 @@ def endgueltig_loeschen(db: Session, nachrichten: list[Nachricht]) -> tuple[int,
     if any(n.ordner.rolle not in ENDGUELTIG_ROLLEN for n in nachrichten):
         raise HandelnFehler("nur_papierkorb_und_junk")
 
-    gruppen: dict[int, list[Nachricht]] = {}
+    # ⚠️ **Das Postfach steht im Schlüssel, nicht erst an der Zeile.** Nach dem
+    # ``rollback`` unten wird jede Zeile neu geladen, und eine, die inzwischen
+    # fort ist, wirft dann selbst (B-002).
+    gruppen: dict[tuple[str, int], list[Nachricht]] = {}
     for nachricht in {n.id: n for n in nachrichten}.values():
-        gruppen.setdefault(nachricht.ordner_id, []).append(nachricht)
+        gruppen.setdefault((nachricht.konto_id, nachricht.ordner_id), []).append(nachricht)
 
     geloescht = 0
     liegen = 0
     erster = None
-    for gruppe in gruppen.values():
+    fort = None
+    for (konto_id, ordner_id), gruppe in gruppen.items():
         try:
-            geloescht += _endgueltig_ein_ordner(db, gruppe)
+            geloescht += _endgueltig_ein_ordner(db, konto_id, ordner_id, gruppe)
+        except abgleich.NachrichtWeg as fehler:
+            # Schon fort, also nicht liegengeblieben.
+            fort = fort or fehler
         except Exception as fehler:  # noqa: BLE001
             db.rollback()
             liegen += len(gruppe)
             erster = erster or fehler
             logger.warning(
                 "Mailbox %s kept %s message(s) it should delete: %s",
-                gruppe[0].konto_id, len(gruppe), fehler,
+                konto_id, len(gruppe), fehler,
             )
 
-    if not geloescht and erster is not None:
-        raise erster
+    if not geloescht and (erster or fort) is not None:
+        raise erster or fort
     return geloescht, liegen
 
 
-def _endgueltig_ein_ordner(db: Session, nachrichten: list[Nachricht]) -> int:
-    konto = db.get(Konto, nachrichten[0].konto_id)
-    ordner = nachrichten[0].ordner
-    uids = [n.uid for n in nachrichten]
-    bloecke = [uids[i : i + 500] for i in range(0, len(uids), 500)]
+def _endgueltig_ein_ordner(
+    db: Session, konto_id: str, ordner_id: int, nachrichten: list[Nachricht]
+) -> int:
+    konto = db.get(Konto, konto_id)
+    ordner = db.get(Ordner, ordner_id)
 
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
+        # ⚠️ Ohne Rückweg: eine UID, die inzwischen eine andere Mail meint, wäre verloren.
+        nachrichten = _noch_da(db, nachrichten)
+        uids = [n.uid for n in nachrichten]
+        bloecke = [uids[i : i + 500] for i in range(0, len(uids), 500)]
         klient = imapdienst.fuer_konto(db, konto)
         try:
             klient.select_folder(ordner.pfad, readonly=False)

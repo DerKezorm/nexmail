@@ -653,3 +653,78 @@ def test_flags_an_einer_mail_die_beim_befehl_verschwand_sind_404(klient, db, wel
     antwort = klient.post(f"/api/nachrichten/{kennung}/flags", json={"markiert": True})
 
     assert antwort.status_code == 404
+
+
+def test_loeschen_einer_mail_die_beim_warten_verschwand_ist_404(klient, db, welt, weg_beim_warten):
+    """Kein ``MOVE`` mit ihrer alten UID: Nach einer neuen ``UIDVALIDITY`` meint sie eine andere Mail."""
+    server, _, _ = welt
+    kennung = _mail(db, "Zweite").id
+    weg_beim_warten.append(kennung)
+
+    antwort = klient.post("/api/nachrichten/loeschen", json={"ids": [kennung]})
+
+    assert antwort.status_code == 404
+    assert not [z for z in server.protokoll if z.startswith("MOVE")]
+
+
+def test_aus_einer_auswahl_geht_nur_was_noch_da_ist(klient, db, welt, weg_beim_warten):
+    server, _, _ = welt
+    erste, zweite = _mail(db, "Erste"), _mail(db, "Zweite")
+    weg_beim_warten.append(zweite.id)
+
+    antwort = klient.post("/api/nachrichten/loeschen", json={"ids": [erste.id, zweite.id]})
+
+    assert antwort.status_code == 200
+    assert antwort.json()["bewegt"] == 1
+    assert [z for z in server.protokoll if z.startswith("MOVE")] == [
+        f"MOVE [{erste.uid}] -> Deleted Messages"
+    ]
+
+
+def test_endgueltig_loeschen_einer_mail_die_beim_warten_verschwand_ist_404(
+    klient, db, welt, weg_beim_warten
+):
+    """Ohne Rückweg: Hier ginge mit der alten UID eine fremde Mail für immer verloren."""
+    server, konto, _ = welt
+    handeln.in_rolle(db, [_mail(db, "Erste")], "papierkorb")
+    papierkorb = next(o for o in konto.ordner if o.rolle == "papierkorb")
+    abgleich.ordner_abgleichen(server, db, konto, papierkorb)
+    kennung = db.query(Nachricht).filter(Nachricht.ordner_id == papierkorb.id).one().id
+    server.protokoll.clear()
+    weg_beim_warten.append(kennung)
+
+    antwort = klient.post("/api/nachrichten/endgueltig", json={"ids": [kennung]})
+
+    assert antwort.status_code == 404
+    assert server.protokoll == []
+    assert len(server.ordner["Deleted Messages"]["nachrichten"]) == 1
+
+
+def test_scheitert_ein_ordner_bricht_eine_verschwundene_mail_im_naechsten_nichts_ab(
+    klient, db, welt, weg_beim_warten, monkeypatch
+):
+    """Nach dem ``rollback`` des ersten Teils lädt jede Zeile neu; eine fort­gegangene darf nicht werfen."""
+    from app.services import imap as imapdienst
+
+    server, konto, _ = welt
+    handeln.in_rolle(db, [_mail(db, "Erste")], "papierkorb")
+    handeln.in_rolle(db, [_mail(db, "Zweite")], "junk")
+    for rolle in ("papierkorb", "junk"):
+        ordner = next(o for o in konto.ordner if o.rolle == rolle)
+        abgleich.ordner_abgleichen(server, db, konto, ordner)
+    im_papierkorb = _mail(db, "Erste").id
+    im_junk = _mail(db, "Zweite").id
+    weg_beim_warten.append(im_junk)
+    echt = server.add_flags
+
+    def add_flags(uids, flags):
+        if server._aktuell == "Deleted Messages":
+            raise imapdienst.Verbindungsfehler(imapdienst.Fehlerart.NICHT_ERREICHBAR, "weg", "weg")
+        echt(uids, flags)
+
+    monkeypatch.setattr(server, "add_flags", add_flags)
+
+    antwort = klient.post("/api/nachrichten/endgueltig", json={"ids": [im_papierkorb, im_junk]})
+
+    assert antwort.status_code == 502
+    assert len(server.ordner["Junk"]["nachrichten"]) == 1

@@ -75,7 +75,7 @@ from .routers import (
     ueber as ueber_router,
     verfassen,
 )
-from .services.abgleich import WartenFehler
+from .services.abgleich import NachrichtWeg, WartenFehler
 from .services import imap as imapdienst
 from .vendor import nexoidc
 from .services import sitzung as sitzungsdienst
@@ -623,6 +623,16 @@ async def _verbindungsfehler(request: Request, fehler: imapdienst.Verbindungsfeh
     """
     logger.warning("Mailbox unreachable during %s: %s", request.url.path, fehler.roh[:200])
     return JSONResponse(status_code=status.HTTP_502_BAD_GATEWAY, content={"detail": fehler.text})
+
+
+@app.exception_handler(NachrichtWeg)
+async def _nachricht_weg(request: Request, fehler: NachrichtWeg):
+    """Eine Mail, die verschwand, während auf Schloss oder Server gewartet wurde.
+
+    Dieselbe Antwort wie für „gibt es nicht" (B-002), an einer Stelle für jede
+    Handlung, die wartet: verschieben, löschen, weglegen, Aufgaben, die App.
+    """
+    return await meldungsmodul.als_antwort(request, HTTPException(status_code=status.HTTP_404_NOT_FOUND))
 
 
 @app.exception_handler(WartenFehler)
