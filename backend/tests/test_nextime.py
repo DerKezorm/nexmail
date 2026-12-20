@@ -21,6 +21,7 @@ from app.models import Ausgang, Benutzer, MailTermin, NextimeVerbindung, Termina
 from app.services import nextime, nextimeverbindung
 from conftest import einrichten
 from test_kalender import _ics, _mail_mit_einladung, ohne_netz  # noqa: F401
+from test_kidienst import stundengrenze  # noqa: F401
 
 #: Bewusst kein echt aussehender Schlüssel: Die Scanner vor dem Push sollen hier
 #: nicht anschlagen.
@@ -333,6 +334,20 @@ def test_das_eigene_netz_bleibt_ohne_freigabe_zu(klient, ohne_netz, monkeypatch)
     antwort = _verbinden(klient, adresse="https://10.0.0.20")
     assert antwort.status_code == 409
     assert antwort.json()["detail"] == "nextime_adresse_im_eigenen_netz"
+
+
+def test_wiederholtes_verbinden_sperrt_nicht(klient, ohne_netz, fern):  # noqa: F811
+    """Jeder Versuch geht hinaus und zählt, aber nicht wie ein falsches Passwort: zwölf hintereinander gehen."""
+    einrichten(klient)
+    assert 429 not in [_verbinden(klient).status_code for _ in range(12)]
+
+
+def test_die_stundengrenze_haelt_viele_versuche_auf(klient, ohne_netz, fern, stundengrenze):  # noqa: F811
+    einrichten(klient)
+    stundengrenze(fremd=4)
+    antworten = [_verbinden(klient) for _ in range(5)]
+    assert 429 not in [a.status_code for a in antworten[:4]]
+    assert (antworten[4].status_code, antworten[4].json()["detail"]) == (429, "zu_oft_in_der_stunde")
 
 
 def test_kein_origin_kopf(klient, verbunden, fern):

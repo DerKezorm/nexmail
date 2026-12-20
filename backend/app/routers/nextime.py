@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, Field
 
 from ..deps import AngemeldeterBenutzer, DbSession
@@ -167,14 +167,16 @@ def stand(person: AngemeldeterBenutzer, db: DbSession) -> Stand:
 
 @router.post("/verbindung", response_model=Verbunden)
 def verbinden(
-    eingabe: Verbinden, request: Request, person: AngemeldeterBenutzer, db: DbSession
+    eingabe: Verbinden, person: AngemeldeterBenutzer, db: DbSession
 ) -> Verbunden:
     """Erst ``/me`` und die Kalender, dann speichern (MAIL-1 AC-1, EC-2 bis EC-4).
 
-    ⚠️ **Hinter der Bremse**: Die Adresse kommt aus der Anfrage, und jeder
-    Versuch ist eine Anfrage von nexmails Server aus.
+    ⚠️ **Mit Stundengrenze wie Webhook und nextasks**: Die Adresse kommt aus der
+    Anfrage, und jeder Versuch ist eine Anfrage von nexmails Server aus. Bis
+    20.12.2026 zählte das wie ein falsches Passwort (drei frei, dann Wartezeit);
+    hier wird aber kein Geheimnis geraten, nur hinausgerufen.
     """
-    anmeldebremse.torwaechter(request, "nextime", person.benutzername).fehlgeschlagen()
+    anmeldebremse.fremdaufruf("nextime", person.benutzername)
     try:
         v, zahl = dienst.verbinden(db, person, eingabe.adresse, eingabe.schluessel)
     except Meldung as f:

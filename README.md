@@ -283,7 +283,7 @@ is listed by itself), never a link-local or cloud metadata address, and no
 redirect is followed. Limits per person and minute, per person and day and for
 the whole server keep the bill in check, and each account may make at most
 `NEXMAIL_KI_JE_STUNDE` AI requests an hour (default 120). Calls to services
-outside nexmail on a person's behalf (testing or saving a webhook or nextasks,
+outside nexmail on a person's behalf (testing or saving a webhook, nextasks or nextime,
 one-click unsubscribe) have their own hourly limit, `NEXMAIL_FREMDAUFRUFE_JE_STUNDE`
 (default 60). A
 service in your own network is asked not to think (`reasoning_effort: "none"`),
