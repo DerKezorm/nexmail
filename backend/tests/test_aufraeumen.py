@@ -21,7 +21,44 @@ import pytest
 from app.models import Benutzer, Nachricht, Ordner, utcnow
 from app.services import abgleich, aufraeumen, handeln
 from test_abgleich import konto  # noqa: F401 - Fixture
-from test_handeln import Server
+from test_handeln import Server as SchreibServer
+
+
+class Server(SchreibServer):
+    """Der Doppelgänger, der lesend und schreibend gewählt auseinanderhält.
+
+    ⚠️ **Wie Dovecot** (am Wegwerf-Mailserver am 20.12.2026 nachgesehen): Ist
+    der Ordner nur lesend gewählt (``EXAMINE``), antworten ``STORE``,
+    ``UID EXPUNGE`` und ``EXPUNGE`` mit OK, ändern aber nichts. Ohne diese
+    Unterscheidung blieb unbemerkt, dass das Aufräumen nach dem Abgleich im
+    lesend gewählten Ordner löschte: lokal weg, auf dem Server nicht.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.nur_lesend = False
+
+    def select_folder(self, pfad: str, readonly: bool = False):
+        self.nur_lesend = readonly
+        return super().select_folder(pfad, readonly)
+
+    def add_flags(self, uids, flags):
+        if self.nur_lesend:
+            self.protokoll.append("STORE (read-only, ignored)")
+            return {}
+        return super().add_flags(uids, flags)
+
+    def uid_expunge(self, uids):
+        if self.nur_lesend:
+            self.protokoll.append("UID EXPUNGE (read-only, ignored)")
+            return [None]
+        return super().uid_expunge(uids)
+
+    def expunge(self):
+        if self.nur_lesend:
+            self.protokoll.append("EXPUNGE (read-only, ignored)")
+            return None
+        return super().expunge()
 
 
 @pytest.fixture
@@ -129,6 +166,31 @@ def test_aeltere_verschwinden_nur_in_papierkorb_und_junk(db, welt):
         "Posteingang neu",
     ], "Das Aufräumen hat den Posteingang angefasst — der Rollenfilter fehlt."
     assert len(server.ordner["INBOX"]["nachrichten"]) == 2
+
+
+def test_geloescht_wird_im_schreibend_gewaehlten_ordner(db, welt):
+    """⚠️ Der Abgleich vor dem Messen wählt den Ordner nur lesend. Löscht das
+    Aufräumen danach, ohne neu zu wählen, nimmt ein echter Server die Befehle
+    mit OK an und tut nichts: Die Mail fehlt nur in nexmail, der nächste
+    Abgleich holt sie mit frischer Verweildauer zurück, und sie bleibt für
+    immer im Papierkorb."""
+    server, konto = welt  # noqa: F811
+    person = _person(db)
+    person.aufraeumen_papierkorb_tage = 7
+    db.commit()
+    server.protokoll.clear()
+
+    aufraeumen.runde()
+
+    assert not [z for z in server.protokoll if "read-only" in z], server.protokoll
+    assert [e["betreff"] for e in server.ordner["Deleted Messages"]["nachrichten"].values()] == [
+        "Papierkorb neu"
+    ]
+    # Und der nächste Abgleich bringt nichts zurück.
+    korb = _ordner(konto, "papierkorb")
+    abgleich.ordner_abgleichen(server, db, konto, korb)
+    db.expire_all()
+    assert _betreffe(db, korb) == ["Papierkorb neu"]
 
 
 def test_der_merker_verhindert_zwei_laeufe_am_selben_tag(db, welt):

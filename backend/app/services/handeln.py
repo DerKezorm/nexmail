@@ -981,8 +981,16 @@ def alte_entfernen(db: Session, ordner: Ordner, stichtag) -> int:
             return 0
         klient = imapdienst.fuer_konto(db, konto)
         try:
-            klient.select_folder(ordner.pfad, readonly=False)
             abgleich.ordner_abgleichen(klient, db, konto, ordner)
+            # ⚠️ **Nach dem Abgleich neu und schreibend wählen** (20.12.2026).
+            # ``ordner_abgleichen`` wählt nur lesend (``EXAMINE``); Dovecot
+            # nimmt ``STORE`` und ``EXPUNGE`` dort mit OK an und tut nichts.
+            # Die Mail fehlte dann nur in nexmail, der nächste Abgleich holte
+            # sie mit frischer Verweildauer zurück, und sie blieb für immer
+            # im Papierkorb. Die Nummern gelten nur unter der UIDVALIDITY, die
+            # der Abgleich eben gesehen hat.
+            zustand = klient.select_folder(ordner.pfad, readonly=False)
+            _uidvaliditaet_pruefen(zustand, ordner)
 
             # ``coalesce``: Zeilen von vor der ``angekommen``-Spalte fuellt
             # der Start auf „jetzt" (main.lebenslauf) — der Rueckfall auf
