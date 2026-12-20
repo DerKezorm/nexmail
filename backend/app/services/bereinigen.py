@@ -101,21 +101,6 @@ ERLAUBTE_SCHEMATA = {"http", "https", "mailto", "tel", "cid"}
 #: Womit ein ausgeklinktes Bild wiederkommt.
 BILD_MERKMAL = "data-nexmail-src"
 
-_IMG_SRC = re.compile(r"(<img\b[^>]*?)\ssrc=", re.IGNORECASE)
-#: Ein Bild mit ``src="cid:…"``. Die Kennung steht je nach Anführungszeichen
-#: in Gruppe 2, 3 oder 4.
-#: ⚠️ **Gruppe 1 endet VOR dem ``src=``.** Nur so lässt sich das Attribut ganz
-#: entfernen, wenn die Kennung unbekannt ist — siehe ``cid_einsetzen``.
-_IMG_CID = re.compile(
-    r"""(<img\b[^>]*?\s)src=(?:"cid:([^"]*)"|'cid:([^']*)'|cid:([^\s>]*))""",
-    re.IGNORECASE,
-)
-#: Ein ausgeklinktes Bild. Die Adresse steht je nach Anführungszeichen in
-#: Gruppe 2, 3 oder 4 — dasselbe Muster wie bei ``_IMG_CID``.
-_IMG_AUSGEKLINKT = re.compile(
-    rf"""(<img\b[^>]*?\s){BILD_MERKMAL}=(?:"([^"]*)"|'([^']*)'|([^\s>]*))""",
-    re.IGNORECASE,
-)
 _TAGS = re.compile(r"<[^>]+>")
 _LEERRAUM = re.compile(r"\s+")
 _KOMMENTARE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
@@ -159,16 +144,17 @@ def bilder_ausklinken(html: str) -> tuple[str, int]:
     """
     anzahl = 0
 
-    def tauschen(treffer: re.Match[str]) -> str:
+    def tauschen(attribute: list[tuple[str, str | None]]) -> list[tuple[str, str | None]]:
         nonlocal anzahl
-        # Steht direkt hinter dem src ein cid:, bleibt alles, wie es ist.
-        rest = html[treffer.end() : treffer.end() + 12].lstrip("\"' ")
-        if rest[:4].lower() == "cid:":
-            return treffer.group(0)
-        anzahl += 1
-        return f"{treffer.group(1)} {BILD_MERKMAL}="
+        neu = []
+        for name, wert in attribute:
+            if name == "src" and not (wert or "").strip().lower().startswith("cid:"):
+                anzahl += 1
+                name = BILD_MERKMAL
+            neu.append((name, wert))
+        return neu
 
-    return _IMG_SRC.sub(tauschen, html), anzahl
+    return _bilder_umbauen(html, tauschen), anzahl
 
 
 def cid_einsetzen(html: str, quellen: dict[str, str]) -> str:
@@ -190,25 +176,32 @@ def cid_einsetzen(html: str, quellen: dict[str, str]) -> str:
     umgangen, für die sie gedacht ist.
     """
 
-    def tauschen(treffer: re.Match[str]) -> str:
-        kennung = treffer.group(2) or treffer.group(3) or treffer.group(4) or ""
-        adresse = quellen.get(kennung.strip())
-        if adresse is None:
-            # ⚠️ **Das Attribut ganz weg, nicht leer.** Bis zum 02.09.2026
-            # stand hier ``src=""`` — und ein leeres ``src`` ist für den
-            # Browser kein fehlendes Bild, sondern ein **kaputtes**: Er malt
-            # das Bruchsymbol samt Alt-Text. Genau so sahen am 02.09.2026 zwei
-            # echte Mails aus, und es sah aus wie ein Fehler beim Laden,
-            # obwohl das Bild schlicht nicht beilag. Ohne ``src`` greift
-            # ``img:not([src]) { display: none }`` im Lesebereich, und die
-            # Lücke bleibt still.
-            return treffer.group(1)
-        sicher = (
-            adresse.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
-        )
-        return f'{treffer.group(1)}src="{sicher}"'
+    def tauschen(attribute: list[tuple[str, str | None]]) -> list[tuple[str, str | None]]:
+        neu = []
+        for name, wert in attribute:
+            if name == "src":
+                quelle = (wert or "").strip()
+                if quelle.lower().startswith("cid:"):
+                    adresse = quellen.get(quelle[4:].strip())
+                    if adresse is None:
+                        # ⚠️ **Das Attribut ganz weg, nicht leer.** Bis zum 02.09.2026
+                        # stand hier ``src=""`` — und ein leeres ``src`` ist für den
+                        # Browser kein fehlendes Bild, sondern ein **kaputtes**: Er malt
+                        # das Bruchsymbol samt Alt-Text. Ohne ``src`` greift
+                        # ``img:not([src]) { display: none }`` im Lesebereich, und die
+                        # Lücke bleibt still.
+                        continue
+                    wert = adresse
+                elif not quelle.lower().startswith("data:"):
+                    # ⚠️ **Eine fremde Adresse im ``src`` geht hier nicht durch.**
+                    # Neuer Bestand hat keine; Mails, die vor dem 20.12.2026
+                    # geholt wurden, konnten eine tragen (die Regex-Ausklinkung
+                    # hielt ein ``src=`` im alt-Text für das Attribut).
+                    name = BILD_MERKMAL
+            neu.append((name, wert))
+        return neu
 
-    return _IMG_CID.sub(tauschen, html)
+    return _bilder_umbauen(html, tauschen)
 
 
 def bilder_vermitteln(html: str, adresse: Callable[[str], str]) -> str:
@@ -231,16 +224,16 @@ def bilder_vermitteln(html: str, adresse: Callable[[str], str]) -> str:
     Dutzend Parametern ist das der Normalfall, nicht die Ausnahme.
     """
 
-    def tauschen(treffer: re.Match[str]) -> str:
-        roh = unescape(treffer.group(2) or treffer.group(3) or treffer.group(4) or "")
-        if not roh.strip():
-            return f'{treffer.group(1)}src=""'
-        sicher = (
-            adresse(roh.strip()).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
-        )
-        return f'{treffer.group(1)}src="{sicher}"'
+    def tauschen(attribute: list[tuple[str, str | None]]) -> list[tuple[str, str | None]]:
+        neu = []
+        for name, wert in attribute:
+            if name == BILD_MERKMAL:
+                roh = (wert or "").strip()
+                name, wert = "src", adresse(roh) if roh else ""
+            neu.append((name, wert))
+        return neu
 
-    return _IMG_AUSGEKLINKT.sub(tauschen, html)
+    return _bilder_umbauen(html, tauschen)
 
 
 #: Womit ein ausgeklinktes Hintergrundbild wiederkommt (Issue #25).
@@ -254,6 +247,13 @@ HINTERGRUND_MERKMAL = "data-nexmail-bg"
 #: Muster löchrig.
 _STARTTAG = re.compile(r"""<([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s"'>/=]+(?:="[^"]*")?)*)(\s*/?)>""")
 _ATTRIBUT = re.compile(r"""\s+([^\s"'>/=]+)(?:="([^"]*)")?""")
+#: Dasselbe, aber auch mit einfachen oder ohne Anführungszeichen (Wert in
+#: Gruppe 2, 3 oder 4). Für die Bilder: ``cid_einsetzen`` nimmt seit jeher
+#: auch HTML, das nicht aus nh3 kommt.
+_STARTTAG_LOSE = re.compile(
+    r"""<([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)(\s*/?)>"""
+)
+_ATTRIBUT_LOSE = re.compile(r"""\s+([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?""")
 #: ``url(…)`` in CSS — in doppelten, einfachen oder ohne Anführungszeichen.
 _CSS_URL = re.compile(
     r"""url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^"'()\s]*))\s*\)""",
@@ -268,6 +268,12 @@ _LAEDT_NACH = re.compile(r"url\(|image-set\(|image\(|cross-fade\(|element\(|src\
 #: Nur hier wird ein Bild gemerkt und später vermittelt; jedes andere ``url()``
 #: (``cursor``, ``mask``, ``list-style``, ``border-image``) verliert seine Angabe.
 _HINTERGRUND_EIGENSCHAFTEN = {"background", "background-image"}
+#: Was von ``position`` bleibt (20.12.2026). ⚠️ **``fixed``, ``absolute`` und
+#: ``sticky`` fallen weg**: Damit legt eine Mail Flächen über alles, was im
+#: selben Dokument steht, in der Druckansicht (eigene Herkunft, ohne Rahmen)
+#: auch über Absender und Betreff, die nexmail darüberschreibt. Gmail nimmt
+#: ``position`` ganz heraus; Mails, die das voraussetzen, gibt es deshalb kaum.
+_ORTSFEST = re.compile(r"(static|relative)\s*(!\s*important)?")
 
 
 def _css_entmaskieren(text: str) -> str:
@@ -291,7 +297,7 @@ def _fremde_bildadresse(roh: str) -> str | None:
 
 
 def _stil_ausklinken(stil: str) -> tuple[str, list[str]]:
-    """Aus einem ``style``-Wert jedes ``url()`` holen.
+    """Aus einem ``style``-Wert jedes ``url()`` holen, und ``position`` außer ``static``/``relative`` streichen.
 
     Rückgabe: der Stil ohne fremde Adressen und die gefundenen Bildadressen
     für ``background``/``background-image`` (vermittelt wird die erste).
@@ -319,6 +325,10 @@ def _stil_ausklinken(stil: str) -> tuple[str, list[str]]:
         if not angabe.strip():
             continue
         name = angabe.split(":", 1)[0].strip().lower()
+        if _css_entmaskieren(name).strip() == "position" and not _ORTSFEST.fullmatch(
+            _css_entmaskieren(angabe.split(":", 1)[1] if ":" in angabe else "").strip().lower()
+        ):
+            continue
         ist_hintergrund = ":" in angabe and name in _HINTERGRUND_EIGENSCHAFTEN
         verworfen = False
 
@@ -351,6 +361,38 @@ def _stil_ausklinken(stil: str) -> tuple[str, list[str]]:
 
 def _attributwert(text: str) -> str:
     return text.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _bilder_umbauen(
+    html: str, aendern: Callable[[list[tuple[str, str | None]]], list[tuple[str, str | None]]]
+) -> str:
+    """Jedes ``<img>`` Attribut für Attribut umbauen, nie über den rohen Text.
+
+    ⚠️ **Bis zum 20.12.2026 liefen hier Muster wie ``<img\\b[^>]*?\\ssrc=``
+    über das fertige HTML.** Die wussten nicht, ob sie gerade in einem
+    Attributwert stehen: Ein ``alt="x src=cid:a onerror=…"`` wurde für das
+    ``src`` gehalten, das eingesetzte ``"`` beendete den alt-Text, und
+    ``onerror`` stand als echtes Attribut im HTML; ein ``src=`` im alt-Text
+    ließ das echte ``src`` mit fremder Adresse stehen (ein Zählpixel ohne
+    Zustimmung). Jetzt wird der Starttag zerlegt wie in
+    ``hintergruende_ausklinken``; ``aendern`` bekommt die Attribute
+    entmaskiert und gibt sie zurück, maskiert wird beim Zusammensetzen.
+    """
+
+    def tauschen(t: re.Match[str]) -> str:
+        if t.group(1).lower() != "img":
+            return t.group(0)
+        vorher = []
+        for a in _ATTRIBUT_LOSE.finditer(t.group(2)):
+            wert = next((w for w in a.groups()[1:] if w is not None), None)
+            vorher.append((a.group(1).lower(), unescape(wert) if wert is not None else None))
+        nachher = aendern(vorher)
+        if nachher == vorher:
+            return t.group(0)
+        teile = "".join(f' {n}="{_attributwert(w)}"' if w is not None else f" {n}" for n, w in nachher)
+        return f"<{t.group(1)}{teile}{t.group(3)}>"
+
+    return _STARTTAG_LOSE.sub(tauschen, html)
 
 
 def hintergruende_ausklinken(html: str) -> tuple[str, int]:
