@@ -146,6 +146,61 @@ def test_login_verliert_den_ganzen_wert(zeile):
     assert "LOGIN" in sauber and "***" in sauber
 
 
+# --- LOGIN nur als IMAP-Befehl (20.12.2026) ----------------------------------------------------------------- #
+#
+# Bis dahin griff die Regel ohne Rücksicht auf Groß und Klein: Aus „The login of anna@example.org failed.“ wurde
+# „The login of *** failed.“ Sie trifft jetzt den Befehl: ``LOGIN`` groß geschrieben (mit oder ohne Marke davor), in
+# jeder Schreibung nur hinter einer Marke wie ``a1``. So kann ein Anmeldebefehl ins Protokoll kommen: imaplib meldet
+# ihn als ``> b'KDEM1 LOGIN …'``, auch noch einmal im Rückblick nach einem Abbruch (``print_log``); IMAPClient
+# schwärzt beides selbst zu ``LOGIN **REDACTED**``, aber nur dort. Jede Form steht hier, als ob es das nicht täte.
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
+        # imaplib: ``'> %r' % data``, die Marke aus vier Buchstaben und einer Zahl.
+        """> b'KDEM1 LOGIN anna@example.org "correct horse battery"'""",
+        "> b'KDEM1 LOGIN anna@example.org correct'",
+        r"""> b'KDEM1 LOGIN anna@example.org "correct \\ horse battery"'""",
+        # Ein ``"`` im Kennwort: imaplib schreibt ``\"``, und ``%r`` verdoppelt den Rückstrich.
+        "> %r" % b'KDEM1 LOGIN anna@example.org "correct\\" horse battery"',
+        # Ohne Marke, am Zeilenanfang und mitten in einer Zeile.
+        'LOGIN anna@example.org "correct horse battery"',
+        "IMAP said NO to LOGIN anna correct",
+        # Kleingeschrieben oder gemischt, hinter einer Marke.
+        "a1 login anna@example.org correct",
+        'a001 Login "anna b" "correct horse battery"',
+        "7 login anna correct",
+        "C: A1 login anna correct",
+    ],
+)
+def test_jede_form_des_anmeldebefehls_verliert_den_wert(zeile):
+    sauber = protokoll.zensieren(zeile)
+    for wort in ("correct", "horse", "battery"):
+        assert wort not in sauber, sauber
+    assert "***" in sauber
+
+
+def test_was_imapclient_schon_geschwaerzt_hat_bleibt_lesbar():
+    zeile = "> b'KDEM1 LOGIN **REDACTED**"
+    assert protokoll.zensieren(zeile) == zeile
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
+        "The login of anna@example.org failed.",
+        "Login of anna@example.org refused by the provider",
+        "OIDC login for anna@example.org started at the provider",
+        "A login link went to anna@example.org just now",
+        "After 2 login attempts anna@example.org was slowed down",
+        "Sign-in via login form for anna@example.org",
+    ],
+)
+def test_ein_satz_mit_login_bleibt_ganz(zeile):
+    assert protokoll.zensieren(zeile) == zeile
+
+
 @pytest.mark.parametrize(
     ("zeile", "erwartet"),
     [

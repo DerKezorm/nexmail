@@ -40,7 +40,18 @@ REGELN: tuple[tuple[str, str], ...] = (
     # IMAP: A001 LOGIN benutzer "geheim"; Name und Wert jeweils bloß oder in Anführungszeichen (samt ``\"``
     # darin). ⚠️ In Anführungszeichen bis zum schließenden Zeichen (20.12.2026): Bis dahin blieb von
     # ``"zwei worte"`` das zweite Wort stehen.
-    (r'(?i)(\bLOGIN\s+(?:"(?:\\.|[^"\\\n])*"|\S+)\s+)(?:"(?:\\.|[^"\\\n])*"|\S+)', r"\1***"),
+    # ⚠️ **Nur der Befehl, kein Satz** (20.12.2026): Die Regel galt ohne Rücksicht auf Groß und Klein, aus „The login
+    # of anna@example.org failed.“ wurde „The login of *** failed.“ Jetzt: ``LOGIN`` groß geschrieben, oder in jeder
+    # Schreibung hinter einer Marke: Buchstaben mit Zahl (``a1``, ``KDEM1`` wie bei imaplib) oder eine Zahl am
+    # Zeilenanfang. Lieber ein Wort zu viel geschwärzt („3 login attempts …“) als ein Kennwort zu wenig.
+    # Der Wert in Anführungszeichen reicht bis zum letzten ``"`` der Zeile: In imaplibs Form (``> b'… LOGIN a
+    # "cor\\"rect"'``) ist das Zeichen vor dem inneren ``"`` ein doppelter Rückstrich, und die Regel davor
+    # endete dort; der Rest des Kennworts blieb stehen.
+    (
+        r'((?:(?<!\w)LOGIN|(?:(?<![\w.@-])[A-Za-z]+\d+|^\d+)\s+(?i:login))\s+'
+        r'(?:"(?:\\.|[^"\\\n])*"|\S+)\s+)(?:"[^\n]*"|\S+)',
+        r"\1***",
+    ),
     # SMTP: AUTH PLAIN <base64>
     (r"(?i)(\bAUTH\s+\w+\s+)(\S+)", r"\1***"),
     # Alles, was sich selbst Passwort nennt: mit ``=`` oder ``:`` und einem Wert in Anführungszeichen dahinter (auch in
