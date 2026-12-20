@@ -33,11 +33,24 @@ from ..vendor import nexlog
 
 #: nexmails eigene Schwärzungen, wörtlich aus der Fassung vor dem Modul (``_ZENSUR``).
 REGELN: tuple[tuple[str, str], ...] = (
-    # IMAP: A001 LOGIN benutzer "geheim"
-    (r"(?i)(\bLOGIN\s+\S+\s+)(\S+)", r"\1***"),
+    # Zugangsdaten in einer Adresse (``https://benutzer:wert@host/``, auch ``imap://``, ``caldav://`` und ohne
+    # Doppelpunkt): der ganze Teil zwischen ``://`` und ``@``. ⚠️ Erst ab ``://`` und nie über ``/``, ``?`` oder ``#``
+    # hinweg: Eine Mailadresse im Pfad (``…/kalender/anna@example.org/``) bleibt, wie sie ist (20.12.2026).
+    (r"(?i)\b([a-z][a-z0-9+.-]*://)(?!\*\*\*@)[^/\s@?#]+@", r"\1***@"),
+    # IMAP: A001 LOGIN benutzer "geheim"; Name und Wert jeweils bloß oder in Anführungszeichen (samt ``\"``
+    # darin). ⚠️ In Anführungszeichen bis zum schließenden Zeichen (20.12.2026): Bis dahin blieb von
+    # ``"zwei worte"`` das zweite Wort stehen.
+    (r'(?i)(\bLOGIN\s+(?:"(?:\\.|[^"\\\n])*"|\S+)\s+)(?:"(?:\\.|[^"\\\n])*"|\S+)', r"\1***"),
     # SMTP: AUTH PLAIN <base64>
     (r"(?i)(\bAUTH\s+\w+\s+)(\S+)", r"\1***"),
-    # Alles, was sich selbst Passwort nennt: mit ``=`` oder ``:`` dahinter (auch in JSON) …
+    # Alles, was sich selbst Passwort nennt: mit ``=`` oder ``:`` und einem Wert in Anführungszeichen dahinter (auch in
+    # JSON), bis zum schließenden Zeichen. ⚠️ Bis 20.12.2026 nahm die Regel darunter nur das erste Wort:
+    # ``{"password": "*** horse battery"}``.
+    (
+        r"""(?i)((?:passwor[dt]|kennwort|secret|token)["']?\s*[=:]\s*)(["'])(?!…|\*\*\*)((?:\\.|(?!\2)[^\\\n])+)\2""",
+        r"\1\2***\2",
+    ),
+    # … mit ``=`` oder ``:`` und einem bloßen Wert (auch in JSON) …
     # Was das Modul schon geschwärzt hat (``…``), bleibt so stehen.
     (r"(?i)((?:passwor[dt]|kennwort|secret|token)[\"']?\s*[=:]\s*[\"']?)(?!…|\*\*\*)([^\s,;)\"']+)", r"\1***"),
     # … in Anführungszeichen nach einem Leerzeichen (``password 'wert'``), bis zum schließenden Zeichen …

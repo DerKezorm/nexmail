@@ -105,6 +105,76 @@ def test_ein_gewoehnlicher_satz_bleibt_ganz(zeile):
     assert protokoll.zensieren(zeile) == zeile
 
 
+# --- Werte mit Leerzeichen, LOGIN in Anführungszeichen, Zugangsdaten in Adressen (20.12.2026) ------------------ #
+#
+# Bis dahin fiel nur das erste Wort eines Werts in Anführungszeichen hinter ``=`` oder ``:`` und hinter ``LOGIN``
+# (``{"password": "*** horse battery"}``), und ``https://benutzer:wert@host/`` blieb ganz lesbar; CalDAV- und
+# CardDAV-Fehler nennen Adressen.
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
+        '{"password": "correct horse battery"}',
+        'password="correct horse battery"',
+        "Passwort: 'correct horse battery'",
+        "secret = 'correct horse battery', next",
+        '{"token":"correct horse battery"}',
+        r'password="correct \" horse battery"',
+    ],
+)
+def test_ein_wert_in_anfuehrungszeichen_verliert_jedes_wort(zeile):
+    sauber = protokoll.zensieren(zeile)
+    for wort in ("correct", "horse", "battery"):
+        assert wort not in sauber, sauber
+    assert "***" in sauber
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
+        'A001 LOGIN anna@example.org "correct horse battery"',
+        r'A001 LOGIN anna "correct \" horse battery"',
+        'A001 LOGIN "anna b" "correct horse battery"',
+        "A001 LOGIN anna correct",
+    ],
+)
+def test_login_verliert_den_ganzen_wert(zeile):
+    sauber = protokoll.zensieren(zeile)
+    for wort in ("correct", "horse", "battery"):
+        assert wort not in sauber, sauber
+    assert "LOGIN" in sauber and "***" in sauber
+
+
+@pytest.mark.parametrize(
+    ("zeile", "erwartet"),
+    [
+        ("CalDAV failed for https://anna:wert-1@dav.example.org/kal/", "CalDAV failed for https://***@dav.example.org/kal/"),
+        ("http://anna:wert-1@dav.example.org", "http://***@dav.example.org"),
+        ("imap://anna%40example.org:wert-1@mail.example.org:993/INBOX", "imap://***@mail.example.org:993/INBOX"),
+        ("smtp://wert-1@mail.example.org", "smtp://***@mail.example.org"),
+        ("PROPFIND caldav://anna:wert-1@dav.example.org/ answered 401", "PROPFIND caldav://***@dav.example.org/ answered 401"),
+        ("https://schluessel-1@dav.example.org/", "https://***@dav.example.org/"),
+    ],
+)
+def test_zugangsdaten_in_einer_adresse_werden_geschwaerzt(zeile, erwartet):
+    assert protokoll.zensieren(zeile) == erwartet
+
+
+@pytest.mark.parametrize(
+    "zeile",
+    [
+        "CardDAV failed for https://dav.example.org/kalender/anna@example.org/ (HTTP 404).",
+        "https://dav.example.org/x?u=anna@example.org",
+        "Sent to anna@example.org from bert@example.org.",
+        "Fetched https://example.org/feed.ics in 2 s.",
+        "mailto:anna@example.org",
+    ],
+)
+def test_adressen_ohne_zugangsdaten_bleiben_ganz(zeile):
+    assert protokoll.zensieren(zeile) == zeile
+
+
 def test_der_zensor_haengt_an_jedem_handler(tmp_path, monkeypatch):
     """Nicht nur die Funktion — der Filter muss auch wirklich hängen.
 
