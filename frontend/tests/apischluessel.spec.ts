@@ -36,6 +36,9 @@ test('Schlüssel anlegen, damit lesen, widerrufen', async ({ page }, info) => {
 
     // Der Riegel steht seit dem Bauplan „Einstellungen“ unter Server › Verbindungen › Schnittstellen (Modul schluessel).
     await zuEinstellungen(page, 'Allgemein')
+    // Schmal steht im Bereich nur der Weg zurück; die Navigation liegt dahinter (Bausatz `SettingsLayout`, wie `bereich()`).
+    const zurueck = page.getByTestId('settings-back')
+    if (await zurueck.isVisible()) await zurueck.click()
     await page.getByTestId('settings-nav-server-connections').click()
     await expect(page).toHaveURL(/\/settings\/server-connections/)
     const riegel = page.getByTestId('interfaces-api')
