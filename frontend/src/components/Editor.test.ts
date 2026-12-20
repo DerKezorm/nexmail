@@ -5,7 +5,7 @@
  * Absatz, und der blieb bei jedem Tausch stehen. Die Proben laufen deshalb durch den echten Editor, nicht nur über
  * Zeichenketten. */
 import { Editor as TiptapEditor } from '@tiptap/core'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { signaturTauschen } from '../lib/eigenerteil'
 import { editorErweiterungen } from './Editor'
@@ -89,5 +89,31 @@ describe('Größe eines Bildes im Text (02.12.2026)', () => {
     expect(optionen.resize.enabled).toBe(true)
     expect(optionen.resize.directions).toEqual(['top-left', 'top-right', 'bottom-left', 'bottom-right'])
     expect(optionen.resize.alwaysPreserveAspectRatio).toBe(true)
+  })
+})
+
+/** Beim Öffnen des Schreibfensters warnte Tiptap „Duplicate extension names found: ['link', 'underline']“
+ *  (20.12.2026): StarterKit 3 bringt beide mit, und sie standen noch einmal einzeln in der Liste. */
+describe('Erweiterungen des Editors', () => {
+  it('stehen je einmal da, ohne Warnung', () => {
+    const warnung = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const editor = geladen('<p>Hallo</p>')
+      const namen = editor.extensionManager.extensions.map((e) => e.name)
+      expect(namen.filter((n, i) => namen.indexOf(n) !== i)).toEqual([])
+      expect(warnung.mock.calls.flat().join(' ')).not.toContain('Duplicate extension')
+    } finally {
+      warnung.mockRestore()
+    }
+  })
+
+  it('Verweise und Unterstreichen bleiben, wie sie waren', () => {
+    const editor = geladen('<p>Siehe https://example.com und <u>das hier</u></p>')
+    const link = editor.extensionManager.extensions.find((e) => e.name === 'link')
+    expect(link?.options.openOnClick).toBe(false)
+    expect(link?.options.autolink).toBe(true)
+    expect(editor.getHTML()).toContain('<u>das hier</u>')
+    editor.commands.setTextSelection({ from: 1, to: 6 })
+    expect(editor.commands.toggleUnderline()).toBe(true)
   })
 })

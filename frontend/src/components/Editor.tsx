@@ -18,12 +18,10 @@ import { useTranslation } from 'react-i18next'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor as TiptapEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import Underline from '@tiptap/extension-underline'
 import { FontSize, TextStyle } from '@tiptap/extension-text-style'
 import { Color } from '@tiptap/extension-color'
 import FontFamily from '@tiptap/extension-font-family'
 import Highlight from '@tiptap/extension-highlight'
-import Link from '@tiptap/extension-link'
 import TextAlign from '@tiptap/extension-text-align'
 import Image from '@tiptap/extension-image'
 import {
@@ -75,14 +73,15 @@ interface Props {
 /** Was der Editor kann — eigene Funktion, damit ein Test genau diesen Editor baut. */
 export function editorErweiterungen() {
   return [
-    StarterKit.configure({ heading: false }),
-    Underline,
+    /* ⚠️ **Verweis und Unterstreichen bringt StarterKit 3 selbst mit** (20.12.2026). Sie standen zusätzlich einzeln
+       in der Liste: Tiptap warnte „Duplicate extension names“, und es galt die Fassung aus StarterKit, also ohne
+       `openOnClick: false`. Eingestellt werden sie deshalb hier. */
+    StarterKit.configure({ heading: false, link: { openOnClick: false, autolink: true } }),
     TextStyle,
     FontSize,
     Color,
     FontFamily,
     Highlight.configure({ multicolor: true }),
-    Link.configure({ openOnClick: false, autolink: true }),
     TextAlign.configure({ types: ['paragraph'] }),
     /* ⚠️ **`allowBase64` muss an sein** (Issue #24, 01.12.2026): Ab Werk wirft Tiptap eingebettete Bilder (`data:`)
        beim Laden weg. Das Logo einer Signatur stand frisch eingefügt da, war nach dem Speichern und im
