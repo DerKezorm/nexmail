@@ -1476,6 +1476,42 @@ def textteile_heilen(db: Session) -> int:
     return geheilt
 
 
+def unzerlegte_neu_holen(db: Session) -> int:
+    """Mails, deren Rumpf vor dem 20.12.2026 als „Anhang-1.mixed“ abgelegt wurde, beim nächsten Öffnen neu holen.
+
+    Ein multipart, das sich nicht zerlegen ließ (keine ``boundary``, eine
+    Grenze, die nie kommt), landete bis dahin als Anhang mit dem Typ
+    ``multipart/…`` in ``anhang``, und der Lesebereich blieb leer. Seitdem wird
+    es Text; die schon geholten Mails behielten aber ihren gespeicherten Stand.
+    Erkennbar sind sie genau daran: Einen Anhang vom Typ ``multipart/…`` legt
+    ``mime.zerlegen`` heute nie mehr an.
+
+    Die Körper werden nur verworfen, nicht geholt (``koerper_geholt`` leer, wie
+    bei einer nie geöffneten Mail); das Öffnen oder das Vorladen holt sie neu.
+    Ein Lauf über die Zeilen von ``anhang``, nicht über die Nachrichten, und
+    nur einmal (Marke in ``main.lebenslauf``). Die Dateien der verworfenen
+    Anhänge räumt ``blobs_aufraeumen`` danach weg.
+    """
+    betroffen = list(
+        db.execute(
+            select(Anhang.nachricht_id).where(Anhang.mime.like("multipart/%")).distinct()
+        ).scalars()
+    )
+    if not betroffen:
+        return 0
+    for i in range(0, len(betroffen), 500):
+        block = betroffen[i : i + 500]
+        db.execute(delete(Anhang).where(Anhang.nachricht_id.in_(block)))
+        db.execute(
+            update(Nachricht)
+            .where(Nachricht.id.in_(block))
+            .values(koerper_geholt=None, koerper_text="", koerper_html="")
+        )
+    db.commit()
+    logger.info("%s message(s) with an unsplit multipart body will be fetched again.", len(betroffen))
+    return len(betroffen)
+
+
 def blobs_aufraeumen(db: Session) -> int:
     """Anhangsdateien wegwerfen, auf die keine Zeile mehr zeigt. Einmal beim Start.
 

@@ -525,6 +525,13 @@ async def lebenslauf(_: FastAPI):
         # dem sie verwaist aussieht.
         from .services import abgleich as abgleichdienst
 
+        # Mails, deren Rumpf vor dem 20.12.2026 als „Anhang-1.mixed“ abgelegt
+        # wurde, beim nächsten Öffnen neu holen. Einmal, gemerkt an einer
+        # Marke, wie darüber; vor dem Aufräumen der Dateien, damit deren
+        # Anhangsdateien gleich mitgehen.
+        if einstellung_lesen(db, "unzerlegte_neu_geholt") != "1":
+            abgleichdienst.unzerlegte_neu_holen(db)
+            einstellung_schreiben(db, "unzerlegte_neu_geholt", "1")
         abgleichdienst.blobs_aufraeumen(db)
         offen = sendedienst.warteschlange_abarbeiten(db)
         if offen["versucht"]:

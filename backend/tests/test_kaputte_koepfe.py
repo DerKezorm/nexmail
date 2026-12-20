@@ -196,3 +196,69 @@ def test_die_app_oeffnet_eine_mail_mit_umlaut_im_datum(klient, db, konto, monkey
 
     assert antwort.status_code == 200, antwort.text
     assert "der Text steht da" in antwort.json()["text"]
+
+
+# --- Was vor der Behebung schon geholt war (20.12.2026) ------------------- #
+
+
+def test_ein_alt_abgelegter_rumpf_wird_beim_naechsten_oeffnen_neu_zerlegt(klient, db, konto, monkeypatch):
+    """⚠️ Der gespeicherte Stand von vorher („Anhang-1.mixed“, leerer Text) blieb
+    sonst stehen, bis die Mail neu geholt wurde, also nie. Eine Mail mit einem
+    gewöhnlichen Anhang bleibt, wie sie ist."""
+    from app.models import Anhang, utcnow
+
+    rumpf = (
+        b"--=_pr_23a7\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+        b"Bei mir klappt es Donnerstag.\r\n--=_pr_23a7--\r\n"
+    )
+    kennung = _eingeworfen(db, konto, monkeypatch, _mail(b"Content-Type: multipart/mixed", rumpf=rumpf))
+    alt = db.get(Nachricht, kennung)
+    alt.koerper_geholt, alt.koerper_text = utcnow(), ""
+    alt.anhaenge.append(Anhang(teil_id="1", dateiname="Anhang-1.mixed", mime="multipart/mixed", groesse=80))
+    andere = Nachricht(
+        benutzer_id=alt.benutzer_id, konto_id=alt.konto_id, ordner_id=alt.ordner_id, uid=99,
+        betreff="Rechnung", koerper_geholt=utcnow(), koerper_text="bleibt",
+    )
+    andere.anhaenge.append(Anhang(teil_id="2", dateiname="rechnung.pdf", mime="application/pdf", groesse=5))
+    db.add(andere)
+    db.commit()
+
+    assert abgleich.unzerlegte_neu_holen(db) == 1
+    antwort = klient.get(f"/api/nachrichten/{kennung}")
+
+    assert antwort.status_code == 200, antwort.text
+    assert "Bei mir klappt es Donnerstag." in antwort.json()["text"]
+    assert antwort.json()["anhaenge"] == []
+    db.expire_all()
+    andere = db.get(Nachricht, andere.id)
+    assert andere.koerper_text == "bleibt" and andere.koerper_geholt is not None
+    assert [a.dateiname for a in andere.anhaenge] == ["rechnung.pdf"]
+    assert abgleich.unzerlegte_neu_holen(db) == 0
+
+
+def test_der_start_verwirft_alt_abgelegte_rumpfe_einmal(db, konto):
+    from fastapi.testclient import TestClient
+
+    from app.db import einstellung_lesen
+    from app.main import app
+    from app.models import Anhang, Einstellung, Ordner, utcnow
+
+    ordner = db.query(Ordner).filter(Ordner.konto_id == konto.id).first()
+    alt = Nachricht(
+        benutzer_id=konto.benutzer_id, konto_id=konto.id, ordner_id=ordner.id, uid=7,
+        betreff="Pruefmail", koerper_geholt=utcnow(), koerper_text="",
+    )
+    alt.anhaenge.append(Anhang(teil_id="1", dateiname="Anhang-1.alternative", mime="multipart/alternative"))
+    db.add(alt)
+    marke = db.get(Einstellung, "unzerlegte_neu_geholt")
+    if marke is not None:
+        db.delete(marke)
+    db.commit()
+
+    with TestClient(app):
+        pass
+
+    db.expire_all()
+    assert db.get(Nachricht, alt.id).koerper_geholt is None
+    assert db.query(Anhang).count() == 0
+    assert einstellung_lesen(db, "unzerlegte_neu_geholt") == "1"
