@@ -706,6 +706,39 @@ def entfernen(
     if umfang not in UMFAENGE:
         raise TerminFehler("umfang_unbekannt")
 
+    if termin.recurrence_id and umfang != "alle":
+        reihe = db.scalar(
+            select(Termin).where(
+                Termin.kalender_id == termin.kalender_id,
+                Termin.uid == termin.uid,
+                Termin.recurrence_id == "",
+            )
+        )
+        if reihe is not None:
+            # ⚠️ **Eine Ausnahme loeschen heisst nicht: die Reihe loeschen.**
+            # Sie liegt mit ihrer Reihe in EINER Datei; bis zum 20.12.2026 ging
+            # hier die ganze Datei weg, und mit ihr die Reihe samt allen
+            # anderen Ausnahmen. Jetzt faellt ihr Block aus der Datei, und die
+            # Reihe bekommt fuer diesen Tag ein ``EXDATE`` (oder endet davor).
+            from . import vevent
+
+            wann = datetime.fromisoformat(termin.recurrence_id)
+            reihe.roh = vevent.block_entfernen(reihe.roh, termin.uid, termin.recurrence_id)
+            db.delete(termin)
+            db.flush()
+            if umfang == "dieser":
+                vorhandene = [t for t in reihe.exdate.split(",") if t]
+                vorhandene.append(wann.astimezone(timezone.utc).isoformat())
+                reihe.exdate = ",".join(vorhandene)
+            else:
+                _reihe_kappen(reihe, wann)
+            reihe.schmutzig = bool(kalender.art)
+            reihe.geaendert = utcnow()
+            _hinaus(db, reihe)
+            db.commit()
+            logger.info("An overridden occurrence was removed (%s).", umfang)
+            return
+
     ist_reihe = bool(termin.rrule) and not termin.recurrence_id
     if not ist_reihe or umfang == "alle":
         # ⚠️ Bei „alle" fallen auch die Ausnahmen der Reihe — sonst blieben

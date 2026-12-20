@@ -908,3 +908,34 @@ def test_nur_dieser_kommt_als_eigener_block_in_die_datei_der_reihe(db, welt):
     assert "SUMMARY:Lauftreff im Park" in hinaus
     db.refresh(ausnahme)
     assert ausnahme.etag == server.termine[href][0]
+
+
+def test_eine_ausnahme_loeschen_laesst_die_reihe_stehen(db, welt):
+    """⚠️ Sie liegt mit ihrer Reihe in einer Datei; bis zum 20.12.2026 ging
+    beim Löschen „nur dieser" die ganze Datei weg, samt der Reihe."""
+    person, kalender, server = welt
+    server.termine[REIHE_HREF] = ("e1", REIHE_ICS)
+    kalenderabgleich.abgleichen(db, kalender)
+    ausnahme = db.query(Termin).filter(Termin.recurrence_id != "").one()
+
+    termine.entfernen(
+        db, person, ausnahme.id, umfang="dieser",
+        vorkommen=datetime(2026, 9, 14, 9, tzinfo=timezone.utc),
+    )
+
+    hinaus = _beim_server(server, REIHE_HREF)
+    assert rfc5545_verstoesse(hinaus) == []
+    assert len(_bloecke(hinaus)) == 1
+    assert "RRULE:FREQ=WEEKLY" in hinaus and "SUMMARY:Ausnahme" not in hinaus
+    assert "EXDATE:20260914T070000Z" in hinaus
+    reihe = db.query(Termin).one()
+    assert reihe.recurrence_id == "" and reihe.etag == server.termine[REIHE_HREF][0]
+    # Und im Kalender fehlt genau dieser eine Montag.
+    tage = [
+        s.beginn.date().isoformat()
+        for s in termine.fenster(
+            db, person, datetime(2026, 9, 6, tzinfo=timezone.utc),
+            datetime(2026, 9, 22, tzinfo=timezone.utc),
+        )
+    ]
+    assert tage == ["2026-09-07", "2026-09-21"]

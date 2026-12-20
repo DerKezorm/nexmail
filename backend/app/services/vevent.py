@@ -644,3 +644,15 @@ def _block_aktualisieren(
             continue
         raus.append(zeile)
     return raus
+
+
+def block_entfernen(roh: str, uid: str, recurrence_id: str) -> str:
+    """Den ``VEVENT`` mit dieser ``UID`` und ``RECURRENCE-ID`` aus der Datei
+    nehmen; alles andere bleibt Zeile für Zeile. Ohne Treffer unverändert."""
+    if not roh or not recurrence_id:
+        return roh
+    alle = _entfalten(roh)
+    for anfang, ende, b_uid, b_rid in _bloecke(alle):
+        if b_uid == uid and b_rid == recurrence_id:
+            return _ausgeben(alle[:anfang] + alle[ende + 1 :])
+    return roh
