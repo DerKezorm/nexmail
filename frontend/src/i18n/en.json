@@ -435,6 +435,8 @@
     "spalte": "Sidebar width"
   },
   "kalender": {
+    "einladung_nicht_gesendet": "The invitation was not sent. {{grund}}",
+    "einladung_im_ausgang": "The invitation is not sent yet. It is in the outbox and will be retried. ({{grund}})",
     "abgleich_fertig": "{{neu}} new · {{geaendert}} changed · {{entfernt}} removed",
     "abgleich_laeuft": "Syncing …",
     "abgleich_nichts": "Everything is up to date.",

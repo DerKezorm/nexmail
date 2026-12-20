@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from ..meldung import Meldung
-from ..models import Benutzer, Konto, Termin
+from ..models import Ausgang, Benutzer, Konto, Termin
 from . import konten as kontendienst
 from . import senden as sendedienst
 from . import verfassen
@@ -134,7 +134,13 @@ def _text(db: Session, termin: Termin) -> str:
 
 
 def versenden(db: Session, benutzer: Benutzer, termin: Termin) -> int:
-    """Die Einladung in die Warteschlange legen. Gibt die Zahl der Empfaenger.
+    """Die Einladung verschicken. Gibt die Zahl der Empfaenger (``verschicken`` gibt dazu den Eintrag im Ausgang)."""
+    return verschicken(db, benutzer, termin)[0]
+
+
+def verschicken(db: Session, benutzer: Benutzer, termin: Termin) -> tuple[int, Ausgang, bool]:
+    """Die Einladung in die Warteschlange legen und gleich versuchen. Gibt die Zahl der Empfaenger, den Eintrag im
+    Ausgang (``letzter_fehler`` nennt, wer abgelehnt wurde) und ob sie hinausging; hinaus heisst auch: an einen Teil.
 
     ⚠️ **Ueber den gewoehnlichen Ausgang**, nicht mit einer eigenen
     SMTP-Verbindung. So gelten Wiederholung, Abbruch und die Anzeige im
@@ -178,13 +184,14 @@ def versenden(db: Session, benutzer: Benutzer, termin: Termin) -> int:
     )
     termin.eingeladen_am = jetzt
     db.commit()
-    hinausschicken(db, zeile)
+    draussen = hinausschicken(db, zeile)
     logger.info("An invitation was queued for %s recipient(s).", len(leute))
-    return len(leute)
+    return len(leute), zeile, draussen
 
 
-def hinausschicken(db: Session, zeile) -> None:
-    """Den eingereihten Eintrag gleich versuchen.
+def hinausschicken(db: Session, zeile) -> bool:
+    """Den eingereihten Eintrag gleich versuchen. ``True``: draussen (lehnte der Server Einzelne ab, steht es in
+    ``letzter_fehler``), ``False``: liegt im Ausgang.
 
     ⚠️ **Einreihen allein verschickt nichts.** Bis zum 04.09.2026 endete der
     Versand hier — und die Mail lag im Ausgang, bis jemand nexmail neu
@@ -200,6 +207,8 @@ def hinausschicken(db: Session, zeile) -> None:
         sendedienst.versenden(db, zeile)
     except sendedienst.SendeFehler as fehler:
         logger.warning("The message stays in the outbox for now: %s", fehler)
+        return False
+    return True
 
 
 def absagen(db: Session, benutzer: Benutzer, termin: Termin) -> int:

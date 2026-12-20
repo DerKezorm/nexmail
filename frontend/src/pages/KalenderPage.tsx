@@ -62,6 +62,7 @@ import type { Konto } from '../daten/typen'
 import { Button, Checkbox, Dialog, EmptyState, IconButton, Input, Select } from '../ds'
 import { kalenderPunkt } from '../lib/farben'
 import { servermeldung } from '../lib/servermeldung'
+import { einladungsmeldung } from '../lib/versandgrund'
 import { useSchmal } from '../lib/haken'
 import { alsDatum, imTag } from '../lib/kalendertage'
 import { balkenDerWoche, mehrtaegig } from '../lib/kalenderbalken'
@@ -593,7 +594,8 @@ export function KalenderPage({ rahmen }: SeitenProps) {
     })
     if (!ja) return
     try {
-      await einladungVersenden(terminId)
+      const satz = einladungsmeldung(t, await einladungVersenden(terminId))
+      if (satz) setFehler(satz)
     } catch (f) {
       melden(f)
     }

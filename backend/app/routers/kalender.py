@@ -29,6 +29,7 @@ from ..services import kalenderabgleich as abgleichdienst
 from ..services import kalenderaustausch as austauschdienst
 from ..services.mime import anhang_disposition
 from ..services import termineinladung as einladungsdienst
+from ..services import senden as sendedienst
 from ..services.aliase import lesen as aliase_lesen
 from ..services.kontakte import _ADRESSE
 from ..meldung import MeldungHttp
@@ -480,6 +481,15 @@ def termin_aendern(
 class Einladungsstand(BaseModel):
     #: An wie viele Personen die Einladung ging.
     empfaenger: int
+    #: ⚠️ **Ob sie hinausging**, wie beim Senden aus dem Schreibfenster (``Sendeergebnis``): ``gesendet``, ``wartend``
+    #: (liegt im Ausgang und wird wiederholt) oder ``gescheitert`` (der Server lehnte endgültig ab). Bis zum 20.12.2026
+    #: stand hier nur die Zahl, und eine abgelehnte Einladung sah aus wie eine zugestellte.
+    stand: str = "gesendet"
+    #: Warum sie nicht (an alle) hinausging; auch bei ``gesendet`` gefüllt, wenn der Server einzelne ablehnte.
+    fehler: str = ""
+    #: Die Art des Fehlers; die Oberfläche übersetzt ``ausgang.fehler_<art>`` mit ``fehler_werte``.
+    fehler_art: str = ""
+    fehler_werte: dict[str, str] = {}
 
 
 class Konfliktbild(BaseModel):
@@ -586,10 +596,19 @@ def einladen(termin_id: int, person: AngemeldeterBenutzer, db: DbSession) -> Ein
     if termin is None or termin.benutzer_id != person.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     try:
-        anzahl = einladungsdienst.versenden(db, person, termin)
+        anzahl, zeile, draussen = einladungsdienst.verschicken(db, person, termin)
     except einladungsdienst.EinladungFehler as f:
         raise MeldungHttp.aus(f, status.HTTP_400_BAD_REQUEST) from f
-    return Einladungsstand(empfaenger=anzahl)
+    # Wie ``verfassen.senden``: draussen heisst „gesendet“, auch wenn der Server Einzelne ablehnte; wer sie nicht
+    # bekam, steht in ``fehler``.
+    text, art, werte = sendedienst.fehler_lesen(zeile.letzter_fehler)
+    return Einladungsstand(
+        empfaenger=anzahl,
+        stand="gesendet" if draussen else zeile.stand,
+        fehler=text,
+        fehler_art=art,
+        fehler_werte=werte,
+    )
 
 
 @router.delete("/termine/{termin_id}", status_code=status.HTTP_204_NO_CONTENT)

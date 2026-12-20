@@ -435,6 +435,8 @@
     "spalte": "Breite der Seitenleiste"
   },
   "kalender": {
+    "einladung_nicht_gesendet": "Die Einladung ging nicht hinaus. {{grund}}",
+    "einladung_im_ausgang": "Die Einladung ist noch nicht draußen. Sie liegt im Ausgang und wird erneut versucht. ({{grund}})",
     "abgleich_fertig": "{{neu}} neu · {{geaendert}} geändert · {{entfernt}} entfernt",
     "abgleich_laeuft": "Wird abgeglichen …",
     "abgleich_nichts": "Alles auf Stand.",

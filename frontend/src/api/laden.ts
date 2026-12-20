@@ -1467,12 +1467,18 @@ export async function erinnerungSchlummern(id: number, minuten: number): Promise
  * zweite Stelle, an der nexmail von sich aus Post an Fremde schickt; sie
  * gehoert hinter eine ausdrueckliche Handlung.
  */
-export async function einladungVersenden(terminId: number): Promise<number> {
-  const antwort = await api.senden<{ empfaenger: number }>(
-    `/api/kalender/termine/${terminId}/einladen`,
-    {},
-  )
-  return antwort.empfaenger
+/** Was der Server zur Einladung sagt: wie viele, und ob sie hinausging (wie beim Senden aus dem Schreibfenster). */
+export interface Einladungsstand {
+  empfaenger: number
+  /** `gesendet`, `wartend` (liegt im Ausgang) oder `gescheitert`. Ältere Server schicken nur `empfaenger`. */
+  stand?: string
+  fehler?: string
+  fehler_art?: string
+  fehler_werte?: Record<string, string>
+}
+
+export async function einladungVersenden(terminId: number): Promise<Einladungsstand> {
+  return api.senden<Einladungsstand>(`/api/kalender/termine/${terminId}/einladen`, {})
 }
 
 /** Termine nach Titel, Ort und Beschreibung suchen.
