@@ -469,6 +469,22 @@ def test_export_als_mbox_laesst_sich_wieder_lesen(klient, db, welt):
     assert b"Inhalt von Nummer 1." in wieder[0]
 
 
+@pytest.mark.parametrize("endung", ["mbox", "zip"])
+def test_export_eines_ordners_mit_emoji_und_umlaut_im_namen(klient, db, welt, endung):
+    """⚠️ Der Ordnername ging roh in den Kopf: mit Emoji ein 500
+    (``UnicodeEncodeError``), mit Umlaut ein Name, den Chromium nicht liest (20.12.2026)."""
+    server, _, ordner = welt
+    _bestand(db, ordner, server, 1)
+    ordner.name = "Grüße 🎉"
+    db.commit()
+
+    antwort = klient.get(f"/api/austausch/export/{ordner.id}", params={"form": endung})
+
+    assert antwort.status_code == 200, antwort.text
+    kopf = antwort.headers["content-disposition"]
+    assert f"filename*=UTF-8''Gr%C3%BC%C3%9Fe%20%F0%9F%8E%89.{endung}" in kopf
+
+
 def test_export_als_zip_traegt_je_eine_eml(klient, db, welt):
     import zipfile
 

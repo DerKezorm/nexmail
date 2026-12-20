@@ -425,6 +425,35 @@ def eml_dateiname(betreff: str) -> str:
     return f"{name or 'nachricht'}.eml"
 
 
+def anhang_disposition(name: str) -> str:
+    """Einen ``content-disposition``-Kopf bauen, den jeder Name übersteht.
+
+    ⚠️ **Der Name kommt aus der Mail, der Kopf verträgt nur Latin-1.** Ein
+    Betreff oder Dateiname mit Emoji oder CJK-Zeichen ließ den Download vorher
+    mit einem 500 umfallen — ``UnicodeEncodeError`` beim Serialisieren des
+    Kopfes. Deshalb RFC 6266/5987: ein ASCII-Rückfall in ``filename`` und der
+    echte Name prozentkodiert in ``filename*`` — den lesen alle Browser.
+
+    ⚠️ **Jeder Name außerhalb von ASCII, nicht erst außerhalb von Latin-1**
+    (20.12.2026). „Übersicht März.pdf“ ging vorher roh als Latin-1 im
+    ``filename`` hinaus; Chromium liest das nicht und speicherte „_ ….pdf“.
+    Gilt für alles, was nexmail herunterlädt: Anhang, ``.eml``, Ordner,
+    Kalender.
+
+    Steuerzeichen fallen hier heraus — ein ``\\r\\n`` im Kopf wäre eine
+    eingeschleuste Kopfzeile, kein Dateiname.
+    """
+    import unicodedata
+    from urllib.parse import quote
+
+    sauber = "".join(z for z in name if z >= " " and z != "\x7f").replace('"', "").replace("\\", "")
+    if sauber.isascii():
+        return f'attachment; filename="{sauber}"'
+    # Ohne Akzente statt ohne Buchstaben: „Ubersicht“ statt „bersicht“.
+    flach = unicodedata.normalize("NFKD", sauber).encode("ascii", "ignore").decode("ascii").strip()
+    return f"attachment; filename=\"{flach or 'anhang'}\"; filename*=UTF-8''{quote(sauber)}"
+
+
 # --- Stränge ------------------------------------------------------------- #
 
 #: Was am Anfang eines Betreffs weggeschnitten wird, um zwei Nachrichten

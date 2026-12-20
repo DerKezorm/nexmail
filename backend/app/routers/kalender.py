@@ -27,6 +27,7 @@ from ..services import wiederholung
 from ..services import konten as kontendienst
 from ..services import kalenderabgleich as abgleichdienst
 from ..services import kalenderaustausch as austauschdienst
+from ..services.mime import anhang_disposition
 from ..services import termineinladung as einladungsdienst
 from ..services.aliase import lesen as aliase_lesen
 from ..services.kontakte import _ADRESSE
@@ -813,7 +814,7 @@ def herunterladen(kalender_id: str, person: AngemeldeterBenutzer, db: DbSession)
     return Response(
         content=text.encode("utf-8"),
         media_type="text/calendar; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        headers={"Content-Disposition": anhang_disposition(name)},
     )
 
 

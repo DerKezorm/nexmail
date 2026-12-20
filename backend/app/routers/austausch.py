@@ -26,6 +26,7 @@ from ..config import get_settings
 from ..deps import AngemeldeterBenutzer, DbSession
 from ..models import Konto, Nachricht, Ordner
 from ..services import austausch as dienst
+from ..services.mime import anhang_disposition
 from ..meldung import MeldungHttp
 
 logger = logging.getLogger("nexmail.austausch")
@@ -277,7 +278,7 @@ def ausgeben(
             iter([daten]),
             media_type="application/zip",
             headers={
-                "content-disposition": f'attachment; filename="{_dateiname(ordner, "zip")}"'
+                "content-disposition": anhang_disposition(_dateiname(ordner, "zip"))
             },
         )
 
@@ -295,6 +296,6 @@ def ausgeben(
         strom(),
         media_type="application/mbox",
         headers={
-            "content-disposition": f'attachment; filename="{_dateiname(ordner, "mbox")}"'
+            "content-disposition": anhang_disposition(_dateiname(ordner, "mbox"))
         },
     )

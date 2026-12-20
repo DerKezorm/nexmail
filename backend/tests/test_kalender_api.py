@@ -522,6 +522,19 @@ def test_der_download_traegt_dateinamen_und_typ(klient, welt):
     assert "SUMMARY:Zahnarzt" in antwort.text
 
 
+def test_der_download_eines_kalenders_mit_emoji_im_namen(klient, db, welt):
+    """⚠️ Der Kalendername ging roh in den Kopf: mit Emoji ein 500 (20.12.2026)."""
+    from app.models import Kalender
+
+    db.get(Kalender, welt["id"]).name = "Geburtstage 🎂 Müller"
+    db.commit()
+
+    antwort = klient.get(f"/api/kalender/{welt['id']}/ics")
+
+    assert antwort.status_code == 200, antwort.text
+    assert "filename*=UTF-8''Geburtstage%20%F0%9F%8E%82%20M%C3%BCller.ics" in antwort.headers["content-disposition"]
+
+
 def test_eine_datei_wird_eingespielt(klient, welt):
     antwort = klient.post(
         f"/api/kalender/{welt['id']}/ics",

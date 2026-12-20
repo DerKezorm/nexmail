@@ -810,6 +810,20 @@ def test_die_disposition_uebersteht_emoji_und_cjk():
     assert "\r" not in boese and "\n" not in boese
 
 
+def test_die_disposition_nennt_umlaute_ueber_filename_stern():
+    """⚠️ **Auch Latin-1 geht über ``filename*``.** Bis zum 20.12.2026 ging
+    „Übersicht März.pdf“ roh als Latin-1 im ``filename`` hinaus; Chromium liest
+    das nicht und speicherte „_ 5434.pdf“. Der Rückfall ist reines ASCII, ohne
+    Akzente statt ohne Buchstaben."""
+    from app.routers.nachrichten import _anhang_disposition
+
+    wert = _anhang_disposition("Übersicht März 5434.pdf")
+
+    wert.encode("ascii")
+    assert "filename*=UTF-8''%C3%9Cbersicht%20M%C3%A4rz%205434.pdf" in wert
+    assert 'filename="Ubersicht Marz 5434.pdf"' in wert
+
+
 def test_die_trennzeile_ist_ein_vertrag_mit_der_oberflaeche():
     """⚠️ ``frontend/src/lib/eigenerteil.ts`` (``ZITAT_MARKEN``) schneidet den
     eigenen Text an genau dieser Zeichenkette ab. Daran hängen **zwei** Dinge:

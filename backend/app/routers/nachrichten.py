@@ -57,28 +57,8 @@ logger = logging.getLogger("nexmail.nachrichten")
 router = APIRouter(prefix="/api/nachrichten", tags=["nachrichten"])
 
 
-def _anhang_disposition(name: str) -> str:
-    """Einen ``content-disposition``-Kopf bauen, den jeder Name übersteht.
-
-    ⚠️ **Der Name kommt aus der Mail, der Kopf verträgt nur Latin-1.** Ein
-    Betreff oder Dateiname mit Emoji oder CJK-Zeichen ließ den Download vorher
-    mit einem 500 umfallen — ``UnicodeEncodeError`` beim Serialisieren des
-    Kopfes. Deshalb RFC 5987: ein ASCII-Rückfall in ``filename`` und der
-    echte Name prozentkodiert in ``filename*`` — den lesen alle Browser.
-
-    Steuerzeichen sind hier schon weg (``mime._DATEINAME_TABU`` bzw. die
-    Ersetzung unten) — ein ``\\r\\n`` im Kopf wäre eine eingeschleuste
-    Kopfzeile, kein Dateiname.
-    """
-    from urllib.parse import quote
-
-    sauber = "".join(z for z in name if z >= " " and z != "\x7f").replace('"', "").replace("\\", "")
-    try:
-        sauber.encode("latin-1")
-        return f'attachment; filename="{sauber}"'
-    except UnicodeEncodeError:
-        rueckfall = sauber.encode("ascii", "ignore").decode("ascii").strip() or "anhang"
-        return f"attachment; filename=\"{rueckfall}\"; filename*=UTF-8''{quote(sauber)}"
+#: Seit 20.12.2026 in ``mime``, weil Ordner und Kalender denselben Kopf brauchen.
+_anhang_disposition = mime.anhang_disposition
 
 
 class Person(BaseModel):
