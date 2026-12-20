@@ -99,6 +99,18 @@ NICHT_INS_ARCHIV: dict[str, str] = {
         "Speicher laufender Verbindungen und ist ausserhalb dieses Prozesses "
         "bedeutungslos."
     ),
+    "einfuhr": (
+        "Die Zwischenablage des Umzugs (20.12.2026 entschieden): eine hochgeladene mbox-Datei liegt dort nur, "
+        "solange ihr Einlesen läuft, bis zu vier Gigabyte. Was eingelesen ist, steht danach in der Datenbank und im "
+        "Postfach. Der Vorgang lebt nur im Speicher, und beim Start wird der Ordner geräumt "
+        "(``austausch.einfuhr_aufraeumen``): Eine eingespielte Datei hätte niemanden, der sie liest."
+    ),
+    "locales": (
+        "Die eigenen Sprachen des Betreibers (Modul sprachen): JSON-Dateien, die er selbst hochgeladen hat und also "
+        "auch selbst hat. Einspielen auf derselben Installation lässt den Ordner liegen; auf einer neuen lädt er sie "
+        "wieder hoch. Am 20.12.2026 so entschieden, solange das Modul sicherung sie nicht für alle nex-Apps mitnimmt: "
+        "Ein eigener Weg nur in nexmail müsste beim Einspielen fremde Dateien schreiben."
+    ),
 }
 
 

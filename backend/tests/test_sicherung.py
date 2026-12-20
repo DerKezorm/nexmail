@@ -169,6 +169,28 @@ def test_einspielen_vor_einrichtung_schliesst_sich(klient):
     assert zu.status_code == 404
 
 
+def _ordner_im_code() -> set[str]:
+    """Jeder Name, den nexmails Code als ``data_dir / "name"`` schreibt (ohne ``vendor/``: Die Bausteine bekommen ihren
+    Ordner von nexmail, ihre eigenen Vorgaben gelten hier nicht). Dateien (mit Punkt) bleiben außen vor; die
+    Datenbank und den Schlüssel gibt es ohnehin."""
+    import re
+    from pathlib import Path
+
+    wurzel = Path(__file__).resolve().parent.parent / "app"
+    muster = re.compile(r'data_dir\s*/\s*"([^"/]+)"')
+    namen = set()
+    for datei in wurzel.rglob("*.py"):
+        if "vendor" in datei.relative_to(wurzel).parts:
+            continue
+        namen |= set(muster.findall(datei.read_text(encoding="utf-8")))
+    return {n for n in namen if "." not in n}
+
+
+def test_der_waechter_findet_die_ordner_im_code():
+    """Sonst prüfte der Wächter unten still eine leere Menge."""
+    assert {"blobs", "sicherungen", "logs", "ausgang", "einfuhr", "locales"} <= _ordner_im_code()
+
+
 def test_alles_im_datenverzeichnis_ist_entschieden(klient):
     """⚠️ **Der Wächter.**
 
@@ -188,10 +210,27 @@ def test_alles_im_datenverzeichnis_ist_entschieden(klient):
     (einstellungen.data_dir / "logs").mkdir(exist_ok=True)
     (einstellungen.data_dir / "ausgang").mkdir(exist_ok=True)
     (einstellungen.data_dir / "ausgang" / "wartet.eml").write_bytes(b"From: a@b.example")
+    # ⚠️ **Und jeder Ordner, den der Code im Datenverzeichnis anlegt** (20.12.2026). Vorher stand hier nur die Liste
+    # oben, und ``einfuhr`` (Umzug) fiel nur auf, wenn ``test_umzug.py`` vorher lief und den Ordner liegen ließ: in
+    # dieser Reihenfolge rot, allein grün. Jetzt stellt der Wächter den Fall selbst her.
+    angelegt = []
+    for name in _ordner_im_code():
+        ordner = einstellungen.data_dir / name
+        if not ordner.exists():
+            ordner.mkdir()
+            (ordner / "probe").write_bytes(b"x")
+            angelegt.append(ordner)
 
-    archiv = klient.post(
-        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
-    ).content
+    try:
+        archiv = klient.post(
+            "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
+        ).content
+        eintraege = sicherung.datenverzeichnis_eintraege()
+    finally:
+        import shutil
+
+        for ordner in angelegt:
+            shutil.rmtree(ordner, ignore_errors=True)
     im_archiv = set(_inhalt(archiv))
 
     # Was im Archiv unter welchem Namen liegt. Ordner tragen dort ein
@@ -203,7 +242,7 @@ def test_alles_im_datenverzeichnis_ist_entschieden(klient):
     praefixe = {"ausgang": "ausgang/"}
 
     unentschieden = []
-    for name in sicherung.datenverzeichnis_eintraege():
+    for name in eintraege:
         if abbildung.get(name) in im_archiv:
             continue
         vorbau = praefixe.get(name)
