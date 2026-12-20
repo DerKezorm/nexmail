@@ -18,6 +18,29 @@ import { useNachfrage } from './Nachfrage'
 import { api } from '../api/client'
 import type { KontoZeile } from '../api/client'
 
+/** Was am Postfach hängt (`GET /api/konten/{id}/umfang`). */
+export interface Postfachumfang {
+  nachrichten: number
+  ordner: number
+  entwuerfe: number
+  ausgang: number
+  regeln: number
+  signaturen: number
+}
+
+/** Die Zeilen der Rückfrage: nur was es gibt, in der Reihenfolge „geht mit“, dann „bleibt, wirkt nicht mehr“. */
+export function umfangZeilen(u: Postfachumfang, t: (k: string, w?: Record<string, unknown>) => string): string[] {
+  const zeilen: Array<[number, string]> = [
+    [u.nachrichten, 'konto.umfang_nachrichten'],
+    [u.ordner, 'konto.umfang_ordner'],
+    [u.entwuerfe, 'konto.umfang_entwuerfe'],
+    [u.ausgang, 'konto.umfang_ausgang'],
+    [u.regeln, 'konto.umfang_regeln'],
+    [u.signaturen, 'konto.umfang_signaturen'],
+  ]
+  return zeilen.filter(([zahl]) => zahl > 0).map(([zahl, schluessel]) => t(schluessel, { count: zahl }))
+}
+
 /** Wie ein Anbieter auf der Kachel heißt. Leer = gewöhnliches IMAP-Postfach. */
 const ANBIETER: Record<string, string> = {
   google: 'Google',
@@ -42,9 +65,13 @@ export function Postfachkacheln({ konten, aufHinzufuegen, aufBearbeiten, aufNeuL
        lassen aber auch: Wer beides in einem Zug angelegt hat, hält den
        Kalender danach für ein Waisenkind. Also fragen — vorbelegt mit aus. */
     const kalender = konto.oauth_kalender ?? 0
+    /* ⚠️ **Die Zahlen stehen vor der Rückfrage** (20.12.2026). Bis dahin fragte
+       sie ohne eine einzige. Kommen sie nicht, wird trotzdem gefragt, nur ohne Liste. */
+    const umfang = await api.holen<Postfachumfang>(`/api/konten/${konto.id}/umfang`).catch(() => null)
     const antwort = await fragen({
       titel: t('konto.entfernen'),
       text: t('konto.entfernen_sicher', { name: konto.anzeigename }),
+      liste: umfang ? { titel: t('konto.entfernen_umfang'), eintraege: umfangZeilen(umfang, t) } : undefined,
       knopf: t('konto.entfernen'),
       gefaehrlich: true,
       haken: kalender

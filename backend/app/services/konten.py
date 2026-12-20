@@ -349,6 +349,39 @@ def passwoerter_lesen(konto: Konto) -> tuple[str, str]:
     )
 
 
+def umfang(db: Session, benutzer: Benutzer, konto_id: str) -> dict[str, int]:
+    """Was beim Entfernen eines Postfachs aus nexmail verschwindet oder ins Leere zeigt.
+
+    ⚠️ **Die Zahlen stehen vor der Rückfrage** (20.12.2026): Bis dahin fragte
+    „Postfach entfernen“ ohne eine einzige. ``nachrichten``, ``ordner`` und
+    ``entwuerfe`` sind nexmails Kopien (beim Mailserver bleibt alles);
+    ``ausgang`` geht mit und wird nicht mehr gesendet; ``regeln`` und
+    ``signaturen`` bleiben stehen, wirken aber nicht mehr.
+    """
+    from ..models import Ausgang, Nachricht, Regel, Signatur
+
+    konto = eines(db, benutzer, konto_id)
+
+    def zahl(abfrage) -> int:
+        return int(db.scalar(abfrage) or 0)
+
+    entwuerfe = select(Ordner.id).where(Ordner.konto_id == konto.id, Ordner.rolle == "entwuerfe")
+    return {
+        "nachrichten": zahl(select(func.count(Nachricht.id)).where(Nachricht.konto_id == konto.id)),
+        "ordner": zahl(select(func.count(Ordner.id)).where(Ordner.konto_id == konto.id)),
+        "entwuerfe": zahl(select(func.count(Nachricht.id)).where(Nachricht.ordner_id.in_(entwuerfe))),
+        "ausgang": zahl(
+            select(func.count(Ausgang.id)).where(Ausgang.konto_id == konto.id, Ausgang.stand != "gesendet")
+        ),
+        "regeln": zahl(
+            select(func.count(Regel.id)).where(Regel.benutzer_id == benutzer.id, Regel.konto_id == konto.id)
+        ),
+        "signaturen": zahl(
+            select(func.count(Signatur.id)).where(Signatur.benutzer_id == benutzer.id, Signatur.konto_id == konto.id)
+        ),
+    }
+
+
 def entfernen(
     db: Session, benutzer: Benutzer, konto_id: str, *, kalender_mit: bool = False
 ) -> None:

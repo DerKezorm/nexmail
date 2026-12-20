@@ -827,6 +827,24 @@ def ordner_entfernen(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=fehler.text) from fehler
 
 
+class Postfachumfang(BaseModel):
+    nachrichten: int
+    ordner: int
+    entwuerfe: int
+    ausgang: int
+    regeln: int
+    signaturen: int
+
+
+@router.get("/{konto_id}/umfang", response_model=Postfachumfang)
+def umfang(konto_id: str, person: AngemeldeterBenutzer, db: DbSession) -> Postfachumfang:
+    """Was am Postfach hängt, für die Rückfrage vor dem Entfernen (Zahlen vor der Frage)."""
+    try:
+        return Postfachumfang(**kontendienst.umfang(db, person, konto_id))
+    except kontendienst.KontoFehler as fehler:
+        raise MeldungHttp.aus(fehler, status.HTTP_404_NOT_FOUND) from fehler
+
+
 @router.delete("/{konto_id}", status_code=status.HTTP_204_NO_CONTENT)
 def entfernen(
     konto_id: str,
