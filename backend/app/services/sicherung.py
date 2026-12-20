@@ -103,7 +103,78 @@ NICHT_INS_ARCHIV: dict[str, str] = {
 
 
 class SicherungFehler(Meldung, RuntimeError):
-    """Etwas am Archiv stimmt nicht — mit einem Satz, der sagt was."""
+    """Etwas am Archiv stimmt nicht — mit einem Satz, der sagt was.
+
+    ⚠️ **Ein ``RuntimeError``**, und pyzipper meldet ein falsches Passwort ebenfalls als ``RuntimeError``: Wer beides
+    fängt, fängt ``SicherungFehler`` zuerst, sonst wird jede eigene Meldung zu „Passwort falsch“.
+    """
+
+
+# --- Lesen mit Grenze ---------------------------------------------------- #
+#
+# ⚠️ **Was im Archiv steht, ist fremde Eingabe** (20.12.2026). Ein Archiv von 300 KB, dessen ``manifest.json`` entpackt
+# 300 MB groß ist, ließ den Speicher beim Prüfen um 600 MB steigen; ``read`` und ``extract`` kannten keine Grenze, und
+# Deflate packt bis etwa 1:1000. Deshalb wird jeder Teil erst an seiner Angabe im Verzeichnis gemessen und dann in
+# Blöcken gelesen und gezählt (die Angabe kann lügen; ``zipfile`` hält sich zwar an sie, aber darauf baut hier nichts).
+
+#: Höchstgröße entpackt: Manifest und Zettel sind ein paar Kilobyte, der Schlüssel eine Zeile.
+MANIFEST_GRENZE = 1024 * 1024
+SCHLUESSEL_GRENZE = 64 * 1024
+#: Die Datenbank: wie ``sicherung_haken.GRENZE``, und nie mehr, als auf der Platte frei ist (``_datenbank_grenze``).
+DATENBANK_GRENZE = 64 * 1024**3
+#: Was auf der Platte frei bleiben soll, wenn die Datenbank zum Einspielen entpackt ist.
+PLATZ_RESERVE = 512 * 1024 * 1024
+_BLOCK = 1024 * 1024
+
+
+def _groesse_pruefen(zip_datei, name: str, grenze: int):
+    info = zip_datei.getinfo(name)
+    if info.file_size > grenze:
+        logger.warning("A backup archive was refused: %s unpacks to %s bytes (at most %s).", name, info.file_size, grenze)
+        raise SicherungFehler("archiv_zu_gross")
+    return info
+
+
+def teil_lesen(zip_datei, name: str, grenze: int = MANIFEST_GRENZE) -> bytes:
+    """Ein kleiner Teil des Archivs (Manifest, Zettel, Schlüssel) in den Speicher, höchstens ``grenze`` Bytes."""
+    info = _groesse_pruefen(zip_datei, name, grenze)
+    teile: list[bytes] = []
+    gelesen = 0
+    with zip_datei.open(info) as quelle:
+        while block := quelle.read(_BLOCK):
+            gelesen += len(block)
+            if gelesen > grenze:
+                raise SicherungFehler("archiv_zu_gross")
+            teile.append(block)
+    return b"".join(teile)
+
+
+def _freier_platz(ordner: Path) -> int:
+    return shutil.disk_usage(ordner).free
+
+
+def _datenbank_grenze(ordner: Path) -> int:
+    return max(0, min(DATENBANK_GRENZE, _freier_platz(ordner) - PLATZ_RESERVE))
+
+
+def datenbank_entpacken(zip_datei, name: str, ziel: Path) -> Path:
+    """Die Datenbank des Archivs nach ``ziel`` (einem Ordner), in Blöcken und gezählt, höchstens so groß, wie die
+    Platte dort hergibt. Gibt den Pfad der Datei zurück; bei Abbruch bleibt keine halbe Datei liegen."""
+    grenze = _datenbank_grenze(ziel)
+    info = _groesse_pruefen(zip_datei, name, grenze)
+    datei = ziel / Path(name).name
+    gelesen = 0
+    try:
+        with zip_datei.open(info) as quelle, open(datei, "wb") as senke:
+            while block := quelle.read(_BLOCK):
+                gelesen += len(block)
+                if gelesen > grenze:
+                    raise SicherungFehler("archiv_zu_gross")
+                senke.write(block)
+    except BaseException:
+        datei.unlink(missing_ok=True)
+        raise
+    return datei
 
 
 # --- Erzeugen ------------------------------------------------------------ #
@@ -348,11 +419,11 @@ def _manifest_lesen(daten: bytes, passwort: str) -> dict:
             zip_datei.setpassword(passwort.encode("utf-8"))
             if MANIFEST_IM_ARCHIV not in set(zip_datei.namelist()):
                 return {}
-            return json.loads(zip_datei.read(MANIFEST_IM_ARCHIV).decode("utf-8"))
-    except RuntimeError as fehler:
-        raise SicherungFehler("archiv_passwort_falsch") from fehler
+            return json.loads(teil_lesen(zip_datei, MANIFEST_IM_ARCHIV).decode("utf-8"))
     except SicherungFehler:
         raise
+    except RuntimeError as fehler:
+        raise SicherungFehler("archiv_passwort_falsch") from fehler
     except Exception:
         return {}
 
@@ -411,24 +482,21 @@ def wiederherstellen(
                 namen = set(zip_datei.namelist())
                 if DATENBANK_IM_ARCHIV not in namen:
                     raise SicherungFehler("archiv_ohne_datenbank")
-                zip_datei.extract(DATENBANK_IM_ARCHIV, ziel)
-                if SCHLUESSEL_IM_ARCHIV in namen:
-                    zip_datei.extract(SCHLUESSEL_IM_ARCHIV, ziel)
+                db_datei = datenbank_entpacken(zip_datei, DATENBANK_IM_ARCHIV, ziel)
+                aus_archiv = (
+                    teil_lesen(zip_datei, SCHLUESSEL_IM_ARCHIV, SCHLUESSEL_GRENZE).decode("utf-8").strip()
+                    if SCHLUESSEL_IM_ARCHIV in namen
+                    else None
+                )
+        except SicherungFehler:
+            # ⚠️ Vor ``RuntimeError`` (siehe ``SicherungFehler``): bis 20.12.2026 stand es danach, und ein Archiv ohne
+            # Datenbank meldete „Passwort falsch“.
+            raise
         except RuntimeError as fehler:
             # pyzipper meldet ein falsches Passwort als RuntimeError.
             raise SicherungFehler("archiv_passwort_falsch") from fehler
-        except SicherungFehler:
-            raise
         except Exception as fehler:
             raise SicherungFehler("archiv_unlesbar") from fehler
-
-        db_datei = ziel / DATENBANK_IM_ARCHIV
-        schluessel_datei = ziel / SCHLUESSEL_IM_ARCHIV
-        aus_archiv = (
-            schluessel_datei.read_text(encoding="utf-8").strip()
-            if schluessel_datei.exists()
-            else None
-        )
 
         # ⚠️ Hier wird geprüft. Bis hierher ist nichts ersetzt worden.
         _dek_pruefen(db_datei, aus_archiv)

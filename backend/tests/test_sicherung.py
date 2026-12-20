@@ -512,3 +512,103 @@ def test_eine_kleine_sicherung_kommt_vollstaendig_an():
             return block
 
     assert asyncio.run(router._gelesen(Datei())) == inhalt  # noqa: SLF001
+
+
+# --- Was im Archiv steht, ist fremd: Grenzen beim Auspacken (20.12.2026) -------------------------------------------
+
+
+MB = 1024 * 1024
+
+
+def _archiv_mit(teile: dict[str, bytes]) -> bytes:
+    puffer = io.BytesIO()
+    with pyzipper.AESZipFile(puffer, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as z:
+        z.setpassword(ARCHIVPASSWORT.encode())
+        for name, inhalt in teile.items():
+            z.writestr(name, inhalt)
+    return puffer.getvalue()
+
+
+def _hochladen(klient, pfad: str, archiv: bytes):
+    """Die Anfrage, und wie viel Speicher sie dabei höchstens zusätzlich nahm (alle Fäden, ``tracemalloc``)."""
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        antwort = klient.post(
+            pfad,
+            files={"datei": ("sicherung.zip", archiv, "application/zip")},
+            data={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT},
+        )
+        spitze = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    return antwort, spitze
+
+
+@pytest.mark.parametrize("pfad", ["/api/sicherung/pruefen", "/api/sicherung/einspielen"])
+def test_ein_aufgeblaehtes_manifest_wird_nicht_gelesen(klient, pfad):
+    """50 MB Leerzeichen packen sich auf rund 50 KB; vorher landeten sie beim Prüfen ganz im Speicher."""
+    einrichten(klient)
+    archiv = _archiv_mit({"nexmail.db": b"", "manifest.json": b" " * (50 * MB)})
+    assert len(archiv) < MB
+    antwort, spitze = _hochladen(klient, pfad, archiv)
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == "archiv_zu_gross"
+    assert spitze < 10 * MB
+
+
+def test_ein_aufgeblaehter_schluessel_wird_nicht_gelesen(klient):
+    einrichten(klient)
+    archiv = _archiv_mit({"nexmail.db": b"", "manifest.json": b"{}", "secret.key": b"A" * (20 * MB)})
+    antwort, spitze = _hochladen(klient, "/api/sicherung/einspielen", archiv)
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == "archiv_zu_gross"
+    assert spitze < 10 * MB
+
+
+def test_die_datenbank_wird_nur_entpackt_wenn_die_platte_sie_traegt(klient, monkeypatch):
+    """Die Datenbank geht auf die Platte, nicht in den Speicher; dort darf sie nicht mehr nehmen, als frei ist."""
+    einrichten(klient)
+    archiv = klient.post(
+        "/api/sicherung/erstellen", json={"betreiber_passwort": BETREIBERPASSWORT, "passwort": ARCHIVPASSWORT}
+    ).content
+    klient.put("/api/einstellungen", json={"oeffentliche_adresse": "https://danach.example"})
+    monkeypatch.setattr(sicherung, "_freier_platz", lambda ordner: sicherung.PLATZ_RESERVE + 1000)
+
+    antwort, _ = _hochladen(klient, "/api/sicherung/einspielen", archiv)
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == "archiv_zu_gross"
+    from app.db import SessionLocal, einstellung_lesen
+
+    with SessionLocal() as frisch:
+        assert einstellung_lesen(frisch, "oeffentliche_adresse") == "https://danach.example"
+
+
+def test_eine_gelogene_groessenangabe_hilft_nicht(klient):
+    """Das Verzeichnis des Archivs behauptet 100 Bytes, drin sind 50 MB: gelesen wird höchstens die Angabe."""
+    import struct
+
+    einrichten(klient)
+    archiv = bytearray(_archiv_mit({"nexmail.db": b"", "manifest.json": b" " * (50 * MB)}))
+    with pyzipper.AESZipFile(io.BytesIO(bytes(archiv))) as z:
+        info = z.getinfo("manifest.json")
+    # Lokaler Kopf: Größe entpackt an Stelle 22; Verzeichniseintrag: an Stelle 24.
+    struct.pack_into("<I", archiv, info.header_offset + 22, 100)
+    start = 0
+    while (stelle := archiv.find(b"PK\x01\x02", start)) >= 0:
+        laenge = struct.unpack_from("<H", archiv, stelle + 28)[0]
+        if archiv[stelle + 46 : stelle + 46 + laenge] == b"manifest.json":
+            struct.pack_into("<I", archiv, stelle + 24, 100)
+        start = stelle + 4
+    antwort, spitze = _hochladen(klient, "/api/sicherung/pruefen", bytes(archiv))
+    assert antwort.status_code in (200, 400)
+    assert spitze < 10 * MB
+
+
+def test_ein_archiv_ohne_datenbank_sagt_das(klient):
+    """Bis 20.12.2026 fing ``except RuntimeError`` die eigene Meldung ab, und es hieß „Passwort falsch“."""
+    einrichten(klient)
+    antwort, _ = _hochladen(klient, "/api/sicherung/einspielen", _archiv_mit({"manifest.json": b"{}"}))
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == "archiv_ohne_datenbank"

@@ -369,3 +369,42 @@ def test_alter_weg_ohne_sitzung_401_mit_und_ohne_rumpf(klient):
     assert fremd.post("/api/sicherung/liste").status_code == 401
     assert fremd.post("/api/sicherung/liste", json={"kommentar": "x"}).status_code == 401
     assert len(nexsicherung.archives.entries()) == vorher
+
+
+@pytest.mark.parametrize("teil", ["manifest.json", "nexmail.db"])
+def test_ein_aufgeblaehtes_archiv_wird_auch_ueber_das_modul_nicht_ausgepackt(klient, monkeypatch, teil):
+    """Hochladen über ``/api/server/storage``, dann prüfen: Manifest und Datenbank nur mit Grenze (20.12.2026)."""
+    import base64
+    import io
+    import tracemalloc
+
+    import pyzipper
+
+    from app.services import sicherung
+
+    einrichten(klient)
+    if teil == "nexmail.db":
+        # Die Datenbank geht auf die Platte; dort zählt, was frei ist.
+        monkeypatch.setattr(sicherung, "_freier_platz", lambda ordner: sicherung.PLATZ_RESERVE + 1000)
+    puffer = io.BytesIO()
+    with pyzipper.AESZipFile(puffer, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as z:
+        z.setpassword(ARCHIVPASSWORT.encode())
+        z.writestr("nexmail.db", b" " * (30 * 1024 * 1024) if teil == "nexmail.db" else b"")
+        z.writestr("manifest.json", b" " * (30 * 1024 * 1024) if teil == "manifest.json" else b"{}")
+    oben = klient.post(
+        "/api/server/storage/backups/upload",
+        content=puffer.getvalue(),
+        headers={"x-backup-password": base64.b64encode(BETREIBERPASSWORT.encode()).decode("ascii")},
+    )
+    assert oben.status_code in (200, 201), oben.text
+    tracemalloc.start()
+    try:
+        befund = klient.post(
+            f"/api/server/storage/backups/{oben.json()['name']}/check", json={"archive_password": ARCHIVPASSWORT}
+        )
+        spitze = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert befund.status_code == 413, befund.text
+    assert befund.json()["detail"]["code"] == "backup_too_large"
+    assert spitze < 10 * 1024 * 1024

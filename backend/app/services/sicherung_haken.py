@@ -174,9 +174,11 @@ class Haken(AppHooks):
                     return Described(created=None, kind="manual", locked=True)
                 if DB_IM_ZIP not in namen or ZETTEL_IM_ZIP not in namen:
                     raise BackupError("backup_invalid", "not an archive of nexmail")
-                zettel = json.loads(archiv.read(ZETTEL_IM_ZIP).decode("utf-8"))
+                zettel = json.loads(sicherung.teil_lesen(archiv, ZETTEL_IM_ZIP).decode("utf-8"))
         except BackupError:
             raise
+        except sicherung.SicherungFehler as fehler:
+            raise BackupError("backup_invalid", "not an archive of nexmail") from fehler
         except (*tools.DAMAGE, OSError) as fehler:
             raise BackupError("backup_invalid", "not an archive of nexmail") from fehler
         return Described(
@@ -220,6 +222,8 @@ class Haken(AppHooks):
         try:
             befund = _mit_rueckkehr(sicherung.pruefen(daten, passwort, _jetzige_adresse()))
         except sicherung.SicherungFehler as fehler:
+            if str(fehler) == "archiv_zu_gross":
+                raise BackupError("backup_too_large", "a member of the archive is larger than allowed") from fehler
             raise BackupError("archive_password_wrong", "The password of the archive is wrong.") from fehler
         with tempfile.TemporaryDirectory() as ordner:
             ziel = Path(ordner)
@@ -227,17 +231,22 @@ class Haken(AppHooks):
                 with pyzipper.AESZipFile(io.BytesIO(daten)) as archiv:
                     archiv.setpassword(passwort.encode("utf-8"))
                     namen = set(archiv.namelist())
-                    archiv.extract(DB_IM_ZIP, ziel)
+                    # ⚠️ Mit Grenze (20.12.2026), wie ``sicherung.wiederherstellen``: was im Archiv steht, ist fremd.
+                    sicherung.datenbank_entpacken(archiv, DB_IM_ZIP, ziel)
                     manifest = (
-                        json.loads(archiv.read(sicherung.MANIFEST_IM_ARCHIV).decode("utf-8"))
+                        json.loads(sicherung.teil_lesen(archiv, sicherung.MANIFEST_IM_ARCHIV).decode("utf-8"))
                         if sicherung.MANIFEST_IM_ARCHIV in namen
                         else {}
                     )
                     schluessel = (
-                        archiv.read(sicherung.SCHLUESSEL_IM_ARCHIV).decode("utf-8").strip()
+                        sicherung.teil_lesen(archiv, sicherung.SCHLUESSEL_IM_ARCHIV, sicherung.SCHLUESSEL_GRENZE)
+                        .decode("utf-8")
+                        .strip()
                         if sicherung.SCHLUESSEL_IM_ARCHIV in namen
                         else None
                     )
+            except sicherung.SicherungFehler as fehler:
+                raise BackupError("backup_too_large", "a member of the archive is larger than allowed") from fehler
             except RuntimeError as fehler:
                 raise BackupError("archive_password_wrong", "The password of the archive is wrong.") from fehler
             except (*tools.DAMAGE, OSError, KeyError, ValueError):
