@@ -189,3 +189,45 @@ def test_die_xml_bremse_haelt():
         "<d:displayname>Privat</d:displayname></d:response></d:multistatus>"
     )
     assert [e.text for e in baum.iter("{DAV:}displayname")] == ["Privat"]
+
+
+# --- Entwicklung und Container (20.12.2026) ----------------------------------------------------------------- #
+
+def _laufzeit_umgebung() -> dict[str, str]:
+    """Die ``ENV``-Angaben der letzten Stufe des Dockerfiles (der Laufzeit), samt Fortsetzungszeilen."""
+    import re
+    import shlex
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text(encoding="utf-8")
+    laufzeit = re.split(r"^FROM\s", text, flags=re.M)[-1]
+    zeilen = re.sub(r"\\\n", " ", laufzeit).splitlines()
+    werte: dict[str, str] = {}
+    for zeile in zeilen:
+        if zeile.startswith("ENV "):
+            for teil in shlex.split(zeile[4:]):
+                name, _, wert = teil.partition("=")
+                werte[name] = wert
+    return werte
+
+
+def test_der_container_nimmt_die_herkuenfte_der_entwicklung_nicht_an(monkeypatch):
+    """⚠️ Die Vorgabe von ``cors_origins`` ist für den Vite-Server der Entwicklung (Port 5175) gedacht.
+
+    Bis zum 20.12.2026 überschrieb das Abbild sie nicht: Jeder Container nahm ``http://localhost:5175`` und
+    ``http://127.0.0.1:5175`` als erlaubte CORS-Herkunft samt Cookie und als eigene Stelle der Herkunftsprüfung an.
+    Eine fremde Seite auf diesem Port desselben Rechners hätte damit lesen dürfen, was der Angemeldete sieht.
+    """
+    from app.config import Settings
+
+    umgebung = _laufzeit_umgebung()
+    assert umgebung.get("NEXMAIL_DATA_DIR") == "/data", "Die Laufzeitstufe des Dockerfiles wurde nicht gefunden."
+    assert "NEXMAIL_CORS_ORIGINS" in umgebung, "Das Abbild setzt NEXMAIL_CORS_ORIGINS nicht."
+
+    # So, wie der Server den Wert im Container liest.
+    monkeypatch.setenv("NEXMAIL_CORS_ORIGINS", umgebung["NEXMAIL_CORS_ORIGINS"])
+    assert Settings().cors_origins == []
+
+    # Die Entwicklung (ohne die Variable) bleibt, wie sie ist.
+    monkeypatch.delenv("NEXMAIL_CORS_ORIGINS")
+    assert Settings().cors_origins == ["http://localhost:5175", "http://127.0.0.1:5175"]

@@ -429,7 +429,7 @@ The full compose file with every option and the reasoning behind each one is
 | `NEXMAIL_CLIENT_IP` | none | Where the client address comes from: empty, `direct`, `proxy` or `proxy:2` (see *Behind a reverse proxy*) |
 | `NEXMAIL_PUSH_RELAY` | `https://push.nexapps.dev` | Where notifications for the iPhone app go, encrypted for the device. Empty: nothing goes out |
 | `NEXMAIL_UPDATE_URL` | GitHub's latest release | Where nexmail asks whether a newer version is out, only when the operator allowed it on the About page |
-| `NEXMAIL_CORS_ORIGINS` | `["http://localhost:5175", "http://127.0.0.1:5175"]` | Other origins whose pages may call the API with the sign-in cookie, as a JSON list. The default is the development server; `[]` allows none |
+| `NEXMAIL_CORS_ORIGINS` | `[]` in the image | Other origins whose pages may call the API with the sign-in cookie, as a JSON list. `[]` allows none; run from source, the default is the development server (`["http://localhost:5175", "http://127.0.0.1:5175"]`) |
 | `NEXMAIL_PORT` | `8000` | The port nexmail listens on inside the container |
 
 ### Updating from 0.40 or earlier

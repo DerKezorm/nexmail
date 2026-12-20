@@ -33,10 +33,19 @@ FROM python:3.13-slim
 
 # PYTHONUNBUFFERED: Ausgaben landen sofort im Docker-Protokoll statt erst beim
 # Beenden. PYTHONDONTWRITEBYTECODE: keine .pyc-Dateien im Abbild.
+#
+# ⚠️ NEXMAIL_CORS_ORIGINS=[] (20.12.2026): Die Vorgabe in config.py nennt den
+# Vite-Server der Entwicklung (localhost:5175). Im Container liefert nexmail die
+# Oberflaeche selbst aus, dort ist nichts "cross origin". Bis dahin nahm jedes
+# Abbild diese zwei Herkuenfte trotzdem als erlaubt an: Eine fremde Seite auf
+# Port 5175 desselben Rechners haette mit der Sitzung dessen lesen duerfen, der
+# nexmail unter localhost aufruft. Wer die Variable selbst setzt, behaelt seinen
+# Wert (docker run -e / compose environment gehen vor).
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     NEXMAIL_DATA_DIR=/data \
-    NEXMAIL_STATIC_DIR=/app/static
+    NEXMAIL_STATIC_DIR=/app/static \
+    NEXMAIL_CORS_ORIGINS=[]
 
 WORKDIR /app
 
