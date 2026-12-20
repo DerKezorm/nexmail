@@ -29,6 +29,8 @@ import re
 import threading
 import zipfile
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,6 +44,11 @@ logger = logging.getLogger("nexmail.austausch")
 
 #: Wie viele Einträge ein ZIP höchstens haben darf (Dateien und Verzeichnisse zusammen).
 MAX_EINTRAEGE = 2_000
+#: Wie groß das Verzeichnis am Ende des ZIP höchstens sein darf. Ein Eintrag dort hat 46 Bytes Kopf, dazu Name,
+#: Zusatzfelder und Kommentar; 4 MiB lassen ``MAX_EINTRAEGE`` Einträgen je gut 2 KB, weit mehr als ein Pfad aus
+#: Thunderbird oder Apple Mail braucht. ⚠️ Das ist die eigentliche Grenze: ``zipfile`` liest so viele Bytes, wie der
+#: Schlussblock als Größe nennt, und baut daraus Einträge, bis sie verbraucht sind, gleich welche Zahl dort steht.
+MAX_VERZEICHNIS = 4 * 1024 * 1024
 #: Wie viele Ordner der Baum höchstens anlegt oder befüllt.
 MAX_ORDNER = 500
 #: Wie tief der Baum unter dem gewählten Ordner höchstens reicht.
@@ -164,10 +171,42 @@ def planen(archiv: zipfile.ZipFile) -> list[Knoten]:
     return sorted(knoten.values(), key=lambda k: len(k.pfad))
 
 
+@contextmanager
+def _oeffnen(datei: Path) -> Iterator[zipfile.ZipFile]:
+    """Das hochgeladene ZIP öffnen, aber erst, wenn sein Verzeichnis in die Grenzen passt. Jedes Öffnen geht hier durch.
+
+    ⚠️ **Erst der Schlussblock, dann ``zipfile.ZipFile``.** ``ZipFile`` liest beim Bauen das ganze Verzeichnis und
+    legt je Eintrag ein Objekt an; eine Million winziger Einträge kostet so ein Gigabyte Arbeitsspeicher, bevor
+    ``planen`` zählen könnte. Gelesen wird der Schlussblock mit ``zipfile._EndRecData``, derselben Funktion, die
+    ``ZipFile`` selbst benutzt: So sehen beide dieselben Zahlen, auch bei ZIP64 und mit Kommentar am Ende. Sie ist
+    nicht öffentlich; ``test_der_schlussblock_wird_gelesen_wie_zipfile_es_tut`` wird rot, wenn eine künftige
+    Python-Fassung sie umbenennt.
+    """
+    with datei.open("rb") as strom:
+        try:
+            schluss = zipfile._EndRecData(strom)  # noqa: SLF001
+        except (OSError, EOFError, zipfile.BadZipFile) as fehler:
+            raise AustauschFehler("zip_unlesbar") from fehler
+        if not schluss:
+            raise AustauschFehler("zip_unlesbar")
+        if (
+            schluss[zipfile._ECD_ENTRIES_TOTAL] > MAX_EINTRAEGE  # noqa: SLF001
+            or schluss[zipfile._ECD_SIZE] > MAX_VERZEICHNIS  # noqa: SLF001
+        ):
+            raise AustauschFehler("zip_zu_viele_eintraege", max=MAX_EINTRAEGE)
+        # Derselbe offene Strom: Was geprüft wurde, ist, was geladen wird.
+        try:
+            archiv = zipfile.ZipFile(strom)
+        except (zipfile.BadZipFile, EOFError, OSError, NotImplementedError) as fehler:
+            raise AustauschFehler("zip_unlesbar") from fehler
+        with archiv:
+            yield archiv
+
+
 def pruefen(datei: Path) -> list[Knoten]:
     """Ein hochgeladenes ZIP prüfen, bevor ein Vorgang anläuft: Form und Grenzen, aus dem Verzeichnis."""
     try:
-        with zipfile.ZipFile(datei) as archiv:
+        with _oeffnen(datei) as archiv:
             plan = planen(archiv)
             # Der Name sagt nicht, ob es eine mbox ist (``_ordnerpfad``); der Anfang jedes Eintrags sagt es.
             if not any(_ist_mbox(archiv, e) for k in plan for e in k.eintraege):
@@ -278,7 +317,7 @@ def baum_importieren(
     Bericht. Ein zweiter Lauf mit derselben Datei überspringt das Eingespielte und macht weiter.
     """
     stand = {"entpackt": 0}
-    with zipfile.ZipFile(datei) as archiv:
+    with _oeffnen(datei) as archiv:
         plan = planen(archiv)
         bericht.ordner_gesamt = len(plan)
         trenner = _trenner(db, konto)

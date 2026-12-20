@@ -403,6 +403,109 @@ def test_eine_einzelne_mbox_geht_wie_bisher(klient, welt):
     assert server.angelegt == []
 
 
+# --- Das Verzeichnis, bevor ``zipfile`` es lädt -------------------------- #
+
+
+def _viele(anzahl: int, laenge: int = 1) -> bytes:
+    """Ein ZIP mit ``anzahl`` leeren Einträgen, ungepackt, mit Namen von ``laenge`` Zeichen."""
+    behaelter = io.BytesIO()
+    with zipfile.ZipFile(behaelter, "w", zipfile.ZIP_STORED) as archiv:
+        for i in range(anzahl):
+            archiv.writestr(f"{i:0{laenge}d}", b"")
+    return behaelter.getvalue()
+
+
+def _klein_gezaehlt(daten: bytes) -> bytes:
+    """Den Schlussblock auf einen einzigen Eintrag drehen; das Verzeichnis selbst bleibt, wie es ist."""
+    roh = bytearray(daten)
+    stelle = roh.rfind(b"PK\x05\x06")
+    roh[stelle + 8 : stelle + 12] = (1).to_bytes(2, "little") * 2
+    return bytes(roh)
+
+
+@pytest.fixture
+def gezaehlt(monkeypatch):
+    """Zählt, wie oft ``zipfile.ZipFile`` gebaut wird; erst einschalten, wenn die Testdaten gebaut sind."""
+    zahl = {"gebaut": 0}
+    echt = zipfile.ZipFile
+
+    class Zaehlend(echt):
+        def __init__(self, *a, **k):
+            zahl["gebaut"] += 1
+            super().__init__(*a, **k)
+
+    return zahl, lambda: monkeypatch.setattr(zipfile, "ZipFile", Zaehlend)
+
+
+def test_viele_eintraege_werden_abgewiesen_bevor_zipfile_sie_laedt(klient, welt, gezaehlt):
+    server, ziel = welt
+    daten = _viele(30_000)
+    zahl, einschalten = gezaehlt
+    einschalten()
+
+    assert _absage(klient, ziel, daten) == (400, "zip_zu_viele_eintraege", {"max": umzugsbaum.MAX_EINTRAEGE})
+    assert zahl["gebaut"] == 0
+    assert server.angelegt == [] and _einfuhr_leer()
+
+
+def test_ein_grosses_verzeichnis_mit_kleiner_zahl_wird_abgewiesen(klient, welt, gezaehlt):
+    """``zipfile`` baut Einträge, bis die Bytes des Verzeichnisses verbraucht sind, gleich welche Zahl dasteht."""
+    server, ziel = welt
+    daten = _klein_gezaehlt(_viele(30_000, laenge=120))
+    schluss = zipfile._EndRecData(io.BytesIO(daten))
+    assert schluss[zipfile._ECD_ENTRIES_TOTAL] == 1
+    assert schluss[zipfile._ECD_SIZE] > umzugsbaum.MAX_VERZEICHNIS
+    zahl, einschalten = gezaehlt
+    einschalten()
+
+    assert _absage(klient, ziel, daten) == (400, "zip_zu_viele_eintraege", {"max": umzugsbaum.MAX_EINTRAEGE})
+    assert zahl["gebaut"] == 0
+    assert server.angelegt == [] and _einfuhr_leer()
+
+
+@pytest.mark.parametrize("gedreht", [False, True], ids=["viele", "grosses_verzeichnis"])
+def test_der_weg_im_hintergrund_oeffnet_nicht_an_der_grenze_vorbei(db, welt, gezaehlt, tmp_path, gedreht):
+    server, ziel = welt
+    datei = tmp_path / "baum.zip"
+    datei.write_bytes(_klein_gezaehlt(_viele(30_000, laenge=120)) if gedreht else _viele(30_000))
+    zahl, einschalten = gezaehlt
+    einschalten()
+
+    with pytest.raises(austausch.AustauschFehler) as fehler:
+        umzugsbaum.baum_importieren(db, db.get(Konto, "k1"), ziel, datei, austausch.Bericht())
+    assert fehler.value.kennung == "zip_zu_viele_eintraege"
+    assert zahl["gebaut"] == 0
+    assert server.angelegt == []
+
+
+def test_ein_zip_mit_kommentar_am_ende_geht_durch(klient, welt, gezaehlt):
+    server, ziel = welt
+    behaelter = io.BytesIO()
+    with zipfile.ZipFile(behaelter, "w", zipfile.ZIP_DEFLATED) as archiv:
+        archiv.writestr("Inbox", _mb(_roh("<a@example.org>", "Eins")))
+        archiv.comment = b"Exported by a mail client " * 20
+    zahl, einschalten = gezaehlt
+    einschalten()
+
+    antwort = _hoch(klient, ziel.id, behaelter.getvalue())
+    assert antwort.status_code == 200, antwort.text
+    stand = _abwarten(klient, antwort.json()["id"])
+    assert (stand["fehler"], stand["importiert"], server.angelegt) == ("", 1, ["Archiv/Inbox"])
+    # Geprüft und eingespielt, also zweimal geöffnet, beide Male durch dieselbe Stelle.
+    assert zahl["gebaut"] == 2
+    assert _einfuhr_leer()
+
+
+def test_der_schlussblock_wird_gelesen_wie_zipfile_es_tut():
+    """``umzugsbaum._oeffnen`` benutzt ein nicht öffentliches Stück von ``zipfile``. Gibt es das nicht mehr, hier rot."""
+    daten = _zip({"Inbox": b"", "Inbox.sbd/Kunden": b""})
+    schluss = zipfile._EndRecData(io.BytesIO(daten))
+    with zipfile.ZipFile(io.BytesIO(daten)) as archiv:
+        eintraege = len(archiv.infolist())
+        groesse = sum(46 + len(e.orig_filename.encode()) + len(e.extra) + len(e.comment) for e in archiv.infolist())
+    assert (schluss[zipfile._ECD_ENTRIES_TOTAL], schluss[zipfile._ECD_SIZE]) == (eintraege, groesse)
+
+
 # --- Zwei Benutzer -------------------------------------------------------- #
 
 
