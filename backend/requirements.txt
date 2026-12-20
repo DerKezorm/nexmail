@@ -51,6 +51,11 @@ IMAPClient==3.1.0
 
 # Fuer die Autoconfig-Abfrage (Thunderbirds ISPDB und autoconfig.<domain>).
 httpx==0.28.1
+# ⚠️ **Festgenagelt, obwohl httpx es selbst mitbringt** (dort nur `httpcore==1.*`):
+# `services/adressbindung.py` tauscht das Netzteil im Verbindungsvorrat und
+# fasst dafuer nicht oeffentliche Felder von httpcore an. Eine neue Fassung erst
+# mit tests/test_netzsperre_namensaufloesung.py pruefen.
+httpcore==1.0.9
 
 # HTML entschaerfen - beim Anzeigen fremder Mails UND beim Senden eigener.
 # ⚠️ **Fehlte hier bis zum 01.09.2026**, obwohl der Code es seit Stufe 2
