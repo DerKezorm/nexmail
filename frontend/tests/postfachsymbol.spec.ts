@@ -37,7 +37,8 @@ test('Symbol und Farbe wählen, „Kein Symbol“ ist die Vorgabe', async ({ pag
   await expect(fenster.getByRole('button', { name: /Automatisch/ })).toHaveAttribute('aria-pressed', 'true')
 
   await fenster.getByRole('textbox', { name: 'Symbol suchen' }).fill('aktentasche')
-  await fenster.getByRole('button', { name: 'briefcase' }).click()
+  // Die Symbole heißen in der Sprache der Oberfläche; geschickt wird weiter der Schlüssel.
+  await fenster.getByRole('button', { name: 'Aktentasche', exact: true }).click()
   await fenster.getByRole('button', { name: 'Türkis' }).click()
   await fenster.getByRole('button', { name: 'Änderungen speichern' }).click()
 
