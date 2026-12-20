@@ -821,3 +821,17 @@ def test_eine_kaputte_aliasadresse_wird_benannt(klient, ohne_netz):
     antwort = klient.post("/api/konten", json=eingabe)
     assert antwort.status_code == 400
     assert antwort.json()["detail"] == "alias_adresse_ungueltig"
+
+
+@pytest.mark.parametrize("variable", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "HTTP_PROXY"])
+def test_autoconfig_nimmt_keinen_proxy_aus_der_umgebung(monkeypatch, variable):
+    """Gemessen am gebauten Klienten, ohne Abruf: Mit einem Proxy aus der Umgebung haengt httpx fuer ``https://``
+    einen eigenen Transport ein, und genau den darf es hier nicht geben."""
+    import httpx
+
+    monkeypatch.setattr(anbieter, "TRANSPORT", None)
+    monkeypatch.setenv(variable, "http://10.0.0.9:3128")
+    with anbieter._klient() as klient:
+        assert klient._mounts == {}  # noqa: SLF001
+        ziel = httpx.URL("https://autoconfig.example.com/mail/config-v1.1.xml")
+        assert klient._transport_for_url(ziel) is klient._transport  # noqa: SLF001

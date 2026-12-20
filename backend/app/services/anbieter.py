@@ -169,12 +169,7 @@ def _holen(adresse_url: str) -> bytes | None:
     nach. Weiterleitungen werden deshalb von Hand verfolgt, jede geprueft.
     """
     ziel = adresse_url
-    with httpx.Client(
-        timeout=ZEITGRENZE,
-        follow_redirects=False,
-        transport=TRANSPORT,
-        headers={"user-agent": "nexmail-autoconfig"},
-    ) as klient:
+    with _klient() as klient:
         for _ in range(MAX_SPRUENGE + 1):
             if not _darf(ziel):
                 return None
@@ -190,6 +185,22 @@ def _holen(adresse_url: str) -> bytes | None:
                 return None
             return antwort.content
     return None
+
+
+def _klient() -> httpx.Client:
+    """Der Klient der Suche.
+
+    ⚠️ **Ohne Proxy aus der Umgebung** (``trust_env=False``, 20.12.2026, wie die Update-Pruefung). Mit
+    ``HTTPS_PROXY`` im Container ging jede Suche samt Mailadresse im Abfrageteil ueber diesen Proxy, und die
+    Adresspruefung in ``_darf`` sah nur das Ziel, nicht den Weg.
+    """
+    return httpx.Client(
+        timeout=ZEITGRENZE,
+        follow_redirects=False,
+        transport=TRANSPORT,
+        trust_env=False,
+        headers={"user-agent": "nexmail-autoconfig"},
+    )
 
 
 def _darf(url: str) -> bool:
