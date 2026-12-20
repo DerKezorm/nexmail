@@ -158,8 +158,8 @@ dnspython==2.8.0
 # gleich verhalten. pillow-heif liest HEIC-Fotos vom iPhone; seine Wheels
 # bringen libheif (LGPL-3.0) und x265 (GPL-2.0-or-later) mit, beides mit
 # nexmails AGPL-3.0 vereinbar (siehe THIRD-PARTY.md).
-pillow==12.3.0
-pillow-heif==1.8.0
+pillow==13.0.0
+pillow-heif==1.8.1
 
 # Passkeys (Kontenmodul Teil 2, vendor/nexkonten/passkeys.py): genau die Fassung, gegen die das Modul gebaut und
 # geprueft ist (der Manifest-Test verlangt sie). Bringt cbor2 mit; cryptography steht oben schon.
