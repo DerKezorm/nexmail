@@ -44,7 +44,7 @@ function termin(heute: Date, mehr: Record<string, unknown>) {
   }
 }
 
-test('Die Karte verbindet nextime mit Adresse und Schlüssel (AC-1, AC-2)', async ({ page }) => {
+test('Die Karte verbindet nextime von Hand mit Adresse und Schlüssel (AC-1, AC-2)', async ({ page }) => {
   let verbunden = false
   const geschickt: unknown[] = []
   await page.route('**/api/nextime/verbindung', async (route) => {
@@ -63,36 +63,28 @@ test('Die Karte verbindet nextime mit Adresse und Schlüssel (AC-1, AC-2)', asyn
   await zuEinstellungen(page)
   await bereich(page, 'Verbindungen')
 
+  /* ⚠️ **Seit verbinden 0.1.8 ist die Karte die des Bausteins** (`vendor/nexverbinden`, ConnectionCard): Sie bietet
+     „Mit nextime verbinden" und, nur dem Betreiber, „Von Hand verbinden"; erst dahinter steht nexmails Formular mit
+     Adresse und Schlüssel. „Schlüssel ändern" und „Trennen" einer Verbindung von Hand zeigt die Karte des Bausteins
+     nach dem Stand des Servers, nicht mehr dieses Formular. */
   const karte = page.getByRole('region', { name: 'nextime' })
   await expect(karte.getByText('nicht verbunden')).toBeVisible()
-  await karte.getByRole('button', { name: /nextime/ }).first().click()
+  const vonHand = karte.getByRole('button', { name: 'Von Hand verbinden' })
+  if (!(await vonHand.isVisible())) await karte.getByRole('button', { name: /nextime/ }).first().click()
+  await expect(karte.getByRole('button', { name: 'Mit nextime verbinden' })).toBeVisible()
+  await expect(karte.getByRole('textbox', { name: /^Adresse/ })).toHaveCount(0)
+  await vonHand.click()
   await karte.getByRole('textbox', { name: /^Adresse/ }).fill('https://zeit.example.com')
   // Seit dem Bauplan „Einstellungen“ (E3) heißt das Feld „API-Schlüssel“.
-  await karte.getByLabel('API-Schlüssel', { exact: true }).fill('probe-sch-1')
-  await karte.getByRole('button', { name: 'Verbinden' }).click()
+  const schluessel = karte.getByLabel('API-Schlüssel', { exact: true })
+  await expect(schluessel).toHaveAttribute('type', 'password')
+  await schluessel.fill('probe-sch-1')
+  await karte.getByRole('button', { name: 'Verbinden', exact: true }).click()
 
   await expect.poll(() => geschickt.length).toBe(1)
   expect(geschickt[0]).toEqual({ adresse: 'https://zeit.example.com', schluessel: 'probe-sch-1' })
   await expect(karte.getByText('Verbunden, 3 Kalender.')).toBeVisible()
-  // Der Rechnername steht seit der Collapsible-Karte im Zustand oben („verbunden · zeit.example.com“).
-  await expect(karte.getByText(/· zeit\.example\.com$/)).toBeVisible()
   await expect(page.getByRole('region', { name: 'nextasks' })).toBeVisible()
-  // Aufbau wie in nextime (gemeldet am 24.11.2026): das Formular ist weg, unten
-  // stehen „Schlüssel ändern" und „Trennen" nebeneinander.
-  await expect(karte.getByRole('textbox', { name: /^Adresse/ })).toBeHidden()
-  const aendern = karte.getByRole('button', { name: 'Schlüssel ändern' })
-  const trennen = karte.getByRole('button', { name: 'Trennen', exact: true })
-  const [a, b] = await Promise.all([aendern.boundingBox(), trennen.boundingBox()])
-  expect(Math.abs(a!.y - b!.y)).toBeLessThan(2)
-  // „Schlüssel ändern" öffnet das Formular mit „Abbrechen" links vom Hauptknopf.
-  await aendern.click()
-  await expect(karte.getByRole('textbox', { name: /^Adresse/ })).toHaveValue('https://zeit.example.com')
-  const abbrechen = karte.getByRole('button', { name: 'Abbrechen' })
-  expect((await karte.getByRole('button', { name: 'Verbinden' }).boundingBox())!.x).toBeGreaterThan(
-    (await abbrechen.boundingBox())!.x,
-  )
-  await abbrechen.click()
-  await expect(aendern).toBeVisible()
   await keineRohenSchluessel(page)
 })
 
@@ -148,8 +140,9 @@ test('„Kalender hinzufügen" führt zu nextime, Karte aufgeklappt (Befund 2 vo
   await expect(fenster.getByText('Alle deine Kalender aus nextime auf einmal', { exact: false })).toBeVisible()
   await fenster.getByRole('button', { name: /^nextime/ }).click()
 
+  // Die Karte des Bausteins verbinden (seit 0.1.8): aufgeklappt steht „Mit nextime verbinden" da.
   const karte = page.getByRole('region', { name: 'nextime' })
-  await expect(karte.getByRole('button', { name: 'Verbinden' })).toBeVisible()
+  await expect(karte.getByRole('button', { name: 'Mit nextime verbinden' })).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await keineRohenSchluessel(page)
 })
