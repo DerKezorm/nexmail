@@ -407,6 +407,31 @@ It prints a link that sets a new password, once, valid for a day.
 The full compose file with every option and the reasoning behind each one is
 [`docker-compose.yml`](docker-compose.yml) in this repository.
 
+### Environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PUID`, `PGID` | `1000` | Who owns the files in the data directory; the container fixes the permissions at start |
+| `NEXMAIL_DATA_DIR` | `/data` in the container | Database, attachments, logs, backups. A local disk, never a network share |
+| `NEXMAIL_SECRET_KEY` | `secret.key`, made at the first start | The key that encrypts the stored mailbox passwords. Set here, it lives outside the data directory, and you back it up yourself |
+| `NEXMAIL_SETUP_TOKEN` | made at every start while there is no account | The code the first account needs, at least 16 characters |
+| `NEXMAIL_ZWEI_FAKTOR_AUS`, `NEXMAIL_SECOND_FACTOR_OFF` | none | Emergency only: `true` asks nobody for a second factor until it is removed. The log warns at every start while it is set. Either name is enough |
+| `NEXMAIL_SITZUNG_TAGE` | `30` | A sign-in lasts this many days without use |
+| `NEXMAIL_ZWEI_FAKTOR_MINUTEN` | `5` | Minutes between the password and the code of the second factor; after that the sign-in starts over |
+| `NEXMAIL_TAKT_SEKUNDEN` | `120` | How often nexmail checks for new mail by itself, in seconds. `0` turns it off (mail then comes on click); less than 30 counts as 30 |
+| `NEXMAIL_KI_JE_STUNDE` | `120` | AI requests per account and hour, each kind counted on its own; at least 1 |
+| `NEXMAIL_FREMDAUFRUFE_JE_STUNDE` | `60` | Calls to other services per account and hour (testing or saving a webhook, connecting nextasks or nextime, one-click unsubscribe), each kind counted on its own; at least 1 |
+| `NEXMAIL_KENNUNGEN_UMBAUEN` | none | `true` for one start rebuilds the tables for unique ids even where a start left them out (see *Updating from 0.40 or earlier*); remove it afterwards |
+| `NEXMAIL_ZEITZONE` | the browser's zone | Display time zone, such as `Europe/Berlin`. The setting in the interface wins when set |
+| `NEXMAIL_LOG_STUFE` | stored setting | `leise`, `normal`, `ausfuehrlich` or `alles`. Overrides the setting in the interface, which can then not be changed there |
+| `NEXMAIL_URL_BASE` | none | Sub path behind a reverse proxy, such as `/nexmail` (see *Behind a reverse proxy*) |
+| `NEXMAIL_COOKIE_SECURE` | `auto` | `auto`, `on` or `off` (see *Behind a reverse proxy*) |
+| `NEXMAIL_CLIENT_IP` | none | Where the client address comes from: empty, `direct`, `proxy` or `proxy:2` (see *Behind a reverse proxy*) |
+| `NEXMAIL_PUSH_RELAY` | `https://push.nexapps.dev` | Where notifications for the iPhone app go, encrypted for the device. Empty: nothing goes out |
+| `NEXMAIL_UPDATE_URL` | GitHub's latest release | Where nexmail asks whether a newer version is out, only when the operator allowed it on the About page |
+| `NEXMAIL_CORS_ORIGINS` | `["http://localhost:5175", "http://127.0.0.1:5175"]` | Other origins whose pages may call the API with the sign-in cookie, as a JSON list. The default is the development server; `[]` allows none |
+| `NEXMAIL_PORT` | `8000` | The port nexmail listens on inside the container |
+
 ### Updating from 0.40 or earlier
 
 The first start after this update rebuilds the database once, so that a new
