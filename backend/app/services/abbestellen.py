@@ -37,6 +37,7 @@ import httpx
 from ..meldung import Meldung
 from ..models import Nachricht
 from . import absenderpruefung, bildvermittler
+from .mime import LESEREGEL
 
 logger = logging.getLogger("nexmail.abbestellen")
 
@@ -84,7 +85,7 @@ def lesen(kopfteil: bytes) -> str:
     ``javascript:`` hat dort nichts zu suchen, und was der Server anruft,
     prüft er ohnehin noch einmal.
     """
-    kopf = email.message_from_bytes(kopfteil)
+    kopf = email.message_from_bytes(kopfteil, policy=LESEREGEL)
     ziele = [
         ziel
         for ziel in _ZIEL.findall(_kopf(kopf, "List-Unsubscribe"))

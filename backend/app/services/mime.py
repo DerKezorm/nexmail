@@ -37,6 +37,48 @@ NIE_FEHLSCHLAGEND = {
 TEXT_GRENZE = 64 * 1024
 
 
+def achtbit_lesen(wert: str) -> str:
+    """Rohe 8-Bit-Bytes in einer Kopfzeile zu Text machen.
+
+    ``email`` liest Kopfzeilen als ASCII und hebt jedes andere Byte als
+    Ersatzzeichen (``surrogateescape``) auf. Rohes UTF-8 im Kopf ist seit
+    RFC 6532 erlaubt und in der Wildnis häufig (Dateinamen, Absendernamen);
+    deshalb zuerst UTF-8, sonst windows-1252, das jedes Byte annimmt.
+    """
+    try:
+        roh = wert.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return wert
+    try:
+        return roh.decode("utf-8")
+    except UnicodeDecodeError:
+        return roh.decode("windows-1252", "replace")
+
+
+class _Leseregel(email.policy.Compat32):
+    """compat32, aber jede Kopfzeile kommt als ``str`` heraus.
+
+    ⚠️ **compat32 gibt bei 8-Bit-Bytes ein ``email.header.Header`` zurück,
+    keine Zeichenkette** (``Compat32._sanitize_header``). Jedes ``.strip()``,
+    ``.lower()`` oder ``parsedate_to_datetime`` darauf warf bis zum
+    20.12.2026 einen ``AttributeError``: Eine Mail mit einem Umlaut in der
+    ``Date:``-Zeile oder einem rohen UTF-8-Dateinamen im
+    ``Content-Disposition`` ließ sich nicht öffnen (500), im Lesebereich wie
+    in der iPhone-App. Hier wird der Wert stattdessen entziffert, und zwar
+    an der einen Stelle, durch die jedes ``get``, ``get_all``,
+    ``get_filename`` und ``get_param`` geht.
+    """
+
+    def header_fetch_parse(self, name, value):
+        if isinstance(value, str):
+            return achtbit_lesen(value)
+        return value
+
+
+#: Die Regel für jedes Lesen einer fremden Mail (auch nur ihres Kopfes).
+LESEREGEL = _Leseregel()
+
+
 @dataclass
 class Person:
     name: str
@@ -108,6 +150,7 @@ def kopf_lesen(wert: str | None) -> str:
     """
     if not wert:
         return ""
+    wert = str(wert)
     try:
         return str(make_header(decode_header(wert))).strip()
     except Exception:  # noqa: BLE001
@@ -175,7 +218,7 @@ def _datum(nachricht: Message) -> datetime:
             if wert.tzinfo is None:
                 wert = wert.replace(tzinfo=timezone.utc)
             return wert.astimezone(timezone.utc)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
     # Kein oder kaputtes Datum. Nicht abstürzen - die Mail bekommt „jetzt"
     # und rutscht damit an den Anfang der Liste, wo sie auffällt.
@@ -192,8 +235,51 @@ def _dateiname(teil: Message, nummer: str) -> str:
 
 
 def zerlegen(roh: bytes) -> Zerlegt:
-    """Eine ganze Mail zerlegen."""
-    nachricht = email.message_from_bytes(roh, policy=email.policy.compat32)
+    """Eine ganze Mail zerlegen.
+
+    ⚠️ **Fällt das Zerlegen trotzdem um, zeigt die Mail ihren rohen Text**
+    statt eines Serverfehlers: Eine kaputte Mail zeigt, was lesbar ist. Der
+    Fehler steht mit Rückverfolgung im Protokoll, damit er behoben wird.
+    """
+    try:
+        return _zerlegen(roh)
+    except Exception:  # noqa: BLE001
+        logger.exception("A message could not be parsed; it is shown as raw text.")
+        kopf, _, rumpf = roh.replace(b"\r\n", b"\n").partition(b"\n\n")
+        return Zerlegt(
+            betreff="",
+            von=Person("", ""),
+            an=[],
+            kopie=[],
+            datum=datetime.now(timezone.utc),
+            message_id="",
+            in_reply_to="",
+            references=[],
+            text=text_entziffern(rumpf or kopf, None)[:TEXT_GRENZE],
+            html="",
+            anhaenge=[],
+        )
+
+
+#: Eine Zeile, die wie eine MIME-Grenze aussieht (RFC 2046: bis 70 Zeichen).
+_GRENZE_GERATEN = re.compile(rb"--([0-9A-Za-z'()+_,\-./:=?]{1,70})[ \t]*")
+
+
+def _grenze_raten(rumpf: bytes) -> bytes | None:
+    """Die Grenze eines multipart ohne (brauchbare) ``boundary`` raten.
+
+    Steht in der ersten nicht leeren Zeile ``--x`` und weiter unten
+    ``--x--``, ist ``x`` die Grenze, die der Kopf verschwiegen hat.
+    """
+    for zeile in rumpf.lstrip(b"\r\n").splitlines()[:1]:
+        treffer = _GRENZE_GERATEN.fullmatch(zeile.rstrip(b"\r"))
+        if treffer and b"--" + treffer.group(1) + b"--" in rumpf:
+            return treffer.group(1)
+    return None
+
+
+def _zerlegen(roh: bytes) -> Zerlegt:
+    nachricht = email.message_from_bytes(roh, policy=LESEREGEL)
 
     text_teile: list[str] = []
     html_teile: list[str] = []
@@ -235,6 +321,30 @@ def zerlegen(roh: bytes) -> Zerlegt:
             return
 
         typ = (teil.get_content_type() or "").lower()
+
+        # ⚠️ **Ein multipart, das sich nicht zerlegen ließ, ist Text, kein
+        # Anhang.** Ohne ``boundary``, mit einer Grenze, die nie kommt, oder
+        # mit Klartext unter ``multipart/alternative`` liefert ``email`` den
+        # Rumpf als einen Teil. Bis zum 20.12.2026 stand er dann als
+        # „Anhang-1.mixed" in der Leiste und der Lesebereich blieb leer.
+        if typ.startswith("multipart/"):
+            try:
+                rumpf = teil.get_payload(decode=True) or b""
+            except Exception:  # noqa: BLE001
+                rumpf = b""
+            grenze = _grenze_raten(rumpf)
+            if grenze is not None:
+                neu = email.message_from_bytes(
+                    b"Content-Type: " + typ.encode() + b'; boundary="' + grenze + b'"\r\n\r\n' + rumpf,
+                    policy=LESEREGEL,
+                )
+                if neu.is_multipart() and neu.get_payload():
+                    for i, unter in enumerate(neu.get_payload(), start=1):
+                        durchgehen(unter, f"{nummer}.{i}" if nummer else str(i))
+                    return
+            text_teile.append(text_entziffern(rumpf, teil.get_content_charset()))
+            return
+
         verfuegung = (teil.get("Content-Disposition") or "").lower()
         cid = (teil.get("Content-ID") or "").strip().strip("<>")
 

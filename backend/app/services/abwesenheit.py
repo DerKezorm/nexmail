@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Abwesenheitsantwort, Konto, Nachricht, Ordner, utcnow
+from .mime import LESEREGEL
 
 logger = logging.getLogger("nexmail.abwesenheit")
 
@@ -108,7 +109,9 @@ def antwort_faellig(
     if absender in schon_beantwortet:
         return "schon_beantwortet"
 
-    teil = message_from_bytes(kopf)
+    # Mit der Leseregel aus ``mime``: Sonst ist ein Kopf mit 8-Bit-Bytes ein
+    # ``Header``-Objekt und ``.strip()`` darauf wirft.
+    teil = message_from_bytes(kopf, policy=LESEREGEL)
 
     # ⚠️ **Unzustellbarkeitsmeldungen haben einen leeren Rückweg.** Wer denen
     # antwortet, schickt Post an ``<>`` — im besten Fall unzustellbar, im
