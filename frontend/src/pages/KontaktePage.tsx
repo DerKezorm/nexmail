@@ -35,7 +35,7 @@ import type { Kontaktfassung } from '../components/Kontaktkonflikt'
 import { useNachfrage } from '../components/Nachfrage'
 import { appPfad } from '../lib/basis'
 import { PUNKT_KLASSE } from '../lib/farben'
-import { beschriftung, sichtbareKontakte } from '../lib/kontaktanzeige'
+import { beschriftung, gruppenNachAlphabet, nachAlphabet, sichtbareKontakte } from '../lib/kontaktanzeige'
 import {
   ADRESSE_ARTEN,
   ANSCHRIFT_ARTEN,
@@ -239,7 +239,7 @@ export function KontaktePage({ rahmen }: SeitenProps) {
   const gruppeOffen = gruppen.find((g) => g.id === gruppeGewaehlt) ?? null
   /* Die Haken an den Büchern gelten für die Liste; ein Kontakt, dessen Buch
      die Liste nicht kennt, bleibt sichtbar. */
-  const sichtbar = sichtbareKontakte(liste, buecher)
+  const sichtbar = nachAlphabet(sichtbareKontakte(liste, buecher), i18n.language)
   const nachBuch = new Map(buecher.map((b) => [b.id, b]))
 
   async function mit<T>(tun: () => Promise<T>, erfolg = ''): Promise<T | null> {
@@ -712,7 +712,7 @@ export function KontaktePage({ rahmen }: SeitenProps) {
             <p className="px-3 pb-2 text-[12px] text-fg-4">{t('kontakte.gruppe_leer')}</p>
           ) : (
             <div className="max-h-44 overflow-y-auto pb-1">
-              {gruppen.map((g) => (
+              {gruppenNachAlphabet(gruppen, i18n.language).map((g) => (
                 <button
                   key={g.id}
                   type="button"
@@ -911,7 +911,7 @@ function GruppenFormular({
   aufSpeichern: (name: string, kontaktIds: number[]) => Promise<void>
   aufEntfernen?: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [name, setName] = useState(gruppe?.name ?? '')
   const [gewaehlt, setGewaehlt] = useState<Set<number>>(new Set(gruppe?.mitglied_ids ?? []))
   const [alle, setAlle] = useState<Kontakt[] | null>(null)
@@ -925,7 +925,7 @@ function GruppenFormular({
   }, [])
 
   const kern = filter.trim().toLowerCase()
-  const sichtbar = (alle ?? []).filter(
+  const sichtbar = nachAlphabet(alle ?? [], i18n.language).filter(
     (k) =>
       !kern ||
       k.name.toLowerCase().includes(kern) ||

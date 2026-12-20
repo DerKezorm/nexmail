@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select
@@ -174,6 +175,20 @@ def felder_pruefen(felder: dict, alt: dict | None = None) -> dict:
 # --- Lesen ---------------------------------------------------------------- #
 
 
+def reihenfolge(text: str) -> tuple[str, str]:
+    """Sortierschluessel fuer Namen, wie ein Adressbuch sortiert.
+
+    ⚠️ **Nicht nach Codepunkten.** SQLite sortiert ``Ä``, ``Ö``, ``Ü`` und jeden
+    Akzent hinter ``Z``; „Özdemir" stand bis zum 20.12.2026 am Ende der Liste.
+    Ohne Zeichen auf dem Buchstaben und ohne Gross/klein verglichen, wie im
+    Telefonbuch (DIN 5007-1); die Oberflaeche sortiert danach noch einmal in
+    ihrer Sprache. Bei Gleichstand entscheidet die Schreibweise selbst, damit
+    die Reihe fest bleibt.
+    """
+    zerlegt = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(z for z in zerlegt if not unicodedata.combining(z)), text
+
+
 def meine(db: Session, person: Benutzer, suche: str = "") -> list[Kontakt]:
     frage = select(Kontakt).where(Kontakt.benutzer_id == person.id)
     if suche.strip():
@@ -191,7 +206,10 @@ def meine(db: Session, person: Benutzer, suche: str = "") -> list[Kontakt]:
                 func.lower(Kontakt.adressen).like(muster),
             )
         )
-    return list(db.execute(frage.order_by(Kontakt.name, Kontakt.adresse)).scalars().all())
+    return sorted(
+        db.execute(frage).scalars().all(),
+        key=lambda k: (reihenfolge(k.name), k.adresse),
+    )
 
 
 def vorschlagen(
@@ -619,16 +637,18 @@ def gruppen(db: Session, person: Benutzer) -> list[dict]:
     zeilen = db.execute(
         select(Kontaktgruppe)
         .where(Kontaktgruppe.benutzer_id == person.id)
-        .order_by(func.lower(Kontaktgruppe.name))
     ).scalars().all()
+    zeilen = sorted(zeilen, key=lambda g: reihenfolge(g.name))
 
     mitglieder: dict[int, list[tuple[int, str]]] = {}
-    for gruppe_id, kontakt_id, adresse in db.execute(
-        select(KontaktgruppeMitglied.gruppe_id, Kontakt.id, Kontakt.adresse)
-        .join(Kontakt, Kontakt.id == KontaktgruppeMitglied.kontakt_id)
-        .where(KontaktgruppeMitglied.benutzer_id == person.id)
-        .order_by(Kontakt.name, Kontakt.adresse)
-    ).all():
+    for gruppe_id, kontakt_id, adresse, _name in sorted(
+        db.execute(
+            select(KontaktgruppeMitglied.gruppe_id, Kontakt.id, Kontakt.adresse, Kontakt.name)
+            .join(Kontakt, Kontakt.id == KontaktgruppeMitglied.kontakt_id)
+            .where(KontaktgruppeMitglied.benutzer_id == person.id)
+        ).all(),
+        key=lambda z: (reihenfolge(z[3]), z[2]),
+    ):
         mitglieder.setdefault(gruppe_id, []).append((kontakt_id, adresse))
 
     return [

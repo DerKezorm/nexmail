@@ -87,3 +87,22 @@ export function sichtbareKontakte<K extends { adressbuch_id?: string | null }>(
   const versteckt = new Set(buecher.filter((b) => !b.sichtbar).map((b) => b.id))
   return liste.filter((k) => !k.adressbuch_id || !versteckt.has(k.adressbuch_id))
 }
+
+/** Kontakte in der Reihe, die ein Mensch in seiner Sprache erwartet.
+ *
+ * ⚠️ **Nicht nach Codepunkten.** „Özdemir" stand bis zum 20.12.2026 hinter
+ * „Zander", weil die Liste so blieb, wie SQLite sie schickte. Sortiert wird
+ * nach dem, was in der Zeile oben steht (ein Firmenkontakt ohne Namen also
+ * nach der Firma), mit `Intl.Collator` in der Sprache der Oberfläche. */
+export function nachAlphabet<K extends Beschriftbar>(liste: K[], sprache: string): K[] {
+  const vergleich = new Intl.Collator(sprache || undefined, { sensitivity: 'base', numeric: true }).compare
+  return [...liste].sort(
+    (a, b) => vergleich(beschriftung(a).titel, beschriftung(b).titel) || vergleich(a.adresse, b.adresse),
+  )
+}
+
+/** Gruppen nach Namen, in der Sprache der Oberfläche. */
+export function gruppenNachAlphabet<G extends { name: string }>(liste: G[], sprache: string): G[] {
+  const vergleich = new Intl.Collator(sprache || undefined, { sensitivity: 'base', numeric: true }).compare
+  return [...liste].sort((a, b) => vergleich(a.name, b.name))
+}

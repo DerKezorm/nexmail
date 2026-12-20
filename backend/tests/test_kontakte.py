@@ -833,5 +833,29 @@ def test_ein_gruppenname_mit_umlaut_kommt_nicht_zweimal_hinein(klient, name, dop
     selbst = klient.patch(f"/api/kontakte/gruppen/{erste.json()['id']}", json={"name": doppel})
     assert selbst.status_code == 200, selbst.text
     assert [g["name"] for g in klient.get("/api/kontakte/gruppen").json()] == sorted(
-        [doppel, "Nachbarn"], key=str.lower
+        [doppel, "Nachbarn"], key=kontakte.reihenfolge
     )
+
+
+def test_umlaute_stehen_im_alphabet_nicht_hinter_z(db, person):
+    """Kontakte, Gruppen und Mitglieder: Ö bei O, Á bei A, wie im Telefonbuch."""
+    for adresse, name in [
+        ("z@example.org", "Zander"),
+        ("oe@example.org", "Özdemir"),
+        ("o@example.org", "Otto"),
+        ("a@example.org", "Ángel"),
+        ("b@example.org", "Berger"),
+        ("klein@example.org", "eva"),
+    ]:
+        kontakte.anlegen(db, person, adresse, name)
+    erwartet = ["Ángel", "Berger", "eva", "Otto", "Özdemir", "Zander"]
+    assert [k.name for k in kontakte.meine(db, person)] == erwartet
+
+    for name in ["Zahnärzte", "Ärzte", "Bekannte"]:
+        kontakte.gruppe_anlegen(db, person, name)
+    assert [g["name"] for g in kontakte.gruppen(db, person)] == ["Ärzte", "Bekannte", "Zahnärzte"]
+
+    gruppe = kontakte.gruppen(db, person)[0]
+    alle = {k.name: k for k in kontakte.meine(db, person)}
+    kontakte.mitglieder_setzen(db, person, gruppe["id"], [alle["Zander"].id, alle["Özdemir"].id, alle["Ángel"].id])
+    assert kontakte.gruppen(db, person)[0]["mitglied_ids"] == [alle[n].id for n in ["Ángel", "Özdemir", "Zander"]]

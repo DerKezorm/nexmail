@@ -1,6 +1,6 @@
 /* Die Beschriftung eines Kontakts in der Liste. */
 import { describe, expect, it } from 'vitest'
-import { beschriftung, beschriftungFuer, nummerArt, sichtbareKontakte } from './kontaktanzeige'
+import { beschriftung, beschriftungFuer, gruppenNachAlphabet, nachAlphabet, nummerArt, sichtbareKontakte } from './kontaktanzeige'
 
 const uebersetzt = (art: string) =>
   ({ cell: 'Mobil', home: 'Privat', work: 'Arbeit', fax: 'Fax', main: 'Zentrale', pager: 'Pager' })[art] ??
@@ -101,5 +101,39 @@ describe('beschriftung', () => {
       titel: 'Beispiel GmbH',
       unter: '',
     })
+  })
+})
+
+describe('nachAlphabet', () => {
+  const k = (name: string, firma = '', adresse = '') => ({ name, firma, adresse, telefon: '' })
+
+  it('stellt Umlaute und Akzente zu ihrem Buchstaben, nicht hinter Z', () => {
+    const liste = [k('Zander'), k('Özdemir'), k('Otto'), k('Ángel'), k('berger')]
+    expect(nachAlphabet(liste, 'de').map((x) => x.name)).toEqual(['Ángel', 'berger', 'Otto', 'Özdemir', 'Zander'])
+    expect(nachAlphabet(liste, 'en').map((x) => x.name)).toEqual(['Ángel', 'berger', 'Otto', 'Özdemir', 'Zander'])
+  })
+
+  it('sortiert einen Kontakt ohne Namen nach dem, was oben in seiner Zeile steht', () => {
+    const liste = [k('Nora'), k('', 'Autohaus Beispiel'), k('', '', 'xaver@example.org')]
+    expect(nachAlphabet(liste, 'de').map((x) => beschriftung(x).titel)).toEqual([
+      'Autohaus Beispiel',
+      'Nora',
+      'xaver@example.org',
+    ])
+  })
+
+  it('folgt der Sprache der Oberfläche', () => {
+    // Schwedisch stellt Ö hinter Z, Deutsch zu O.
+    const liste = [k('Örjan'), k('Zlatan'), k('Olle')]
+    expect(nachAlphabet(liste, 'sv').map((x) => x.name)).toEqual(['Olle', 'Zlatan', 'Örjan'])
+    expect(nachAlphabet(liste, 'de').map((x) => x.name)).toEqual(['Olle', 'Örjan', 'Zlatan'])
+  })
+
+  it('sortiert Gruppen ebenso', () => {
+    expect(gruppenNachAlphabet([{ name: 'Zahnärzte' }, { name: 'Ärzte' }, { name: 'Bekannte' }], 'de').map((g) => g.name)).toEqual([
+      'Ärzte',
+      'Bekannte',
+      'Zahnärzte',
+    ])
   })
 })
