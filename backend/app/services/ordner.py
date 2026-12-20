@@ -54,7 +54,6 @@ def name_pruefen(name: str, trenner: str) -> str:
 
 def anlegen(db: Session, konto: Konto, name: str, eltern: Ordner | None = None) -> Ordner:
     """Einen Ordner beim Anbieter anlegen und übernehmen."""
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     with HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
@@ -152,7 +151,6 @@ def entfernen(db: Session, konto: Konto, ordner: Ordner) -> int:
     anzahl = db.query(Nachricht).filter(Nachricht.ordner_id == ordner.id).count()
     pfad = ordner.pfad
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:
@@ -195,7 +193,6 @@ def umbenennen(db: Session, konto: Konto, ordner: Ordner, name: str) -> Ordner:
     if ordner.rolle in GESCHUETZTE_ROLLEN:
         raise OrdnerFehler("ordner_geschuetzt_umbenennen", name=ordner.name)
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:

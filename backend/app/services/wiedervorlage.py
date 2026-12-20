@@ -236,7 +236,6 @@ def _ordner_sicherstellen(db: Session, konto: Konto) -> Ordner:
     if vorhanden is not None:
         return vorhanden
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:
@@ -365,7 +364,6 @@ def _aufwecken(db: Session, eintrag: Wiedervorlage) -> bool:
         logger.warning("A snooze entry was dropped: its Message-ID cannot be searched safely.")
         return False
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     wv_ordner = next((o for o in konto.ordner if ist_ordner(o.pfad, konto)), None)
     wv_pfad = wv_ordner.pfad if wv_ordner is not None else ordner_pfad(konto)
 

@@ -141,7 +141,6 @@ def _in_gesendet_ablegen(db: Session, konto: Konto, roh: bytes) -> bool:
         logger.info("No sent folder for this mailbox; the copy is skipped.")
         return False
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:

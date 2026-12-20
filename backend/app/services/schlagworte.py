@@ -481,7 +481,6 @@ def zuweisen(
     beruehrt = 0
     for konto_id, je_ordner in _je_konto_und_ordner(nachrichten).items():
         konto = db.get(Konto, konto_id)
-        imap_pw, _ = kontendienst.passwoerter_lesen(konto)
         with abgleich.HALTER.schloss(konto.id):
             klient = imapdienst.fuer_konto(db, konto)
             try:
@@ -652,7 +651,6 @@ def loeschen(db: Session, benutzer: Benutzer, schlagwort_id: int) -> int:
     )
     for konto_id, je_ordner in _je_konto_und_ordner(traeger).items():
         konto = db.get(Konto, konto_id)
-        imap_pw, _ = kontendienst.passwoerter_lesen(konto)
         with abgleich.HALTER.schloss(konto.id):
             klient = imapdienst.fuer_konto(db, konto)
             try:

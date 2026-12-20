@@ -1118,7 +1118,6 @@ def roh_holen(db: Session, konto: Konto, nachricht: Nachricht) -> bytes | None:
     dazu formuliert der Aufrufer, denn sie klingt beim Download anders als
     beim Antworten.
     """
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:
@@ -1646,7 +1645,6 @@ def konto_abgleichen(
     einsortiert, ohne dass jede Runde jeden Ordner öffnet. ``bis`` begrenzt
     die Runde (``HINTERGRUND_RUNDE_SEKUNDEN``); was fehlt, holt die nächste.
     """
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     ergebnis: dict[str, Runde] = {}
     with HALTER.schloss(konto.id) as schloss:

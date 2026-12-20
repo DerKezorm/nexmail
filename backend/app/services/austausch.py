@@ -44,7 +44,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Konto, Ordner
-from . import abgleich, imap as imapdienst, konten as kontendienst
+from . import abgleich, imap as imapdienst
 from ..meldung import Meldung
 
 logger = logging.getLogger("nexmail.austausch")
@@ -410,7 +410,6 @@ def importieren(
     „die Verbindung ist weg" und beenden den Lauf.
     """
     bericht = bericht if bericht is not None else Bericht()
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     with abgleich.HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
@@ -489,7 +488,6 @@ def roh_stroemen(
     Geliefert werden auch die Flags — ``status_einsetzen`` macht daraus die
     Kopfzeile, ohne die eine exportierte mbox den Gelesen-Zustand verliert.
     """
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:

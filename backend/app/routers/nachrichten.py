@@ -595,7 +595,6 @@ def _koerper_nachholen(db, nachricht: Nachricht) -> None:
     if konto is None:
         # Das Postfach ist samt seinen Mails gegangen.
         raise abgleich.NachrichtWeg(kennung)
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         # ⚠️ Wer das Schloss vor uns hatte, kann die Mail schon geholt haben
         # (das Vorladen, 15.12.2026); dann nicht ein zweites Mal.
@@ -1315,7 +1314,6 @@ def flags_setzen(
     """
     nachricht = _meine(db, person, nachricht_id)
     konto = db.get(Konto, nachricht.konto_id)
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     with abgleich.HALTER.schloss(konto.id):
         # ⚠️ **Beim Warten kann der Abgleich sie entfernt haben** (B-002): Dann

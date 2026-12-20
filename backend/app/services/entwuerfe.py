@@ -28,7 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Konto, Nachricht, Ordner
-from . import abgleich, imap as imapdienst, konten as kontendienst
+from . import abgleich, imap as imapdienst
 from .verfassen import Entwurf, bauen
 from ..meldung import Meldung
 
@@ -106,7 +106,6 @@ def fassung_ablegen(
     ordner = _ordner(konto)
     roh, _ = bauen(entwurf)
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:
@@ -194,7 +193,6 @@ def roh_ablegen(db: Session, konto: Konto, roh: bytes) -> Fassung:
     statt fuer immer liegen zu bleiben.
     """
     ordner = _ordner(konto)
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:
@@ -223,7 +221,6 @@ def wegwerfen(db: Session, konto: Konto, uid: int, uidvalidity: int = 0) -> None
     niemand mehr braucht.
     """
     ordner = _ordner(konto)
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         klient = imapdienst.fuer_konto(db, konto)
         try:

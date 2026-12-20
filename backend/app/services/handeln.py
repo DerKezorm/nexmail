@@ -26,7 +26,7 @@ from sqlalchemy import func, inspect
 from sqlalchemy.orm import Session
 
 from ..models import Konto, Nachricht, Ordner, utcnow
-from . import abgleich, ereignisse, imap as imapdienst, konten as kontendienst
+from . import abgleich, ereignisse, imap as imapdienst
 from ..meldung import Meldung
 
 logger = logging.getLogger("nexmail.handeln")
@@ -190,7 +190,6 @@ def _ein_ordner(
     konto = db.get(Konto, nachrichten[0].konto_id)
     quelle = nachrichten[0].ordner
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         nachrichten = _noch_da(db, nachrichten)
         uids = [n.uid for n in nachrichten]
@@ -339,9 +338,6 @@ def ueber_konten(
     if quell_konto is None or ziel_konto is None:
         raise HandelnFehler("postfach_weg")
 
-    quell_pw, _ = kontendienst.passwoerter_lesen(quell_konto)
-    ziel_pw, _ = kontendienst.passwoerter_lesen(ziel_konto)
-
     # ⚠️ **Beide Schloesser, und immer in derselben Reihenfolge.** Zwei Zuege
     # in entgegengesetzter Richtung wuerden sich sonst gegenseitig aussperren.
     erst, dann = sorted((quell_konto.id, ziel_konto.id))
@@ -486,7 +482,6 @@ def zurueck(db: Session, weg: Rueckweg) -> int:
     if weg.ziel_konto_id and weg.ziel_konto_id != weg.konto_id:
         return _zurueck_ueber_konten(db, konto, weg)
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     zurueckgeholt = 0
 
     # Die Pfade kommen aus dem Browser; nachgezogen wird nur, was es in diesem
@@ -584,7 +579,6 @@ def ordner_als_gelesen(db: Session, konto: Konto, ordner: Ordner) -> int:
     if not offen:
         return 0
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         # ⚠️ Was beim Warten auf das Schloss verschwand, bleibt draußen (B-002).
         offen = abgleich.noch_vorhanden(db, offen)
@@ -622,7 +616,6 @@ def ordner_leeren(db: Session, ordner: Ordner) -> int:
         raise HandelnFehler("nur_papierkorb_und_junk")
 
     konto = db.get(Konto, ordner.konto_id)
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     ordner_id = inspect(ordner).identity[0]
 
     with abgleich.HALTER.schloss(konto.id):
@@ -711,7 +704,6 @@ def _endgueltig_ein_ordner(
     konto = db.get(Konto, konto_id)
     ordner = db.get(Ordner, ordner_id)
 
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         # ⚠️ Ohne Rückweg: eine UID, die inzwischen eine andere Mail meint, wäre verloren.
         nachrichten = _noch_da(db, nachrichten)
@@ -784,7 +776,6 @@ def alte_entfernen(db: Session, ordner: Ordner, stichtag) -> int:
     als n Tage" meint genau das.
     """
     konto = db.get(Konto, ordner.konto_id)
-    imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     with abgleich.HALTER.schloss(konto.id):
         # Beim Warten entfernt: nichts mehr aufzuräumen (20.12.2026).
