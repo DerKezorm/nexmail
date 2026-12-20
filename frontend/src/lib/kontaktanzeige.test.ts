@@ -1,6 +1,6 @@
 /* Die Beschriftung eines Kontakts in der Liste. */
 import { describe, expect, it } from 'vitest'
-import { beschriftung, beschriftungFuer, gruppenNachAlphabet, nachAlphabet, nummerArt, sichtbareKontakte } from './kontaktanzeige'
+import { beschriftung, beschriftungFuer, gruppenNachAlphabet, kontaktEbenen, nachAlphabet, nummerArt, sichtbareKontakte } from './kontaktanzeige'
 
 const uebersetzt = (art: string) =>
   ({ cell: 'Mobil', home: 'Privat', work: 'Arbeit', fax: 'Fax', main: 'Zentrale', pager: 'Pager' })[art] ??
@@ -135,5 +135,20 @@ describe('nachAlphabet', () => {
       'Bekannte',
       'Zahnärzte',
     ])
+  })
+})
+
+describe('kontaktEbenen', () => {
+  it('zeigt breit Liste und Eintrag nebeneinander, ohne Rückweg', () => {
+    expect(kontaktEbenen(false, true)).toEqual({ liste: true, eintrag: true, zurueck: false })
+    expect(kontaktEbenen(false, false)).toEqual({ liste: true, eintrag: true, zurueck: false })
+  })
+
+  it('ersetzt schmal die Liste durch den offenen Eintrag, mit Rückweg', () => {
+    expect(kontaktEbenen(true, true)).toEqual({ liste: false, eintrag: true, zurueck: true })
+  })
+
+  it('zeigt schmal ohne offenen Eintrag nur die Liste', () => {
+    expect(kontaktEbenen(true, false)).toEqual({ liste: true, eintrag: false, zurueck: false })
   })
 })

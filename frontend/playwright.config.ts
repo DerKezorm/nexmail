@@ -83,6 +83,7 @@ const NUR_BREIT = [
 const NUR_SCHMAL = [
   'auswahl.spec.ts',
   'kalender_schmal.spec.ts',
+  'kontakte_schmal.spec.ts',
   'lesekopf.spec.ts',
   'ordner_schmal.spec.ts',
   'wischen.spec.ts',

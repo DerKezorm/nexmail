@@ -106,3 +106,13 @@ export function gruppenNachAlphabet<G extends { name: string }>(liste: G[], spra
   const vergleich = new Intl.Collator(sprache || undefined, { sensitivity: 'base', numeric: true }).compare
   return [...liste].sort((a, b) => vergleich(a.name, b.name))
 }
+
+/** Was die Kontakte zeigen: breit Liste und Eintrag nebeneinander, schmal (unter 900 px) zwei Ebenen wie die Mail.
+ *
+ * ⚠️ **Schmal ersetzt der offene Eintrag die Liste** (20.12.2026), mit einem Rückweg oben. Bis dahin blieb die
+ * Liste 320 px breit, und die Maske daneben war am Telefon rund 80 px schmal. Ohne offenen Eintrag nimmt die Liste
+ * schmal die ganze Breite; einen leeren Platzhalter daneben gibt es dort nicht. */
+export function kontaktEbenen(schmal: boolean, eintragOffen: boolean): { liste: boolean; eintrag: boolean; zurueck: boolean } {
+  if (!schmal) return { liste: true, eintrag: true, zurueck: false }
+  return eintragOffen ? { liste: false, eintrag: true, zurueck: true } : { liste: true, eintrag: false, zurueck: false }
+}

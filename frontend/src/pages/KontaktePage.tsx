@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   AlertTriangle,
+  ArrowLeft,
   Download,
   Link2,
   Plus,
@@ -35,7 +36,7 @@ import type { Kontaktfassung } from '../components/Kontaktkonflikt'
 import { useNachfrage } from '../components/Nachfrage'
 import { appPfad } from '../lib/basis'
 import { PUNKT_KLASSE } from '../lib/farben'
-import { beschriftung, gruppenNachAlphabet, nachAlphabet, sichtbareKontakte } from '../lib/kontaktanzeige'
+import { beschriftung, gruppenNachAlphabet, kontaktEbenen, nachAlphabet, sichtbareKontakte } from '../lib/kontaktanzeige'
 import {
   ADRESSE_ARTEN,
   ANSCHRIFT_ARTEN,
@@ -753,6 +754,25 @@ export function KontaktePage({ rahmen }: SeitenProps) {
     </>
   )
 
+  /* Schmal zwei Ebenen wie die Mail (``kontaktEbenen``). */
+  const eintragOffen = gruppeNeu || gruppeOffen !== null || entwurf !== null || offen !== null
+  const ebenen = kontaktEbenen(rahmen.schmal, eintragOffen)
+  const eintragTitel = gruppeNeu
+    ? t('kontakte.gruppe_neu')
+    : gruppeOffen
+      ? gruppeOffen.name
+      : offen
+        ? beschriftung(offen).titel
+        : t('kontakte.neu')
+  function zurListe() {
+    setGewaehlt(null)
+    setEntwurf(null)
+    setGruppeGewaehlt(null)
+    setGruppeNeu(false)
+    setFehler('')
+    setMeldung('')
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-canvas">
       {rahmen.kopf({
@@ -781,7 +801,12 @@ export function KontaktePage({ rahmen }: SeitenProps) {
       ) : (
       <>
       {/* --- Liste --------------------------------------------------- */}
-      <div className="flex w-[320px] shrink-0 flex-col border-r border-line">
+      {ebenen.liste && (
+      <div
+        className={
+          rahmen.schmal ? 'flex min-w-0 flex-1 flex-col' : 'flex w-[320px] shrink-0 flex-col border-r border-line'
+        }
+      >
         {/* Schmal gibt es keine Seitenspalte; ihr Inhalt steht dann über der Liste. */}
         {rahmen.schmal && <div className="max-h-[50%] shrink-0 overflow-y-auto">{seitenleiste}</div>}
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line-subtle px-3">
@@ -832,9 +857,18 @@ export function KontaktePage({ rahmen }: SeitenProps) {
           )}
         </div>
       </div>
+      )}
 
       {/* --- Eintrag ------------------------------------------------- */}
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      {ebenen.eintrag && (
+      <div className="flex min-w-0 flex-1 flex-col">
+      {ebenen.zurueck && (
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line-subtle bg-surface-1 px-2">
+          <IconButton icon={<ArrowLeft />} label={t('aktion.zurueck')} onClick={zurListe} />
+          <span className="truncate text-[13px] text-fg-3">{eintragTitel}</span>
+        </div>
+      )}
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         {gruppeNeu || gruppeOffen ? (
           <GruppenFormular
             key={gruppeNeu ? 'gruppe-neu' : gruppeOffen!.id}
@@ -872,6 +906,8 @@ export function KontaktePage({ rahmen }: SeitenProps) {
           </div>
         )}
       </div>
+      </div>
+      )}
       </>
       )}
     </div>
