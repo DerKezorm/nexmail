@@ -463,8 +463,7 @@ def _wie_anmelden(db, person, eingabe: Eingabe) -> tuple[str, str]:
     from ..models import OauthZugang
     from ..services import mailoauth
 
-    vorschlag_ = kontendienst.vorschlag_fuer(eingabe.adresse)
-    wo = vorschlag_.app_passwort_wo if vorschlag_ else ""
+    wo = kontendienst.app_passwort_wo(eingabe.adresse)
     if not eingabe.oauth_zugang_id:
         return wo, ""
 

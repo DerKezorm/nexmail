@@ -625,3 +625,15 @@ def ordner_uebernehmen(db: Session, konto: Konto, angaben: list[imapdienst.Ordne
 
 def vorschlag_fuer(adresse: str) -> anbieterdienst.Vorschlag | None:
     return anbieterdienst.vorschlagen(adresse)
+
+
+def app_passwort_wo(adresse: str) -> str:
+    """Wo ein app-spezifisches Passwort entsteht, allein aus der eingebauten Tabelle.
+
+    ⚠️ **Ohne Netzsuche.** Prüfen und Anlegen brauchen nur diesen Hinweis; die
+    Serverdaten bringt das Formular mit. Bis 20.12.2026 lief dafür jedes Mal
+    ``vorschlagen`` und schickte die Mailadresse an den Webserver ihrer Domäne
+    und die Domäne an Mozilla. Den Hinweis liefert ohnehin nur die Tabelle.
+    """
+    eintrag = anbieterdienst.aus_tabelle(adresse)
+    return eintrag.app_passwort_wo if eintrag else ""

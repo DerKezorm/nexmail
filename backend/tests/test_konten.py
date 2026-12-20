@@ -370,6 +370,37 @@ def test_kaputtes_postfach_wird_nicht_angelegt(klient, monkeypatch):
     assert klient.get("/api/konten").json() == []
 
 
+@pytest.mark.parametrize("weg", ["/api/konten/pruefen", "/api/konten"])
+def test_pruefen_und_anlegen_fragen_nur_die_tabelle(klient, monkeypatch, weg):
+    """⚠️ Für den Hinweis aufs App-Passwort genügt die eingebaute Tabelle.
+
+    Bis 20.12.2026 lief dafür bei jedem Prüfen und Anlegen die ganze
+    Netzsuche: die Mailadresse ging noch einmal an den Webserver ihrer Domäne
+    und die Domäne an Mozillas Verzeichnis, obwohl das Formular die
+    Serverdaten längst mitbringt.
+    """
+
+    def kein_netz(*_a, **_k):
+        raise AssertionError("Netzsuche beim Prüfen oder Anlegen")
+
+    monkeypatch.setattr(anbieter, "autoconfig", kein_netz)
+    monkeypatch.setattr(anbieter, "_holen", kein_netz)
+    gesehen: list[str] = []
+
+    def pruefen(daten, wo="", token=""):  # noqa: ARG001
+        gesehen.append(wo)
+        return _guter_befund()
+
+    monkeypatch.setattr(konten, "pruefen", pruefen)
+    einrichten(klient)
+
+    # Ein Anbieter aus der Tabelle behält seinen Hinweis, ein fremder hat keinen.
+    for domaene, erwartet in (("icloud.com", "account.apple.com"), ("beispiel.example", "")):
+        antwort = klient.post(weg, json=_eingabe(f"anna@{domaene}"))
+        assert antwort.status_code in (200, 201), antwort.text
+        assert gesehen.pop() == erwartet
+
+
 def test_passwoerter_liegen_verschluesselt(klient, db, ohne_netz):
     einrichten(klient)
     klient.post("/api/konten", json=_eingabe())
