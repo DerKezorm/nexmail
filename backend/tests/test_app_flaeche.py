@@ -1166,11 +1166,14 @@ def test_spaeter_senden_und_abbrechen(api, stand, monkeypatch):
 def test_entwurf_ablegen_und_wegwerfen(api, stand, monkeypatch):
     from app.services import entwuerfe
 
-    monkeypatch.setattr(entwuerfe, "ablegen", lambda *_a, **_k: 7)
+    monkeypatch.setattr(
+        entwuerfe, "fassung_ablegen", lambda *_a, **_k: entwuerfe.Fassung(7, 100)
+    )
     monkeypatch.setattr(entwuerfe, "wegwerfen", lambda *_a, **_k: None)
     wunsch = _sendewunsch(stand["konto"])
 
-    assert api("POST", "/drafts", json=wunsch).json() == {"uid": 7}
+    # ``uidvalidity`` ist seit 20.12.2026 dazugekommen; ``uid`` bleibt, wie es war.
+    assert api("POST", "/drafts", json=wunsch).json() == {"uid": 7, "uidvalidity": 100}
     assert (
         api("DELETE", "/drafts/7", params={"konto_id": stand["konto"].id}).status_code == 204
     )

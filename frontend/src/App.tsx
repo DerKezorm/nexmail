@@ -1536,7 +1536,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
     const s = sendeRueck
     setSendeRueck(null)
     try {
-      const ergebnis = await api.senden<{ entwurf_uid: number }>(
+      const ergebnis = await api.senden<{ entwurf_uid: number; entwurf_uidvalidity?: number }>(
         `/api/verfassen/ausgang/${s.ausgangId}/abbrechen`,
         {},
       )
@@ -1549,7 +1549,11 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
         offen: true,
         art: 'neu',
         bezug: null,
-        wiederauf: { ...s.daten, entwurf_uid: ergebnis.entwurf_uid ?? 0 },
+        wiederauf: {
+          ...s.daten,
+          entwurf_uid: ergebnis.entwurf_uid ?? 0,
+          entwurf_uidvalidity: ergebnis.entwurf_uidvalidity ?? 0,
+        },
       })
     } catch (f) {
       // ⚠️ Auch „schon unterwegs" (409) soll dastehen — der Satz des Servers,

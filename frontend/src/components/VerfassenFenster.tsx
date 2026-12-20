@@ -57,6 +57,10 @@ export interface Sendedaten {
   in_reply_to: string
   references: string[]
   entwurf_uid: number
+  /** Die UIDVALIDITY, unter der `entwurf_uid` gilt. Nach einer neuen
+   *  Nummerierung des Entwurfsordners meint dieselbe UID eine andere Mail;
+   *  der Server räumt dann nichts weg. 0 heißt unbekannt. */
+  entwurf_uidvalidity?: number
   wichtigkeit: 'hoch' | 'normal' | 'niedrig'
 }
 
@@ -82,6 +86,7 @@ interface Vorlage {
   in_reply_to: string
   references: string[]
   entwurf_uid?: number
+  entwurf_uidvalidity?: number
   signatur?: string
   /** Beim Weiterleiten als Anhang die Roh-.eml, beim Weiterschreiben eines
    *  Entwurfs dessen Anhänge — Bilder im Text tragen ihre cid. */
@@ -177,6 +182,7 @@ export function VerfassenFenster({
   // das gab ein kaputtes Bildsymbol.
   const [bildquellen, setBildquellen] = useState<Record<string, string>>({})
   const [entwurfUid, setEntwurfUid] = useState(0)
+  const [entwurfGueltigkeit, setEntwurfGueltigkeit] = useState(0)
   /* Die eingesetzte Signatur, wie sie hereinkam — für die Anhang-Erinnerung.
      Die schneidet sie vor der Prüfung ab: „Anlagen: siehe unten" in einer
      Signatur ist keine Ankündigung dieser einen Mail. Beim Weiterschreiben
@@ -356,6 +362,7 @@ export function VerfassenFenster({
     setEigenerZeitpunkt('')
 
     setEntwurfUid(0)
+    setEntwurfGueltigkeit(0)
     setWichtigkeit('normal')
     setSignaturHtml('')
     signaturVerwaltet.current = false
@@ -372,6 +379,7 @@ export function VerfassenFenster({
        * sind beim Schließen freigegeben worden — sie zu behalten hieße
        * kaputte Bildsymbole. */
       setEntwurfUid(wiederauf.entwurf_uid || 0)
+      setEntwurfGueltigkeit(wiederauf.entwurf_uidvalidity || 0)
       setKontoId(wiederauf.konto_id)
       setVonAdresse(wiederauf.von_adresse ?? '')
       setAn(wiederauf.an.length ? wiederauf.an.join(', ') + ', ' : '')
@@ -497,6 +505,7 @@ export function VerfassenFenster({
         setBildquellen(quellen)
         setHtml(inhalt)
         setEntwurfUid(v.entwurf_uid ?? 0)
+        setEntwurfGueltigkeit(v.entwurf_uidvalidity ?? 0)
         setSignaturHtml(art === 'entwurf' || !signaturZeigtEtwas(v.signatur ?? '') ? '' : (v.signatur ?? ''))
         signaturVerwaltet.current = art !== 'entwurf'
         setKette({ in_reply_to: v.in_reply_to, references: v.references })
@@ -733,6 +742,7 @@ export function VerfassenFenster({
       in_reply_to: kette.in_reply_to,
       references: kette.references,
       entwurf_uid: entwurfUid,
+      entwurf_uidvalidity: entwurfGueltigkeit,
       wichtigkeit,
     }
   }
@@ -756,8 +766,12 @@ export function VerfassenFenster({
     }
     setSpeichert(true)
     try {
-      const { uid } = await api.senden<{ uid: number }>('/api/verfassen/entwurf', nutzdaten())
+      const { uid, uidvalidity } = await api.senden<{ uid: number; uidvalidity?: number }>(
+        '/api/verfassen/entwurf',
+        nutzdaten(),
+      )
       setEntwurfUid(uid)
+      setEntwurfGueltigkeit(uidvalidity ?? 0)
       aufGesendet?.()
       aufSchliessen()
     } catch (f) {
@@ -772,7 +786,9 @@ export function VerfassenFenster({
   async function verwerfen() {
     if (entwurfUid && kontoId) {
       try {
-        await api.loeschen(`/api/verfassen/entwurf/${entwurfUid}?konto_id=${kontoId}`)
+        await api.loeschen(
+          `/api/verfassen/entwurf/${entwurfUid}?konto_id=${kontoId}&uidvalidity=${entwurfGueltigkeit}`,
+        )
         aufGesendet?.()
       } catch {
         // Weggeworfen ist weggeworfen: Der Text wird nicht

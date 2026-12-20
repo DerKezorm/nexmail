@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from email import message_from_bytes
 from email.utils import getaddresses, parseaddr
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
@@ -39,6 +40,9 @@ from ..models import Ausgang, Konto, neue_id, utcnow
 from . import abgleich, aliase as aliasdienst, imap as imapdienst, konten as kontendienst
 from .verfassen import Entwurf, bauen
 from ..meldung import Meldung
+
+if TYPE_CHECKING:
+    from .entwuerfe import Fassung
 
 logger = logging.getLogger("nexmail.senden")
 
@@ -494,11 +498,11 @@ def _mit_blindkopie(roh: bytes, empfaenger: list[str]) -> bytes:
     return b"Bcc: " + ", ".join(blind).encode("ascii", "ignore") + b"\r\n" + roh
 
 
-def abbrechen(db: Session, zeile: Ausgang) -> int:
+def abbrechen(db: Session, zeile: Ausgang) -> Fassung:
     """Einen wartenden Eintrag zuruecknehmen — der Inhalt wird Entwurf.
 
-    Gibt die UID des abgelegten Entwurfs zurueck (0, wenn nichts mehr
-    aufzubewahren war). ⚠️ Ohne sie hinge der wieder geoeffnete Inhalt an
+    Gibt die UID des abgelegten Entwurfs samt UIDVALIDITY zurueck (beides 0,
+    wenn nichts mehr aufzubewahren war). ⚠️ Ohne sie hinge der wieder geoeffnete Inhalt an
     keiner Entwurfs-UID — jedes „Rueckgaengig" hinterliesse dauerhaft eine
     Sicherheits-Fassung im Entwurfsordner, die niemand mehr wegraeumt.
 
@@ -534,7 +538,7 @@ def abbrechen(db: Session, zeile: Ausgang) -> int:
 
     konto = db.get(Konto, zeile.konto_id)
     datei = _datei(zeile.id)
-    entwurf_uid = 0
+    entwurf_uid = entwurfsdienst.Fassung(0, 0)
     if konto is not None and datei.is_file():
         roh = _mit_blindkopie(datei.read_bytes(), json.loads(zeile.an_json or "[]"))
         try:

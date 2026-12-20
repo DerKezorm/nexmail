@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import Nachricht, Ordner
-from app.services import entwuerfe, verfassen
+from app.services import abgleich, entwuerfe, verfassen
 from test_abgleich import FalscherServer, konto  # noqa: F401 - Fixture
 
 
@@ -159,3 +159,110 @@ def test_eine_gescheiterte_aufraeumung_kostet_nicht_den_text(db, entwurfsordner)
     # Kein Fehler nach außen, und die neue Fassung ist da.
     entwuerfe.ablegen(db, konto, _entwurf("Zweiter Wurf"), ersetzt_uid=erste)
     assert len(_im_ordner(db, konto)) == 2
+
+
+def _neu_nummerieren(server, fremd_uid: int) -> None:
+    """Der Anbieter nummeriert den Entwurfsordner neu (neue UIDVALIDITY).
+
+    Unter der alten UID der Fassung liegt danach eine andere Mail, etwa ein
+    Entwurf, den man mit einem anderen Programm angefangen hat.
+    """
+    alte = list(server.ordner["Drafts"]["nachrichten"].values())
+    server.ordner["Drafts"]["uidvalidity"] = 200
+    server.ordner["Drafts"]["nachrichten"] = {}
+    server.einwerfen("Drafts", fremd_uid, "Fremder Entwurf", gelesen=True)
+    for i, eintrag in enumerate(alte, start=fremd_uid + 1):
+        server.ordner["Drafts"]["nachrichten"][i] = eintrag
+
+
+def test_neue_uidvalidity_loescht_keine_fremde_mail(db, entwurfsordner):
+    """⚠️ Die UID aus dem Browser gilt nur unter ihrer UIDVALIDITY (20.12.2026).
+
+    Nummeriert der Server den Ordner neu, bevor nexmail ihn wieder abgeglichen
+    hat, meint die gemerkte UID eine andere Mail. Wer sie trotzdem löscht,
+    nimmt dem Betreiber endgültig etwas Fremdes.
+    """
+    konto, server = entwurfsordner
+    erste = entwuerfe.ablegen(db, konto, _entwurf("Erster Wurf"))
+    _neu_nummerieren(server, fremd_uid=erste)
+
+    entwuerfe.ablegen(db, konto, _entwurf("Zweiter Wurf"), ersetzt_uid=erste)
+
+    betreffs = [e["betreff"] for e in server.ordner["Drafts"]["nachrichten"].values()]
+    assert "Fremder Entwurf" in betreffs, "Eine fremde Mail wurde endgültig gelöscht."
+    assert erste not in server.geloescht
+
+
+def test_neue_uidvalidity_nach_dem_abgleich_ueber_die_route(klient, db, entwurfsordner):
+    """Das Fenster stand offen, der Takt hat den neu nummerierten Ordner schon geholt.
+
+    Dann kennt auch nexmails Datenbank die alte UID wieder, nur als andere
+    Mail. Was hier schützt, ist die UIDVALIDITY, die die Oberfläche mit der
+    UID bekam und wieder mitschickt; derselbe Weg wie im Browser.
+    """
+    konto, server = entwurfsordner
+    antwort = klient.post(
+        "/api/verfassen/entwurf", json={"konto_id": konto.id, "an": [], "betreff": "Erster Wurf"}
+    )
+    assert antwort.status_code == 200
+    erste, gueltigkeit = antwort.json()["uid"], antwort.json()["uidvalidity"]
+    assert gueltigkeit == 100
+    _neu_nummerieren(server, fremd_uid=erste)
+    ordner = db.scalars(
+        select(Ordner).where(Ordner.konto_id == konto.id, Ordner.rolle == "entwuerfe")
+    ).one()
+    abgleich.ordner_abgleichen(server, db, konto, ordner)
+    db.commit()
+
+    antwort = klient.post(
+        "/api/verfassen/entwurf",
+        json={
+            "konto_id": konto.id,
+            "an": [],
+            "betreff": "Zweiter Wurf",
+            "entwurf_uid": erste,
+            "entwurf_uidvalidity": gueltigkeit,
+        },
+    )
+    assert antwort.status_code == 200
+    assert antwort.json()["uidvalidity"] == 200
+    antwort = klient.delete(
+        f"/api/verfassen/entwurf/{erste}?konto_id={konto.id}&uidvalidity={gueltigkeit}"
+    )
+    assert antwort.status_code == 204
+
+    betreffs = [e["betreff"] for e in server.ordner["Drafts"]["nachrichten"].values()]
+    assert "Fremder Entwurf" in betreffs, "Eine fremde Mail wurde endgültig gelöscht."
+    assert erste not in server.geloescht
+
+
+def test_mit_passender_uidvalidity_wird_ersetzt(klient, db, entwurfsordner):
+    """Kontrollfall: Stimmt die UIDVALIDITY, räumt das Speichern weiter auf."""
+    konto, server = entwurfsordner
+    erste = klient.post(
+        "/api/verfassen/entwurf", json={"konto_id": konto.id, "an": [], "betreff": "Erster Wurf"}
+    ).json()
+    antwort = klient.post(
+        "/api/verfassen/entwurf",
+        json={
+            "konto_id": konto.id,
+            "an": [],
+            "betreff": "Zweiter Wurf",
+            "entwurf_uid": erste["uid"],
+            "entwurf_uidvalidity": erste["uidvalidity"],
+        },
+    )
+    assert antwort.status_code == 200
+    assert len(_im_ordner(db, konto)) == 1
+    assert erste["uid"] in server.geloescht
+
+
+def test_eine_unbekannte_uid_wird_nicht_geloescht(db, entwurfsordner):
+    """Nur was nexmail in diesem Ordner kennt, wirft es als alte Fassung weg."""
+    konto, server = entwurfsordner
+    entwuerfe.ablegen(db, konto, _entwurf("Erster Wurf"))
+    server.einwerfen("Drafts", 50, "Von anderswo", gelesen=True)
+
+    entwuerfe.wegwerfen(db, konto, 50)
+
+    assert 50 in server.ordner["Drafts"]["nachrichten"]

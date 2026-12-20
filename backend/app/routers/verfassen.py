@@ -64,6 +64,9 @@ class Vorlage(BaseModel):
     #: Nur beim Weiterschreiben gesetzt: die UID der Fassung, die dabei
     #: ersetzt wird. 0 heißt „das ist kein Entwurf".
     entwurf_uid: int = 0
+    #: Die UIDVALIDITY, unter der ``entwurf_uid`` gilt. Beim Speichern, Senden
+    #: und Verwerfen wieder mitgeben (``entwuerfe.Fassung``).
+    entwurf_uidvalidity: int = 0
     #: Die Signatur für dieses Postfach, schon bereinigt. Leer heißt: keine.
     signatur: str = ""
     #: Beim Weiterleiten als Anhang die Roh-.eml, beim Weiterschreiben eines
@@ -151,6 +154,7 @@ def vorlage(
             in_reply_to=zerlegt.in_reply_to,
             references=zerlegt.references,
             entwurf_uid=nachricht.uid,
+            entwurf_uidvalidity=nachricht.ordner.uidvalidity or 0,
             anlagen=_anlagen(zerlegt),
         )
 
@@ -288,6 +292,11 @@ class Sendewunsch(BaseModel):
     #: Die UID der Entwurfsfassung, die diese hier ersetzt bzw. die nach dem
     #: Senden weggeräumt werden soll. 0 heißt: Es gibt noch keine.
     entwurf_uid: int = 0
+    #: Die UIDVALIDITY, unter der die Oberfläche ``entwurf_uid`` bekam.
+    #: ⚠️ Stimmt sie nicht mehr, meint die UID eine andere Mail, und die
+    #: alte Fassung bleibt liegen statt Fremdes zu löschen. 0 heißt unbekannt
+    #: (ältere Oberfläche, iPhone-App); dann prüft nur der Server.
+    entwurf_uidvalidity: int = 0
     #: Frühestens ab wann gesendet wird, als ISO-Zeitpunkt in UTC vom Client.
     #: Leer heißt: sofort — dann verhält sich alles exakt wie bisher.
     senden_ab: datetime | None = None
@@ -437,7 +446,9 @@ def senden_(wunsch: Sendewunsch, person: AngemeldeterBenutzer, db: DbSession) ->
         # Entwurf, den niemand mehr pflegt.
         if wunsch.entwurf_uid:
             try:
-                entwurfsdienst.wegwerfen(db, konto, wunsch.entwurf_uid)
+                entwurfsdienst.wegwerfen(
+                    db, konto, wunsch.entwurf_uid, wunsch.entwurf_uidvalidity
+                )
             except Exception as fehler:  # noqa: BLE001
                 logger.warning("The draft could not be removed after scheduling: %s", fehler)
         return Sendeergebnis(id=zeile.id, stand=zeile.stand, senden_ab=zeile.senden_ab)
@@ -455,7 +466,7 @@ def senden_(wunsch: Sendewunsch, person: AngemeldeterBenutzer, db: DbSession) ->
     # Die Mail ist unterwegs, daran ändert eine gebliebene Fassung nichts.
     if wunsch.entwurf_uid:
         try:
-            entwurfsdienst.wegwerfen(db, konto, wunsch.entwurf_uid)
+            entwurfsdienst.wegwerfen(db, konto, wunsch.entwurf_uid, wunsch.entwurf_uidvalidity)
         except Exception as fehler:  # noqa: BLE001
             logger.warning("The draft could not be removed after sending: %s", fehler)
 
@@ -466,6 +477,8 @@ class Entwurfsergebnis(BaseModel):
     #: Die UID der abgelegten Fassung. Beim nächsten Speichern wieder mitgeben,
     #: sonst sammeln sich Fassungen im Entwurfsordner.
     uid: int
+    #: Die UIDVALIDITY, unter der ``uid`` gilt; mit ``uid`` wieder mitgeben.
+    uidvalidity: int = 0
 
 
 @router.post("/entwurf", response_model=Entwurfsergebnis)
@@ -490,15 +503,21 @@ def entwurf_ablegen(
     except aliasdienst.AliasFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
     try:
-        uid = entwurfsdienst.ablegen(db, konto, entwurf, wunsch.entwurf_uid or None)
+        fassung = entwurfsdienst.fassung_ablegen(
+            db, konto, entwurf, wunsch.entwurf_uid or None, wunsch.entwurf_uidvalidity
+        )
     except entwurfsdienst.EntwurfFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_409_CONFLICT) from fehler
-    return Entwurfsergebnis(uid=uid)
+    return Entwurfsergebnis(uid=fassung.uid, uidvalidity=fassung.uidvalidity)
 
 
 @router.delete("/entwurf/{uid}", status_code=status.HTTP_204_NO_CONTENT)
 def entwurf_wegwerfen(
-    uid: int, konto_id: str, person: AngemeldeterBenutzer, db: DbSession
+    uid: int,
+    konto_id: str,
+    person: AngemeldeterBenutzer,
+    db: DbSession,
+    uidvalidity: int = 0,
 ) -> None:
     """Einen Entwurf endgültig wegwerfen.
 
@@ -508,7 +527,7 @@ def entwurf_wegwerfen(
     """
     konto = _mein_konto(db, person, konto_id)
     try:
-        entwurfsdienst.wegwerfen(db, konto, uid)
+        entwurfsdienst.wegwerfen(db, konto, uid, uidvalidity)
     except entwurfsdienst.EntwurfFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_409_CONFLICT) from fehler
 
@@ -564,6 +583,8 @@ class Abbruchergebnis(BaseModel):
     entwurf_uid: int
     #: Das Postfach dazu — die UID allein reicht zum Aufräumen nicht.
     konto_id: str
+    #: Die UIDVALIDITY, unter der ``entwurf_uid`` gilt.
+    entwurf_uidvalidity: int = 0
 
 
 @router.post("/ausgang/{ausgang_id}/abbrechen", response_model=Abbruchergebnis)
@@ -588,7 +609,7 @@ def ausgang_abbrechen(
     # Zugriff auf das verwaiste ORM-Objekt würfe erst hier den Fehler.
     konto_id = zeile.konto_id
     try:
-        uid = senden.abbrechen(db, zeile)
+        fassung = senden.abbrechen(db, zeile)
     except senden.AbbruchKollision as fehler:
         # ⚠️ Der Stand hier oben ist nur eine Momentaufnahme: Der Versandfaden
         # läuft mit eigener Session und kann die Zeile zwischen Lesen und
@@ -600,7 +621,9 @@ def ausgang_abbrechen(
         # ⚠️ Ohne Entwurfsordner bleibt der Eintrag liegen. Ihn trotzdem zu
         # entfernen hieße, die Nachricht stillschweigend wegzuwerfen.
         raise MeldungHttp.aus(fehler, status.HTTP_409_CONFLICT) from fehler
-    return Abbruchergebnis(entwurf_uid=uid, konto_id=konto_id)
+    return Abbruchergebnis(
+        entwurf_uid=fassung.uid, entwurf_uidvalidity=fassung.uidvalidity, konto_id=konto_id
+    )
 
 
 class Nachlauf(BaseModel):
