@@ -537,6 +537,67 @@ def status_lesen(klient, pfad: str) -> dict[bytes, int] | None:
         return None
 
 
+#: Je Ordner (``Ordner.id``): der ``STATUS`` samt ``HIGHESTMODSEQ``, den der
+#: Server VOR dem letzten vollständigen Abgleich dieses Ordners meldete.
+#: Nur im Speicher; nach einem Neustart gleicht der erste Takt voll ab.
+_STAND_VOR_ABGLEICH: dict[int, dict[bytes, int]] = {}
+_stand_schloss = threading.Lock()
+
+#: Was ``STATUS`` dafür fragt; ``HIGHESTMODSEQ`` nur bei ``CONDSTORE``.
+STAND_FELDER = [*STATUS_FELDER, b"HIGHESTMODSEQ"]
+
+
+def stand_lesen(klient, pfad: str) -> dict[bytes, int] | None:
+    """``STATUS`` mit ``HIGHESTMODSEQ``. ``None`` ohne ``CONDSTORE`` oder wenn es nicht geht."""
+    try:
+        if not klient.has_capability("CONDSTORE"):
+            return None
+        roh = klient.folder_status(pfad, STAND_FELDER)
+    except imapdienst.imaplib.IMAP4.abort:
+        # Die Leitung ist hin: Das muss der Abgleich selbst merken, nicht
+        # ein stiller Vorab-Blick.
+        raise
+    except Exception as fehler:  # noqa: BLE001 - dann eben der volle Abgleich
+        logger.debug("STATUS with HIGHESTMODSEQ of %s failed: %s", pfad, fehler)
+        return None
+    try:
+        stand = {bytes(k): int(v) for k, v in roh.items()}
+    except (TypeError, ValueError):
+        return None
+    return stand if b"HIGHESTMODSEQ" in stand and b"UIDVALIDITY" in stand else None
+
+
+def unveraendert_seit_abgleich(ordner: Ordner, stand: dict[bytes, int] | None) -> bool:
+    """Ob der Server seit dem letzten vollständigen Abgleich dieses Ordners
+    nichts verändert hat, und hier dieselben Zahlen stehen (20.12.2026).
+
+    ⚠️ **``HIGHESTMODSEQ`` ist der Beweis, nicht die Zahlen.** Neue Post,
+    Gelöschtes und jedes geänderte Flag (auch von einem anderen Gerät) heben
+    ihn (RFC 7162). ``MESSAGES``, ``UIDNEXT`` und ``UNSEEN`` allein übersähen
+    ein Fähnchen, das das Telefon gesetzt hat; deshalb ohne ``CONDSTORE``
+    nie überspringen. Der Vergleichsstand ist der von VOR dem letzten
+    Abgleich: Was während des Abgleichs geschah, hebt den Wert darüber, und
+    die nächste Runde gleicht wieder ab.
+
+    ⚠️ **Und die Zahlen hier müssen passen.** Ging ein ``STORE`` schief,
+    nachdem die Datenbank schon „gelesen“ sagte, hat der Server nichts
+    geändert; der volle Abgleich zöge den Stand zurück, und das soll er
+    weiter tun.
+    """
+    if not stand or not ordner.uidvalidity:
+        return False
+    with _stand_schloss:
+        vorher = _STAND_VOR_ABGLEICH.get(ordner.id)
+    if vorher != stand:
+        return False
+    return not hat_sich_getan(ordner, stand)
+
+
+def _stand_merken(ordner_id: int, stand: dict[bytes, int]) -> None:
+    with _stand_schloss:
+        _STAND_VOR_ABGLEICH[ordner_id] = dict(stand)
+
+
 def hat_sich_getan(ordner: Ordner, status: dict[bytes, int] | None) -> bool:
     """Ob ein Ordner laut ``STATUS`` anders aussieht als hier (Issue #35).
 
@@ -1913,11 +1974,27 @@ def konto_abgleichen(
                     status = status_lesen(klient, pfad)
                     if not hat_sich_getan(eintrag, status):
                         continue
+                # ⚠️ **Der Takt überspringt einen Posteingang, an dem sich
+                # nichts getan hat** (20.12.2026), statt ihn alle zwei Minuten
+                # ganz zu lesen: ``SEARCH ALL`` nennt jede UID (bei 50.000
+                # Mails rund 300 kB), dazu die Flags der jüngsten 500. Nur
+                # mit ``CONDSTORE`` (``unveraendert_seit_abgleich``) und nur
+                # im schlichten Takt: Der Blick über alle Ordner, „Aktualisieren“
+                # und das Öffnen gleichen weiter voll ab.
+                stand = None
+                if nur_posteingang and not nur_geaenderte and eintrag.rolle == "posteingang":
+                    stand = stand_lesen(klient, pfad)
+                    if unveraendert_seit_abgleich(eintrag, stand):
+                        continue
                 ordner_seit = time.monotonic()
                 try:
                     ergebnis[pfad] = ordner_abgleichen(
                         klient, db, konto, eintrag, bis=bis, status=status
                     )
+                    # Auch nach einer unfertigen Runde: Dann fehlen hier
+                    # Zeilen, ``MESSAGES`` passt nicht, und die nächste gleicht ab.
+                    if stand is not None:
+                        _stand_merken(eintrag.id, stand)
                 except Exception as fehler:  # noqa: BLE001
                     # ⚠️ Ein Ordner, der klemmt, darf nicht den ganzen Abgleich
                     # abbrechen. Sonst hält ein einziger kaputter Ordner das

@@ -377,3 +377,144 @@ def test_das_anlegen_eines_postfachs_stoesst_den_ersten_abgleich_an(klient, db, 
 
     assert antwort.status_code == 201
     assert angestossen == [antwort.json()["id"]]
+
+
+# --- Der Takt überspringt einen unveränderten Posteingang (20.12.2026) ------ #
+
+
+class ModseqServer(StatusServer):
+    """Mit ``CONDSTORE``: Jede Änderung hebt ``HIGHESTMODSEQ``, wie bei Dovecot."""
+
+    def __init__(self, condstore=True):
+        super().__init__()
+        self.condstore = condstore
+        self.modseq = 1
+        self.befehle: list[str] = []
+
+    def has_capability(self, name):
+        return self.condstore and name == "CONDSTORE"
+
+    def aendern(self):
+        self.modseq += 1
+
+    def folder_status(self, pfad, felder):
+        self.befehle.append("STATUS")
+        stand = super().folder_status(pfad, felder)
+        if b"HIGHESTMODSEQ" in felder:
+            if not self.condstore:
+                from imapclient.exceptions import IMAPClientError
+
+                raise IMAPClientError("STATUS failed")
+            stand[b"HIGHESTMODSEQ"] = self.modseq
+        return stand
+
+    def select_folder(self, pfad, readonly=False):
+        self.befehle.append("SELECT")
+        return super().select_folder(pfad, readonly)
+
+
+@pytest.fixture
+def modseq(db, konto, monkeypatch):
+    monkeypatch.setattr(abgleich, "_STAND_VOR_ABGLEICH", {})
+    server = ModseqServer()
+    server.anlegen("INBOX")
+    server.einwerfen("INBOX", 1, "Eins")
+    monkeypatch.setattr(abgleich.imapdienst, "verbinden", lambda *a, **k: server)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    server.befehle.clear()
+    return server
+
+
+def _inbox_geoeffnet(server) -> int:
+    return server.befehle.count("SELECT")
+
+
+def test_ein_unveraenderter_posteingang_wird_im_takt_nicht_geoeffnet(db, konto, modseq):
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert modseq.befehle == ["STATUS", "STATUS"]
+
+
+def test_neue_post_wird_trotzdem_gleich_geholt(db, konto, modseq):
+    modseq.einwerfen("INBOX", 2, "Zwei")
+    modseq.aendern()
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert db.query(Nachricht).filter_by(betreff="Zwei").count() == 1
+
+
+def test_ein_faehnchen_vom_telefon_kommt_mit_der_naechsten_runde(db, konto, modseq):
+    """Weder ``MESSAGES`` noch ``UNSEEN`` ändern sich: Nur ``HIGHESTMODSEQ`` verrät es."""
+    modseq.ordner["INBOX"]["nachrichten"][1]["markiert"] = True
+    modseq.aendern()
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert db.query(Nachricht).filter_by(betreff="Eins").one().markiert is True
+
+
+def test_was_waehrend_des_abgleichs_geschah_kommt_in_der_runde_danach(db, konto, modseq, monkeypatch):
+    """Gemerkt wird der Stand von VOR dem Abgleich."""
+    modseq.aendern()
+    echt = modseq.search
+
+    def mittendrin(kriterien):
+        modseq.ordner["INBOX"]["nachrichten"][1]["markiert"] = True
+        modseq.aendern()
+        return echt(kriterien)
+
+    monkeypatch.setattr(modseq, "search", mittendrin)
+    monkeypatch.setattr(abgleich, "FLAGS_FENSTER", 0)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    monkeypatch.setattr(modseq, "search", echt)
+    monkeypatch.setattr(abgleich, "FLAGS_FENSTER", 500)
+    modseq.befehle.clear()
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert _inbox_geoeffnet(modseq) == 1
+    assert db.query(Nachricht).filter_by(betreff="Eins").one().markiert is True
+
+
+def test_ohne_condstore_gleicht_der_takt_jedes_mal_ab(db, konto, modseq):
+    modseq.condstore = False
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert _inbox_geoeffnet(modseq) == 2
+    assert "STATUS" not in modseq.befehle
+
+
+def test_eine_falsche_zahl_hier_gleicht_trotzdem_ab(db, konto, modseq):
+    """Der Server änderte nichts, aber hier steht etwas anderes (ein ``STORE`` ging schief)."""
+    zeile = db.query(Nachricht).filter_by(betreff="Eins").one()
+    zeile.gelesen = True
+    ordner = _ordner(db, konto, "INBOX")
+    ordner.ungelesen = 0
+    db.commit()
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert _inbox_geoeffnet(modseq) == 1
+    db.refresh(zeile)
+    assert zeile.gelesen is False
+
+
+def test_nach_einer_unfertigen_runde_gleicht_die_naechste_ab(db, konto, modseq, monkeypatch):
+    for uid in range(2, 6):
+        modseq.einwerfen("INBOX", uid, f"Mail {uid}")
+    modseq.aendern()
+    monkeypatch.setattr(abgleich, "BLOCK", 1)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True, bis=time.monotonic() - 1)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert _inbox_geoeffnet(modseq) == 2
+
+
+def test_ein_gescheiterter_abgleich_merkt_sich_nichts(db, konto, modseq, monkeypatch):
+    modseq.aendern()
+    echt = abgleich.ordner_abgleichen
+    monkeypatch.setattr(abgleich, "ordner_abgleichen", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("klemmt")))
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    monkeypatch.setattr(abgleich, "ordner_abgleichen", echt)
+    modseq.befehle.clear()
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert _inbox_geoeffnet(modseq) == 1
+
+
+def test_der_blick_ueber_alle_ordner_oeffnet_den_posteingang_immer(db, konto, modseq):
+    """Er kommt alle fünf Minuten und ist die Grenze für alles, was ``STATUS`` nicht sieht."""
+    abgleich.konto_abgleichen(db, konto, nur_geaenderte=True, bis=time.monotonic() + 30)
+    abgleich.konto_abgleichen(db, konto)
+    assert _inbox_geoeffnet(modseq) == 2

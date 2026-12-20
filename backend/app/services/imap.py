@@ -675,6 +675,11 @@ WIEDERHOLBAR = frozenset(
 )
 
 
+#: Was IMAPClient aus seinem Zwischenspeicher beantwortet (die Fähigkeiten
+#: kamen mit der Anmeldung): kein Befehl, also auch keine Probe.
+OHNE_LEITUNG = frozenset({"has_capability"})
+
+
 def warm_sekunden() -> int:
     """``NEXMAIL_IMAP_WARM_SEKUNDEN``: 0 heißt Verhalten wie bis 0.40.3."""
     from ..config import get_settings
@@ -845,6 +850,8 @@ class GelieheneVerbindung:
             self._leih_abwaehlen()
         if name in ("select_folder", "unselect_folder", "close_folder"):
             self._leih_gewaehlt = None
+        if name in OHNE_LEITUNG:
+            return self._leih_durch(name, args, kwargs)
         if self._leih_ungeprueft:
             self._leih_ungeprueft = False
             ergebnis = self._leih_erster_befehl(name, args, kwargs)
