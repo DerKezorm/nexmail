@@ -78,6 +78,7 @@ _VERWEISE: dict[str, tuple[str, ...]] = {
 }
 
 _HINWEIS_ERZWINGEN = "set NEXMAIL_KENNUNGEN_UMBAUEN=true for one start to rebuild them"
+_VARIABLE = "NEXMAIL_KENNUNGEN_UMBAUEN=true"
 
 
 class NichtUmbauen(Exception):
@@ -459,12 +460,13 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
     if dauer > BUDGET_SEKUNDEN and not erzwingen:
         logger.warning(
             "Rebuilding the tables for unique ids would take about %s minutes (%s rows, %s): longer than a start "
-            "should. nexmail starts with the tables as they are; to rebuild, %s and allow that start the time "
-            "(the health check waits up to ten minutes).",
+            "should. nexmail starts with the tables as they are. To rebuild them, set %s for one start and give it "
+            "the time: past ten minutes Docker shows it as unhealthy until it is done, so pause anything that "
+            "restarts unhealthy containers.",
             max(1, round(dauer / 60)),
             f"{zeilen:,}",
             _mb(groessen["belegt"]),
-            _HINWEIS_ERZWINGEN.replace("them", "the tables"),
+            _VARIABLE,
         )
         _zustand_schreiben(zustand)
         return []
@@ -498,9 +500,10 @@ def nachruesten(schon_gesichert: bool, sichern) -> list[str]:
         except sqlite3.Error as fehler:
             ausgelassen[name] = f"failed: {fehler}"
             logger.exception(
-                "Rebuilding table %s failed; it is unchanged. It is tried again with the next version, or %s.",
+                "Rebuilding table %s failed; it is unchanged. It is tried again with the next version, or set %s "
+                "for one start.",
                 name,
-                _HINWEIS_ERZWINGEN.replace("them", "it"),
+                _VARIABLE,
             )
         else:
             ausgelassen.pop(name, None)
