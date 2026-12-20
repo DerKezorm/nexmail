@@ -32,6 +32,9 @@ import { ordnerName } from '../lib/ordnername'
 interface Props {
   /** Steht die Anwendung dunkel? Nur durchgereicht — siehe `Lesebereich`. */
   dunkelmodus: boolean
+  /** Geladen, und kein Postfach ist angebunden: Die Liste zeigt den Weg zum Hinzufügen. */
+  ohnePostfach?: boolean
+  aufPostfachHinzufuegen?: () => void
   konten: Konto[]
   ordner: Ordner[]
   nachrichten: Nachricht[]
@@ -271,6 +274,8 @@ export function MailPage(p: Props) {
         alleGewaehlt={p.alleGewaehlt}
         aufAlleWaehlen={p.aufAlleWaehlen}
         aufOeffnen={ohneLesebereich ? p.aufOeffnen : undefined}
+        ohnePostfach={p.ohnePostfach}
+        aufPostfachHinzufuegen={p.aufPostfachHinzufuegen}
       />
     )
 

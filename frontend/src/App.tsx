@@ -2457,6 +2457,16 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
     return () => window.removeEventListener(ZU_NEXTIME, zu)
   }, [ansicht])
 
+  /* Aus dem Leerzustand der Liste (ohne Postfach): dasselbe Fenster wie die
+     (+)-Kachel unter Einstellungen › Postfächer, links bleibt die Mail. */
+  function postfachHinzufuegen() {
+    setReiter('mailboxes')
+    if (ansicht !== 'einstellungen') setEinstellungenVon(ansicht)
+    setAnsicht('einstellungen')
+    setWahlOffen(true)
+    setSchubladeOffen(false)
+  }
+
   function einstellungenOeffnen() {
     setReiter('profile')
     // ⚠️ Woher man kommt, bleibt links stehen (gemeldet am 23.11.2026: aus dem
@@ -2817,6 +2827,8 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
 
               <MailPage
                 dunkelmodus={modus === 'dark'}
+                ohnePostfach={stammGeladen && konten.length === 0}
+                aufPostfachHinzufuegen={postfachHinzufuegen}
                 konten={konten}
                 ordner={ordnerMitZaehlern}
                 nachrichten={nachrichten}

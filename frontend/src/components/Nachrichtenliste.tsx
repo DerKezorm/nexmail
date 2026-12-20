@@ -32,8 +32,8 @@ import type { WischAktion } from '../lib/wischen'
 import { wischSchwelle } from '../lib/wischen'
 import type { Konto, Nachricht, Postfachfarbe, Schlagwort } from '../daten/typen'
 import { Absenderbild } from './Absenderbild'
-import { EmptyState, Select } from '../ds'
-import { Check, Inbox } from 'lucide-react'
+import { Button, EmptyState, Select } from '../ds'
+import { Check, Inbox, Plus } from 'lucide-react'
 import { LANGDRUCK_MS, zeilenart, zuWeitGewandert } from '../lib/auswahl'
 
 const GRUPPEN: Datumsgruppe[] = ['heute', 'gestern', 'diese_woche', 'aelter']
@@ -108,6 +108,9 @@ interface Props {
    *  Lesebereich ausgeblendet ist — dann markiert ein Klick nur. Mit
    *  Lesebereich öffnet schon der Klick, und ein Doppelklick tut nichts. */
   aufOeffnen?: (id: string) => void
+  /** Noch kein Postfach angebunden: Der Leerzustand sagt es und führt zum Hinzufügen. */
+  ohnePostfach?: boolean
+  aufPostfachHinzufuegen?: () => void
   /** Die Bildadresse je Absender (Diskussion #4). Fehlt sie, steht kein
    *  Kreis vor der Zeile — so ist es unter Darstellung abgeschaltet. */
   bildQuelle?: (n: Nachricht) => string
@@ -146,6 +149,8 @@ export function Nachrichtenliste({
   alleGewaehlt = false,
   aufAlleWaehlen,
   aufOeffnen,
+  ohnePostfach = false,
+  aufPostfachHinzufuegen,
 }: Props) {
   /* Welche Stränge offen sind, samt ihrer Nachrichten.
      ⚠️ **Aufgeklappt bleibt aufgeklappt, bis man wieder klickt.** Ein Strang,
@@ -340,7 +345,24 @@ export function Nachrichtenliste({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {nachrichten.length === 0 ? (
+        {nachrichten.length === 0 && ohnePostfach ? (
+          /* ⚠️ **Ohne Postfach führt der Leerzustand zum Hinzufügen** (20.12.2026).
+             Bis dahin stand schmal nur eine leere Liste da und breit ein kleines
+             Abzeichen im Kopf. Wie nexnotes in einem leeren Ordner und nextasks
+             ohne Liste: Symbol, Titel, eine Zeile, ein Knopf. */
+          <EmptyState
+            icon={<Inbox />}
+            title={t('konto.kein_postfach')}
+            description={t('konto.kein_postfach_text')}
+            action={
+              aufPostfachHinzufuegen && (
+                <Button variant="primary" iconLeft={<Plus className="size-4" />} onClick={aufPostfachHinzufuegen}>
+                  {t('konto.hinzufuegen')}
+                </Button>
+              )
+            }
+          />
+        ) : nachrichten.length === 0 ? (
           <EmptyState icon={<Inbox />} title={t('liste.leer_titel')} description={t('liste.leer_text')} />
         ) : (
           GRUPPEN.map((g) => {
