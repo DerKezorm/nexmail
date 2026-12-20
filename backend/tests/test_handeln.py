@@ -728,3 +728,19 @@ def test_scheitert_ein_ordner_bricht_eine_verschwundene_mail_im_naechsten_nichts
 
     assert antwort.status_code == 502
     assert len(server.ordner["Junk"]["nachrichten"]) == 1
+
+
+def test_ordner_als_gelesen_uebergeht_eine_mail_die_beim_warten_verschwand(
+    klient, db, welt, weg_beim_warten
+):
+    server, _, posteingang = welt
+    zweite = _mail(db, "Zweite")
+    weg_beim_warten.append(zweite.id)
+
+    antwort = klient.post(f"/api/nachrichten/ordner/{posteingang.id}/gelesen")
+
+    assert antwort.status_code == 200, antwort.text
+    assert antwort.json()["bewegt"] == 2
+    assert [z for z in server.protokoll if z.startswith("STORE")] == ["STORE +['\\\\Seen'] [1, 3]"]
+    db.expire_all()
+    assert {n.betreff for n in db.query(Nachricht).filter_by(gelesen=True)} == {"Erste", "Dritte"}

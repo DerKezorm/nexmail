@@ -558,9 +558,13 @@ def ordner_als_gelesen(db: Session, konto: Konto, ordner: Ordner) -> int:
     if not offen:
         return 0
 
-    uids = [n.uid for n in offen]
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
+        # ⚠️ Was beim Warten auf das Schloss verschwand, bleibt draußen (B-002).
+        offen = abgleich.noch_vorhanden(db, offen)
+        if not offen:
+            return 0
+        uids = [n.uid for n in offen]
         klient = imapdienst.fuer_konto(db, konto)
         try:
             klient.select_folder(ordner.pfad, readonly=False)
