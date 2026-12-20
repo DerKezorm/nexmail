@@ -1465,10 +1465,14 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
      (20.12.2026, `lib/endgueltig.ts`). Gefragt wird wie beim Leeren, gelöscht
      über `/endgueltig`, ohne Rückgängig. Ein Weg für Entf, Kontextmenü,
      Kopfleiste, Wisch und Auswahlleiste. */
+  /* `losgehen` läuft erst, wenn wirklich gelöscht wird, also nach einem Ja.
+     ⚠️ Die Auswahlleiste (schmal) beendete den Auswahlmodus vorher, und nach
+     „Abbrechen“ auf „Endgültig löschen?“ war die Auswahl weg (20.12.2026). */
   const loeschen = useCallback(
-    async (ids: string[]) => {
+    async (ids: string[], losgehen?: () => void) => {
       if (ids.length === 0) return
       if (!endgueltigGemeint(ids, nachrichtenRef.current, ordner)) {
+        losgehen?.()
         await handeln(() => zug('loeschen', ids), t('rueck.geloescht'), ids)
         return
       }
@@ -1479,6 +1483,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
         gefaehrlich: true,
       })
       if (ja !== true) return
+      losgehen?.()
       await handeln(async () => {
         const ergebnis = await endgueltigLoeschen(ids)
         return { bewegt: ergebnis.bewegt, nicht_bewegt: ergebnis.nicht_bewegt, rueckweg: null }
@@ -2952,8 +2957,7 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
                     gelesenZiel={gelesenZiel(nachrichten.filter((n) => mehrfach.includes(n.id)))}
                     aufLoeschen={() => {
                       const ids = mehrfach
-                      setAuswahlmodus(false)
-                      void loeschen(ids)
+                      void loeschen(ids, () => setAuswahlmodus(false))
                     }}
                     aufArchivieren={() => {
                       const ids = mehrfach
