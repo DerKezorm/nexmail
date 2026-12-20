@@ -802,6 +802,13 @@ export interface Umzugsstand {
   fehlerGesamt: number
   abgeschnitten: boolean
   abgebrochen: boolean
+  /** Nur beim ZIP mit Ordnerbaum: Ordner im Baum, davon fertig, der laufende (Pfad im ZIP). Sonst 0 und leer. */
+  ordnerGesamt: number
+  ordnerFertig: number
+  ordnerJetzt: string
+  /** Neu angelegte Ordner und solche, die nicht angelegt oder befüllt werden konnten (Pfad unter dem Ziel). */
+  ordnerAngelegt: string[]
+  ordnerFehler: string[]
 }
 
 interface ApiUmzugsstand {
@@ -818,6 +825,11 @@ interface ApiUmzugsstand {
   fehler_gesamt: number
   abgeschnitten: boolean
   abgebrochen: boolean
+  ordner_gesamt?: number
+  ordner_fertig?: number
+  ordner_jetzt?: string
+  ordner_angelegt?: string[]
+  ordner_fehler?: string[]
 }
 
 function umzugsstand(s: ApiUmzugsstand): Umzugsstand {
@@ -835,6 +847,11 @@ function umzugsstand(s: ApiUmzugsstand): Umzugsstand {
     fehlerGesamt: s.fehler_gesamt,
     abgeschnitten: s.abgeschnitten,
     abgebrochen: s.abgebrochen,
+    ordnerGesamt: s.ordner_gesamt ?? 0,
+    ordnerFertig: s.ordner_fertig ?? 0,
+    ordnerJetzt: s.ordner_jetzt ?? '',
+    ordnerAngelegt: s.ordner_angelegt ?? [],
+    ordnerFehler: s.ordner_fehler ?? [],
   }
 }
 

@@ -113,7 +113,7 @@ function Einspielen({ ordner, onClose, onFertig }: Omit<Props, 'art'>) {
       open
       width={520}
       title={t('umzug.ein_titel', { ordner: ordner.name })}
-      description={stand ? undefined : t('umzug.ein_text')}
+      description={stand ? undefined : `${t('umzug.ein_text')} ${t('umzug.ein_text_zip')}`}
       onClose={onClose}
       footer={
         laeuft ? (
@@ -157,7 +157,7 @@ function Einspielen({ ordner, onClose, onFertig }: Omit<Props, 'art'>) {
             <input
               ref={feld}
               type="file"
-              accept=".mbox,.mbx,application/mbox"
+              accept=".mbox,.mbx,application/mbox,.zip,application/zip"
               className="sr-only"
               onChange={(e) => setDatei(e.target.files?.[0] ?? null)}
             />
@@ -195,6 +195,15 @@ function Einspielen({ ordner, onClose, onFertig }: Omit<Props, 'art'>) {
             <div className="text-[12px] text-fg-4">
               {t('umzug.ein_gelesen', { count: stand.gelesen })}
             </div>
+            {laeuft && stand.ordnerGesamt > 0 && stand.ordnerJetzt && (
+              <div className="truncate text-[12px] text-fg-3">
+                {t('umzug.ein_ordner_jetzt', {
+                  nr: Math.min(stand.ordnerFertig + 1, stand.ordnerGesamt),
+                  gesamt: stand.ordnerGesamt,
+                  pfad: stand.ordnerJetzt,
+                })}
+              </div>
+            )}
             {laeuft && <p className="text-[12px] text-fg-4">{t('umzug.ein_dauer')}</p>}
             {stand.abgebrochen && <Hinweis text={t('umzug.ein_abgebrochen')} />}
             {stand.abgeschnitten && (
@@ -229,6 +238,25 @@ function Einspielen({ ordner, onClose, onFertig }: Omit<Props, 'art'>) {
                 </ul>
               </div>
             )}
+          </div>
+        )}
+
+        {stand && stand.ordnerAngelegt.length > 0 && (
+          <Ordnerliste
+            titel={t('umzug.ein_ordner_angelegt', { count: stand.ordnerAngelegt.length })}
+            pfade={stand.ordnerAngelegt}
+          />
+        )}
+        {stand && stand.ordnerFehler.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <Hinweis text={t('umzug.ein_ordner_fehler', { count: stand.ordnerFehler.length })} />
+            <ul className="ml-6 list-disc text-[12px] text-fg-3">
+              {stand.ordnerFehler.slice(0, MAX_ORDNER_IN_LISTE).map((pfad) => (
+                <li key={pfad} className="truncate">
+                  {pfad}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 
@@ -323,6 +351,28 @@ function Herunterladen({ ordner, onClose }: Omit<Props, 'art' | 'onFertig'>) {
 }
 
 /* --- Kleinkram --------------------------------------------------------- */
+
+/** Wie viele Ordner die Liste am Ende höchstens einzeln nennt; der Rest wird gezählt, wie bei den Fehlern je Mail. */
+const MAX_ORDNER_IN_LISTE = 20
+
+function Ordnerliste({ titel, pfade }: { titel: string; pfade: string[] }) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-[12px] text-fg-2">{titel}</p>
+      <ul className="ml-6 list-disc text-[12px] text-fg-3">
+        {pfade.slice(0, MAX_ORDNER_IN_LISTE).map((pfad) => (
+          <li key={pfad} className="truncate">
+            {pfad}
+          </li>
+        ))}
+        {pfade.length > MAX_ORDNER_IN_LISTE && (
+          <li>{t('umzug.ein_fehler_mehr', { count: pfade.length - MAX_ORDNER_IN_LISTE })}</li>
+        )}
+      </ul>
+    </div>
+  )
+}
 
 function Hinweis({ text }: { text: string }) {
   return (
