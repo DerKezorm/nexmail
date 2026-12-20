@@ -40,8 +40,13 @@ test('Symbol und Farbe wählen, „Kein Symbol“ ist die Vorgabe', async ({ pag
   // Die Symbole heißen in der Sprache der Oberfläche; geschickt wird weiter der Schlüssel.
   await fenster.getByRole('button', { name: 'Aktentasche', exact: true }).click()
   await fenster.getByRole('button', { name: 'Türkis' }).click()
+  /* ⚠️ **Bis die abgefangene Antwort da ist.** Endet der Test, solange der Abfänger noch auf `route.fetch` wartet,
+     räumt `unrouteAll({ behavior: 'ignoreErrors' })` ihn weg, und das PUT geht doch zum Server: Gemessen am
+     20.12.2026 trug Test1 danach wirklich Aktentasche und Türkis, und der nächste Lauf scheiterte an „Kein Symbol". */
+  const beantwortet = page.waitForResponse((r) => r.request().method() === 'PUT' && /\/api\/konten\/[^/]+$/.test(r.url()))
   await fenster.getByRole('button', { name: 'Änderungen speichern' }).click()
+  await beantwortet
 
-  await expect.poll(() => gesendet.length).toBe(1)
+  expect(gesendet.length).toBe(1)
   expect(gesendet[0]).toMatchObject({ farbton: 'teal', symbol: 'briefcase' })
 })
