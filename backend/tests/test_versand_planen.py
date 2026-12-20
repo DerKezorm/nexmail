@@ -407,10 +407,10 @@ def test_ein_unerwarteter_fehler_laesst_die_uebrigen_nicht_liegen(db, postausgan
 
     echt = senden.versenden
 
-    def platzt(sitzung, zeile):
+    def platzt(sitzung, zeile, **wie):
         if zeile.id == erste.id:
             raise RuntimeError("Das Postfach gibt es nicht mehr.")
-        return echt(sitzung, zeile)
+        return echt(sitzung, zeile, **wie)
 
     monkeypatch.setattr(senden, "versenden", platzt)
 

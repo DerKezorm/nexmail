@@ -287,7 +287,7 @@ def test_die_notiz_kommt_beim_versandplan_an(klient, ohne_netz, monkeypatch):
     _erledigen(konto_id, "posteingang", _kopf(To="weg@example.com"))
 
     gerufen = []
-    monkeypatch.setattr(sendedienst, "versenden", lambda db, zeile: gerufen.append(zeile.id))
+    monkeypatch.setattr(sendedienst, "versenden", lambda db, zeile, **wie: gerufen.append(zeile.id))
     with SessionLocal() as db:
         sendedienst.faellige_geplante(db)
 
