@@ -30,6 +30,7 @@ import time
 from datetime import timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..models import Konto, Nachricht, Ordner, utcnow
@@ -147,8 +148,16 @@ def holen(db: Session, konto: Konto, kennungen: list[int], *, anstellen: bool = 
                     # übrigen nicht auf** (20.12.2026). Bis dahin endete die
                     # ganze Runde an ihr, auch wenn die Leitung heil war: Die
                     # Antwort des Servers ist da vollständig gelesen.
+                    #
+                    # ⚠️ **Ein Datenbankfehler ist kein Fehler der Mail**
+                    # („database is locked“, volle Platte): Er träfe jede
+                    # weitere genauso, und gemerkt wären sie alle bis zum
+                    # Neustart. Er geht hinaus wie in ``ordner_abgleichen``.
                     try:
                         abgleich.koerper_ablegen(db, nachricht, roh)
+                    except SQLAlchemyError:
+                        db.rollback()
+                        raise
                     except Exception as fehler:  # noqa: BLE001 - das Öffnen versucht es wieder
                         db.rollback()
                         _gescheitert.add(kennung)

@@ -213,6 +213,31 @@ def test_der_ordner_wird_nur_einmal_gewaehlt(db, konto, monkeypatch, an):
     assert server.geoeffnet == ["INBOX"]
 
 
+def test_ein_datenbankfehler_beendet_die_runde_und_merkt_keine_mail(db, konto, monkeypatch, an):
+    """„database is locked“ ist kein Fehler der Mail: Er träfe jede weitere genauso."""
+    from sqlalchemy.exc import OperationalError
+
+    server = _welt(db, konto, monkeypatch)
+    for uid in (1, 2, 3):
+        _einwerfen(server, "INBOX", uid, f"Mail {uid}", tage=uid)
+    abgleich.konto_abgleichen(db, konto)
+    for n in db.query(Nachricht).all():
+        n.koerper_geholt = None
+    db.commit()
+    versuche = []
+
+    def gesperrt(_db, _nachricht, _roh):
+        versuche.append(1)
+        raise OperationalError("UPDATE nachricht", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(abgleich, "koerper_ablegen", gesperrt)
+    monkeypatch.setattr(vorladen, "_gescheitert", set())
+    with pytest.raises(OperationalError):
+        vorladen.runde(db, konto)
+    assert versuche == [1]
+    assert vorladen._gescheitert == set()  # noqa: SLF001
+
+
 def test_eine_mail_die_sich_nicht_zerlegen_laesst_haelt_die_uebrigen_nicht_auf(
     db, konto, monkeypatch, an
 ):
