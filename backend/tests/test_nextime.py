@@ -446,6 +446,14 @@ def test_das_fenster_fragt_nur_sichtbare_kalender_und_nennt_sie(klient, verbunde
     assert [t["titel"] for t in gewaehlt.json()] == ["Versteckt"]
 
 
+def test_ein_fenster_ohne_zone_gilt_als_utc(klient, verbunden, fern):
+    """Wie das Fenster der eigenen Kalender: ohne Zone heisst UTC, kein 500."""
+    fern.termin(title="Sichtbar", calendar_id=1)
+    antwort = klient.get("/api/nextime/termine", params={"von": "2026-11-30", "bis": "2026-12-07T00:00"})
+    assert antwort.status_code == 200, antwort.text
+    assert (fern.parameter[-1]["start"], fern.parameter[-1]["end"]) == ("2026-11-30T00:00:00Z", "2026-12-07T00:00:00Z")
+
+
 def test_zeiten_kommen_richtig_an(klient, verbunden, fern):
     """EC-7: Uhrzeit in UTC; ganztägig mit dem LETZTEN Tag als Ende."""
     fern.termin(title="Besprechung", start="2026-12-01T14:00:00Z", end="2026-12-01T15:30:00Z")

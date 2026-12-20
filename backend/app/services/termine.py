@@ -159,6 +159,10 @@ class Sicht:
     aus_reihe: bool
 
 
+def _als_utc(wann: datetime) -> datetime:
+    return wann.replace(tzinfo=timezone.utc) if wann.tzinfo is None else wann
+
+
 def fenster(
     db: Session,
     benutzer: Benutzer,
@@ -172,6 +176,10 @@ def fenster(
     der Nachrichtenliste: Wer alles holt und dann aussiebt, zeigt bei einem
     vollen Kalender drei Termine und behauptet damit, mehr gebe es nicht.
     """
+    # ⚠️ **Ohne Zone heisst UTC** (20.12.2026), wie bei ``senden_ab``, nextimes Fenster und dem Merkpunkt der Liste.
+    # Die Oberflaeche schickt immer mit ``Z``; ``?von=2026-12-20`` von Hand oder aus einem Skript gab bis dahin 500
+    # (naive gegen aware verglichen), auch unter ``/api/app/1/calendar/events``.
+    von, bis = _als_utc(von), _als_utc(bis)
     if bis <= von:
         raise TerminFehler("fenster_verdreht")
     if bis - von > MAX_FENSTER:
@@ -608,6 +616,8 @@ def aendern(
     _schreibbar(kalender)
     if umfang not in UMFAENGE:
         raise TerminFehler("umfang_unbekannt")
+    # Ohne Zone heisst UTC wie beim Fenster; ``astimezone`` laese sie sonst in der Zone des Rechners.
+    vorkommen = _als_utc(vorkommen) if vorkommen is not None else None
 
     # ⚠️ Nur wenn die Erinnerung wirklich mitgeschickt wurde, wird der Alarm
     # im Original ersetzt — siehe ``_hinaus``.
@@ -810,6 +820,9 @@ def entfernen(
     _schreibbar(kalender)
     if umfang not in UMFAENGE:
         raise TerminFehler("umfang_unbekannt")
+    # Ohne Zone heisst UTC wie beim Fenster (20.12.2026): Bis dahin traf ein solches Vorkommen in einer anderen Zone
+    # des Rechners keines, und „nur diesen loeschen“ antwortete 204, ohne etwas zu loeschen.
+    vorkommen = _als_utc(vorkommen) if vorkommen is not None else None
 
     if termin.recurrence_id and umfang != "alle":
         reihe = db.scalar(

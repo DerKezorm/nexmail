@@ -671,3 +671,63 @@ def test_erst_ganz_zuletzt_utc(klient, welt, monkeypatch, db):
     zeiten = _montage_um(klient, welt)
     assert zeiten[0] == "09:00" and zeiten[-1] == "08:00"
     assert db.query(Termin).one().zeitzone == "UTC"
+
+
+# --- Zeiten ohne Zone (20.12.2026) ------------------------------------------ #
+
+
+@pytest.mark.parametrize(
+    ("von", "bis"),
+    [("2026-09-14", "2026-09-16"), ("2026-09-14T00:00", "2026-09-16T00:00"), ("2026-09-14T00:00:00", "2026-09-16")],
+)
+def test_ein_fenster_ohne_zone_gilt_als_utc(klient, welt, von, bis):
+    """Wie die Nachbarwege (``senden_ab``, nextimes Fenster, der Merkpunkt der Liste): ohne Zone heisst UTC. Bis
+    20.12.2026 gab das 500, sobald ein Termin im Bestand lag (naive gegen aware verglichen)."""
+    _anlegen(klient, welt, "Einzeln", tag=15, stunde=9)
+    _anlegen(klient, welt, "Reihe", tag=7, stunde=8, rrule="FREQ=WEEKLY;BYDAY=MO")
+    ohne = klient.get("/api/kalender/termine", params={"von": von, "bis": bis})
+    assert ohne.status_code == 200, ohne.text
+    mit = _fenster(klient, von=14, bis=16)
+    assert [(t["titel"], t["beginn"]) for t in ohne.json()] == [(t["titel"], t["beginn"]) for t in mit]
+    assert {t["titel"] for t in mit} == {"Einzeln", "Reihe"}
+
+
+def test_ein_fenster_mit_versatz_bleibt_wie_es_war(klient, welt):
+    """Gegenfall: ein Versatz gilt weiter, wie er kommt (13:00 in Berlin ist 11:00 UTC, nach dem Termin um 09:00 UTC)."""
+    _anlegen(klient, welt, "Einzeln", tag=15, stunde=9)
+    antwort = klient.get("/api/kalender/termine", params={"von": "2026-09-15T13:00+02:00", "bis": "2026-09-16T00:00+02:00"})
+    assert antwort.status_code == 200, antwort.text
+    assert antwort.json() == []
+
+
+@pytest.fixture
+def berliner_rechner(monkeypatch):
+    """Ein Rechner, dessen eigene Zone nicht UTC ist (im Container ist sie es meist; der Fehler sah dort harmlos aus)."""
+    import time
+
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_nur_diesen_loeschen_mit_einem_vorkommen_ohne_zone(klient, welt, berliner_rechner):
+    reihe = _anlegen(klient, welt, "Reihe", tag=14, stunde=9, rrule="FREQ=WEEKLY;BYDAY=MO")
+    weg = klient.delete(
+        f"/api/kalender/termine/{reihe['id']}", params={"umfang": "dieser", "vorkommen": "2026-09-21T09:00"}
+    )
+    assert weg.status_code == 204, weg.text
+    assert [t["beginn"][:10] for t in _fenster(klient)] == ["2026-09-14", "2026-09-28"]
+
+
+def test_nur_diesen_aendern_mit_einem_vorkommen_ohne_zone(klient, welt, berliner_rechner):
+    reihe = _anlegen(klient, welt, "Reihe", tag=14, stunde=9, rrule="FREQ=WEEKLY;BYDAY=MO")
+    anders = klient.patch(
+        f"/api/kalender/termine/{reihe['id']}",
+        json={"titel": "Anders", "umfang": "dieser", "vorkommen": "2026-09-21T09:00"},
+    )
+    assert anders.status_code == 200, anders.text
+    assert [(t["beginn"], t["titel"]) for t in _fenster(klient)] == [
+        ("2026-09-14T09:00:00Z", "Reihe"), ("2026-09-21T09:00:00Z", "Anders"), ("2026-09-28T09:00:00Z", "Reihe"),
+    ]
