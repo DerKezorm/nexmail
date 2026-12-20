@@ -195,6 +195,17 @@ SAETZE: dict[str, dict[str, str]] = {
         "account password with exactly this message. Create one at {wo} and "
         "enter it here.",
     },
+    # Seit 20.12.2026: Absagen am Postausgang für Postfächer mit Zustimmung.
+    "anmeldung_oauth_abgewiesen": {
+        "de": "Der Anbieter hat die Anmeldung zum Senden abgelehnt. Erlaube beim Anbieter das Senden über SMTP "
+        "für dieses Konto, oder verbinde das Postfach unter Mein Konto › Sicherheit neu.",
+        "en": "The provider refused the sign-in for sending. Allow sending over SMTP for this account at the "
+        "provider, or reconnect the mailbox under My account › Security.",
+    },
+    "oauth_nicht_angeboten": {
+        "de": "Dieser Server bietet keine Anmeldung mit OAuth an. Stimmen Server und Port für den Postausgang?",
+        "en": "This server does not offer signing in with OAuth. Are the server and port for outgoing mail right?",
+    },
     "ordnerliste_unlesbar": {
         "de": "Die Ordnerliste ließ sich nicht lesen.",
         "en": "The folder list could not be read.",
@@ -401,15 +412,20 @@ def smtp_pruefen(
     except Exception as fehler:  # noqa: BLE001
         raise _deuten(fehler, server, port) from fehler
 
+    from .senden import Xoauth2NichtAngeboten, _xoauth2_anmelden
+
     try:
         if token:
-            from .senden import _xoauth2_anmelden
-
             _xoauth2_anmelden(verbindung, benutzer, token)
         else:
             verbindung.login(benutzer, passwort)
     except smtplib.SMTPAuthenticationError as fehler:
+        # Mit Zustimmung hilft kein Passwort: eigener Satz (seit 20.12.2026).
+        if token:
+            raise Verbindungsfehler(Fehlerart.ANMELDUNG, "anmeldung_oauth_abgewiesen") from fehler
         raise _anmeldefehler(app_passwort_wo) from fehler
+    except Xoauth2NichtAngeboten as fehler:
+        raise Verbindungsfehler(Fehlerart.ANMELDUNG, "oauth_nicht_angeboten", str(fehler)) from fehler
     except Exception as fehler:  # noqa: BLE001
         raise _deuten(fehler, server, port) from fehler
     finally:

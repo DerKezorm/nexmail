@@ -146,6 +146,7 @@ class StrengerSmtp:
         bietet_xoauth2: bool = True,
         sofort_absage: bool = False,
         auth_mit_503: bool = False,
+        absage: str = "5.7.3 Authentication unsuccessful",
     ) -> None:
         self.sicherheit = sicherheit
         self.benutzer = benutzer
@@ -154,6 +155,7 @@ class StrengerSmtp:
         self.bietet_xoauth2 = bietet_xoauth2
         self.sofort_absage = sofort_absage
         self.auth_mit_503 = auth_mit_503
+        self.absage = absage
         self.kontext = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.kontext.load_cert_chain(str(zertifikat[0]), str(zertifikat[1]))
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -276,7 +278,7 @@ class StrengerSmtp:
                         self.angemeldet[nummer] = True
                         antworten(235, "2.7.0 Authentication successful", befehl=anzeige)
                     elif self.sofort_absage:
-                        antworten(535, "5.7.3 Authentication unsuccessful", befehl=anzeige)
+                        antworten(535, self.absage, befehl=anzeige)
                     else:
                         fehlerangabe = base64.b64encode(
                             json.dumps({"status": "401", "schemes": "bearer"}).encode()
@@ -286,14 +288,14 @@ class StrengerSmtp:
                         if leer:
                             antworten(501, "5.5.2 Expected an empty line", befehl="(Antwort auf 334)")
                         else:
-                            antworten(535, "5.7.3 Authentication unsuccessful", befehl="(leere Zeile)")
+                            antworten(535, self.absage, befehl="(leere Zeile)")
                 elif verfahren == "PLAIN":
                     angabe = base64.b64decode(teile[2]) if len(teile) > 2 else b""
                     if angabe == f"\0{self.benutzer}\0{self.passwort}".encode():
                         self.angemeldet[nummer] = True
                         antworten(235, "2.7.0 Authentication successful", befehl=anzeige)
                     else:
-                        antworten(535, "5.7.3 Authentication unsuccessful", befehl=anzeige)
+                        antworten(535, self.absage, befehl=anzeige)
                 else:
                     antworten(504, "5.7.4 Unrecognized authentication type", befehl=anzeige)
             elif wort == "MAIL":
@@ -600,3 +602,103 @@ def test_eine_eigene_zertifizierungsstelle_ueber_ssl_cert_file(
     finally:
         server.schliessen()
     assert server.fehler == []
+
+
+# --- Was der Benutzer bei einer Absage liest -------------------------------- #
+#
+# ⚠️ Bis 20.12.2026 stand eine abgewiesene Anmeldung roh als ``(535, b'…')`` im
+# Postausgang, und ein Postfach mit Zustimmung las im Verbindungstest „user
+# name or password was rejected“, obwohl es gar kein Passwort hat.
+
+ABSAGE_MIT_ADRESSE = "5.7.3 Authentication unsuccessful for kim.beispiel@example.org"
+
+
+def _ausgang_fehler(zeile) -> tuple[str, str, dict[str, str]]:
+    return senden.fehler_lesen(zeile.letzter_fehler)
+
+
+def test_senden_mit_abgelehnter_zustimmung_sagt_was_zu_tun_ist(
+    db, konto, anbieter, strenger, imap_ablage, caplog  # noqa: F811
+):
+    from app.services.protokoll import adresse_kuerzen
+
+    server = strenger(benutzer=konto.smtp_benutzer, token=ANDERES_TOKEN, absage=ABSAGE_MIT_ADRESSE)
+    _mit_zustimmung(db, konto, "microsoft", server, "starttls")
+
+    zeile = senden.einreihen(db, konto, _entwurf())
+    with pytest.raises(senden.SendeFehler):
+        senden.versenden(db, zeile)
+
+    db.refresh(zeile)
+    text, art, werte = _ausgang_fehler(zeile)
+    assert art == "anmeldung_oauth_abgewiesen"
+    assert werte == {}
+    assert text == imapdienst.satz("anmeldung_oauth_abgewiesen", "en")
+    # Die Antwort des Servers steht nicht im Postausgang, gekürzt im Protokoll.
+    assert "535" not in zeile.letzter_fehler and "example.org" not in zeile.letzter_fehler
+    protokoll = "\n".join(z.getMessage() for z in caplog.records)
+    assert "kim.beispiel@example.org" not in protokoll
+    assert adresse_kuerzen("kim.beispiel@example.org") in protokoll
+    assert zeile.stand == "wartet"
+
+
+def test_senden_mit_abgewiesenem_passwort_nennt_das_passwort(db, konto, strenger, imap_ablage):  # noqa: F811
+    server = strenger(benutzer=konto.smtp_benutzer, passwort="ein-anderes")
+    konto.smtp_server = "127.0.0.1"
+    konto.smtp_port = server.port
+    db.commit()
+
+    zeile = senden.einreihen(db, konto, _entwurf())
+    with pytest.raises(senden.SendeFehler):
+        senden.versenden(db, zeile)
+
+    db.refresh(zeile)
+    text, art, _ = _ausgang_fehler(zeile)
+    assert art == "anmeldung_abgewiesen"
+    assert text == imapdienst.satz("anmeldung_abgewiesen", "en")
+    assert zeile.stand == "wartet"
+
+
+def test_senden_an_einen_server_ohne_xoauth2(db, konto, anbieter, strenger, imap_ablage):  # noqa: F811
+    server = strenger(benutzer=konto.smtp_benutzer, bietet_xoauth2=False)
+    _mit_zustimmung(db, konto, "google", server, "starttls")
+
+    zeile = senden.einreihen(db, konto, _entwurf())
+    with pytest.raises(senden.SendeFehler):
+        senden.versenden(db, zeile)
+
+    db.refresh(zeile)
+    text, art, _ = _ausgang_fehler(zeile)
+    assert art == "oauth_nicht_angeboten"
+    assert text == imapdienst.satz("oauth_nicht_angeboten", "en")
+    _kein_auth(server)
+
+
+@pytest.mark.parametrize(
+    ("optionen", "token", "passwort", "kennung"),
+    [
+        ({"token": ANDERES_TOKEN}, TOKEN, "", "anmeldung_oauth_abgewiesen"),
+        ({"bietet_xoauth2": False}, TOKEN, "", "oauth_nicht_angeboten"),
+        ({"passwort": "richtig"}, "", "falsch", "anmeldung_abgewiesen"),
+    ],
+)
+def test_der_verbindungstest_nennt_den_weg_der_anmeldung(strenger, optionen, token, passwort, kennung):
+    server = strenger(benutzer="kim@example.org", absage=ABSAGE_MIT_ADRESSE, **optionen)
+
+    with pytest.raises(imapdienst.Verbindungsfehler) as fehler:
+        imapdienst.smtp_pruefen("127.0.0.1", server.port, "starttls", "kim@example.org", passwort, token=token)
+
+    assert fehler.value.kennung == kennung
+    assert fehler.value.art == imapdienst.Fehlerart.ANMELDUNG
+    assert "example.org" not in fehler.value.text
+
+
+@pytest.mark.parametrize("art", ["anmeldung_abgewiesen", "anmeldung_oauth_abgewiesen", "oauth_nicht_angeboten"])
+def test_jede_art_der_anmeldung_hat_ihren_satz_in_der_oberflaeche(art):
+    """Die Oberfläche setzt ``ausgang.fehler_<art>`` zusammen; fehlt der
+    Schlüssel, stünde dort nur der englische Satz des Servers."""
+    ordner = Path(__file__).resolve().parents[2] / "frontend" / "src" / "i18n"
+    for sprache in ("de", "en"):
+        katalog = json.loads((ordner / f"{sprache}.json").read_text(encoding="utf-8"))
+        assert katalog["ausgang"].get(f"fehler_{art}"), (sprache, art)
+    assert art in imapdienst.SAETZE

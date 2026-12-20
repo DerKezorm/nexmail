@@ -166,7 +166,22 @@ def _abgelehnte(empfaenger: dict) -> str:
     return "; ".join(teile)
 
 
-def _ablehnung(fehler: Exception) -> tuple[str, dict[str, str], bool] | None:
+class Xoauth2NichtAngeboten(smtplib.SMTPNotSupportedError):
+    """Der Server nennt nach dem EHLO kein ``AUTH XOAUTH2``."""
+
+
+#: Etwas, das wie eine Mailadresse aussieht, in einer Antwort des Servers.
+_ADRESSE_IN_ANTWORT = re.compile(r"[^\s<>()\[\]'\"]+@[^\s<>()\[\]'\"]+")
+
+
+def _antwort_fuers_protokoll(code: int, antwort: bytes | str) -> str:
+    """Code und Antwort des Servers, jede Adresse darin gekürzt."""
+    from .protokoll import adresse_kuerzen
+
+    return _ADRESSE_IN_ANTWORT.sub(lambda t: adresse_kuerzen(t.group(0)), _antwort_text(code, antwort))
+
+
+def _ablehnung(fehler: Exception, oauth: bool = False) -> tuple[str, dict[str, str], bool] | None:
     """Art, Werte und ob es endgültig ist, für eine Ablehnung des Mailservers.
 
     ⚠️ **5xx ist endgültig, 4xx vorübergehend** (RFC 5321, 4.2.1). Bis
@@ -174,9 +189,12 @@ def _ablehnung(fehler: Exception) -> tuple[str, dict[str, str], bool] | None:
     bei jedem Start und jedem Klick wieder versucht, bis die fünf Versuche
     verbraucht waren; an der Antwort ändert das nichts.
 
-    ⚠️ **Eine abgelehnte Anmeldung (535) zählt hier nicht.** Sie behebt der
-    Betreiber mit einem neuen Passwort, und danach soll die liegen gebliebene
-    Post von selbst hinausgehen; sie geht wie bisher über ``anmeldewache``.
+    ⚠️ **Eine abgelehnte Anmeldung (535) ist nie endgültig.** Sie behebt der
+    Betreiber mit einem neuen Passwort oder einer neuen Zustimmung, und danach
+    soll die liegen gebliebene Post hinausgehen. Bis 20.12.2026 stand sie roh
+    als ``(535, b'…')`` im Postausgang; jetzt mit einer Art, die sagt, was zu
+    tun ist, je nach Weg (Passwort oder Zustimmung). Die Antwort des Servers
+    steht nicht im Satz (sie kann Adressen tragen), nur gekürzt im Protokoll.
     """
     if isinstance(fehler, smtplib.SMTPRecipientsRefused):
         empfaenger = fehler.recipients or {}
@@ -184,7 +202,9 @@ def _ablehnung(fehler: Exception) -> tuple[str, dict[str, str], bool] | None:
         art = "empfaenger_abgelehnt" if endgueltig else "empfaenger_voruebergehend"
         return art, {"empfaenger": _abgelehnte(empfaenger)}, endgueltig
     if isinstance(fehler, smtplib.SMTPAuthenticationError):
-        return None
+        return ("anmeldung_oauth_abgewiesen" if oauth else "anmeldung_abgewiesen"), {}, False
+    if isinstance(fehler, Xoauth2NichtAngeboten):
+        return "oauth_nicht_angeboten", {}, False
     if isinstance(fehler, (smtplib.SMTPSenderRefused, smtplib.SMTPDataError)):
         code = int(fehler.smtp_code or 0)
         endgueltig = 500 <= code < 600
@@ -195,8 +215,9 @@ def _ablehnung(fehler: Exception) -> tuple[str, dict[str, str], bool] | None:
 
 def _ablehnung_ablegen(art: str, werte: dict[str, str]) -> str:
     """Was in ``letzter_fehler`` steht: Art, Werte und der Text für alle,
-    die keine Art kennen."""
-    text = werte.get("empfaenger") or werte.get("antwort") or art
+    die keine Art kennen (bei der Anmeldung der Satz des Servers,
+    ``imap.SAETZE``, in der Sprache der Anfrage, ohne Anfrage englisch)."""
+    text = werte.get("empfaenger") or werte.get("antwort") or imapdienst.satz(art, **werte)
     return json.dumps({"art": art, "werte": werte, "text": text}, ensure_ascii=False)
 
 
@@ -383,7 +404,7 @@ def versenden(db: Session, zeile: Ausgang) -> None:
             from . import anmeldewache
 
             anmeldewache.fehler_melden(db, konto, fehler, anmeldewache.SMTP)
-        ablehnung = _ablehnung(fehler)
+        ablehnung = _ablehnung(fehler, oauth=bool(konto.oauth_zugang_id))
         endgueltig = ablehnung is not None and ablehnung[2]
         zeile.stand = "gescheitert" if endgueltig or zeile.versuche >= MAX_VERSUCHE else "wartet"
         zeile.letzter_fehler = (
@@ -400,7 +421,14 @@ def versenden(db: Session, zeile: Ausgang) -> None:
             ]
             zeile.senden_ab = utcnow() + timedelta(minutes=minuten)
         db.commit()
-        logger.warning("Sending failed (attempt %s): %s", zeile.versuche, fehler)
+        if isinstance(fehler, smtplib.SMTPAuthenticationError):
+            logger.warning(
+                "Sending failed (attempt %s): the mail server refused the sign-in: %s",
+                zeile.versuche,
+                _antwort_fuers_protokoll(fehler.smtp_code, fehler.smtp_error),
+            )
+        else:
+            logger.warning("Sending failed (attempt %s): %s", zeile.versuche, fehler)
         raise SendeFehler(str(fehler)) from fehler
 
     # Ab hier ist die Mail draußen. Alles Weitere darf sie nicht mehr
@@ -502,7 +530,7 @@ def _xoauth2_anmelden(verbindung, benutzer: str, token: str) -> None:
     if "XOAUTH2" not in angeboten:
         # Kein Versuch ins Blaue: Das Token ginge an einen Server, der es gar
         # nicht erwartet, und die Absage sähe aus wie ein falsches Passwort.
-        raise smtplib.SMTPNotSupportedError("The mail server does not offer AUTH XOAUTH2.")
+        raise Xoauth2NichtAngeboten("The mail server does not offer AUTH XOAUTH2.")
 
     roh = base64.b64encode(xoauth2(benutzer, token).encode("utf-8")).decode("ascii")
     code, antwort = verbindung.docmd("AUTH", f"XOAUTH2 {roh}")
