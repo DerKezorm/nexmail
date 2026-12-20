@@ -33,8 +33,33 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
+def kennung_ist_eine_zahl(tabelle) -> bool:
+    """Ein Primaerschluessel aus genau einer ganzzahligen Spalte, also SQLites ``rowid``."""
+    spalten = list(tabelle.primary_key.columns)
+    return len(spalten) == 1 and isinstance(spalten[0].type, Integer)
+
+
 class Base(DeclarativeBase):
-    pass
+    """⚠️ **Jede ganzzahlige Kennung mit ``AUTOINCREMENT``, also nie zweimal** (20.12.2026).
+
+    Ohne das vergibt SQLite nach dem Loeschen der hoechsten Zeile deren Kennung
+    an die naechste neue. Im Alltag: Auf dem Telefon wird die juengste Mail
+    geloescht, der Abgleich nimmt ihre Zeile weg, die naechste neue Mail traegt
+    ihre Kennung. Ein Reiter mit veralteter Liste, die iPhone-App mit ihrem
+    Stand, ein Dashboard oder ein MCP-Programm trifft dann ueber die alte
+    Kennung die neue Mail. Dasselbe fuer Ordner, Aufgaben, Kontakte und alles,
+    worauf eine andere Zeile ohne ``ON DELETE`` zeigt.
+
+    Gesetzt wird es hier fuer jede Tabelle, nicht je Tabelle: Eine neue kann es
+    so nicht vergessen. Bestehende Datenbanken baut ``db._kennungen_nachruesten``
+    einmal um. ``tests/test_kennungen.py`` prueft das Ergebnis in SQLite selbst.
+    """
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        tabelle = cls.__dict__.get("__table__")
+        if tabelle is not None and kennung_ist_eine_zahl(tabelle):
+            tabelle.dialect_kwargs["sqlite_autoincrement"] = True
 
 
 def utcnow() -> datetime:
