@@ -2303,6 +2303,7 @@
   "verwaltung": {
     "eigenes_netz": "Server im eigenen Netz",
     "eigenes_netz_hinweis": "Ab Werk aus. Einschalten, wenn Nextcloud, Radicale oder Baïkal im selben Netz oder im VPN stehen. Gilt für Kalender, Adressbücher, abonnierte Kalender und Webhooks. Mit der Freigabe kann jeder Benutzer dieser Installation nexmail eine Adresse in deinem Netz ansprechen lassen. Bilder in fremden Mails bleiben gesperrt.",
+    "keine_oeffentliche_adresse": "Es ist keine öffentliche Adresse eingetragen (Server › Anmeldung). Ohne sie trägt keine Mail einen Link: Einladungen und Links für ein neues Passwort stehen nur hier zum Weitergeben, und eine geänderte Adresse für Kontosachen gilt ohne Bestätigung.",
     "kein_postausgang": "Ohne Systempostausgang geht keine Mail hinaus. Einladen geht trotzdem: Der Link steht danach zum Weitergeben da, ebenso ein Link für ein neues Passwort.",
     "ki": "KI-Dienste für alle Benutzer",
     "ki_fremde_post": "Eingegangene Mails für alle Benutzer",

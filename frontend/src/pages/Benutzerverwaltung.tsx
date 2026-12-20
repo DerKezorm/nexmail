@@ -189,6 +189,10 @@ export function Benutzerverwaltung({ ich, ichNeuLaden }: { ich?: Ich | null; ich
       <Card id="accounts" icon={Users} title={t(ACCOUNT_LIST.title)} subtitle={t(ACCOUNT_LIST.subtitle, { count: accountCount(konten) })} testId="kontenliste">
         {/* nexmails Hinweis ohne Postausgang bleibt (aus post), jetzt in der Karte. */}
         {!bestand.postausgang_da && <Notice tone="warn">{t('verwaltung.kein_postausgang')}</Notice>}
+        {/* ⚠️ **Der Postausgang allein reicht nicht** (20.12.2026): Ohne öffentliche Adresse kann keine Mail einen Link
+            tragen (`kontenpost.mail_moeglich`), und eine geänderte Adresse für Kontosachen galt ohne Bestätigung, ohne
+            dass es irgendwo stand. */}
+        {bestand.postausgang_da && !bestand.adresse_da && <Notice tone="warn">{t('verwaltung.keine_oeffentliche_adresse')}</Notice>}
         <div>
           <AccountButton name="account.invite" testId="einladen" onClick={() => setEinladen(true)} />
         </div>

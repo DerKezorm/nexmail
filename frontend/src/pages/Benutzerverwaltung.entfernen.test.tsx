@@ -44,13 +44,15 @@ const ZEILE = {
 
 let box: HTMLDivElement
 let root: Root
+let lage = { postausgang_da: true, adresse_da: true }
 beforeEach(() => {
+  lage = { postausgang_da: true, adresse_da: true }
   box = document.createElement('div')
   document.body.appendChild(box)
   root = createRoot(box)
   holen.mockReset()
   holen.mockImplementation((pfad: string) => {
-    if (pfad === '/api/benutzer') return Promise.resolve({ benutzer: [ZEILE], einladungen: [], postausgang_da: true, adresse_da: true })
+    if (pfad === '/api/benutzer') return Promise.resolve({ benutzer: [ZEILE], einladungen: [], ...lage })
     if (pfad.endsWith('/umfang')) return Promise.resolve({ postfaecher: 1, nachrichten: 12, kontakte: 0, regeln: 0, signaturen: 0 })
     return Promise.reject(new Error(pfad))
   })
@@ -81,5 +83,23 @@ describe('Konto löschen', () => {
     const text = document.body.textContent ?? ''
     expect(text).toContain('verwaltung.entfernen_zahlen')
     expect(text).toContain('account.askRemoveDays:30')
+  })
+})
+
+/** Postausgang da, öffentliche Adresse nicht (20.12.2026): Keine Mail trug einen Link, und eine geänderte Adresse für
+ * Kontosachen galt ohne Bestätigung; die Seite sagte es nicht. */
+describe('Hinweise zur Post', () => {
+  it.each([
+    [{ postausgang_da: true, adresse_da: false }, ['verwaltung.keine_oeffentliche_adresse']],
+    [{ postausgang_da: false, adresse_da: false }, ['verwaltung.kein_postausgang']],
+    [{ postausgang_da: true, adresse_da: true }, []],
+  ])('%o zeigt %o', async (stand, erwartet) => {
+    lage = stand
+    act(() => root.render(<Benutzerverwaltung ich={null} />))
+    await warten()
+    const text = document.body.textContent ?? ''
+    for (const schluessel of ['verwaltung.keine_oeffentliche_adresse', 'verwaltung.kein_postausgang']) {
+      expect(text.includes(schluessel), schluessel).toBe(erwartet.includes(schluessel))
+    }
   })
 })

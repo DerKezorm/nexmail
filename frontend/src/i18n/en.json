@@ -2303,6 +2303,7 @@
   "verwaltung": {
     "eigenes_netz": "Servers on the local network",
     "eigenes_netz_hinweis": "Off by default. Turn it on if Nextcloud, Radicale or Baïkal run on the same network or VPN. Applies to calendars, address books, subscribed calendars and webhooks. Once allowed, every user of this installation can make nexmail contact an address on your network. Images in mail from others stay blocked.",
+    "keine_oeffentliche_adresse": "No public address is set (Server › Sign-in). Without it no mail can carry a link: invitations and links for a new password are only shown here to pass on, and a changed address for account matters counts without confirmation.",
     "kein_postausgang": "Without a system outbox no mail goes out. You can still invite: the link is shown to pass on, and so is a link for a new password.",
     "ki": "AI services for all users",
     "ki_fremde_post": "Received mail for all users",
