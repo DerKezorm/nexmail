@@ -140,6 +140,8 @@ class _Netz:
         self.wechsel_aufrufe = 0
         #: Wie viele Aufrufe ``wechsel.example.com`` öffentlich beantwortet, bevor er auf ``127.0.0.1`` zeigt.
         self.oeffentlich_bis = 1
+        #: Die Antwort für ``wechsel.example.com`` nach dem Umschlagen (ab Werk ``127.0.0.1``).
+        self.danach = [LOKAL]
         self.auf_gepruefte_adresse = 0
         self.abgewiesen: list[str] = []
         #: Ports der Server im Test; nur dorthin wird umgelenkt.
@@ -160,7 +162,7 @@ class _Netz:
         name = host.lower().rstrip(".")
         if name == "wechsel.example.com":
             self.wechsel_aufrufe += 1
-            return [GEPRUEFT if self.wechsel_aufrufe <= self.oeffentlich_bis else LOKAL]
+            return [GEPRUEFT] if self.wechsel_aufrufe <= self.oeffentlich_bis else list(self.danach)
         if name == "lokal.example.com":
             return [LOKAL]
         if name == "lan.example.com":
@@ -618,3 +620,82 @@ def test_ein_proxy_aus_der_umgebung_bleibt_wie_vorher(monkeypatch):
         assert {str(m.pattern) for m in gebunden._mounts} == {str(m.pattern) for m in gewoehnlich._mounts}  # noqa: SLF001
         assert all(t is not None for t in gebunden._mounts.values())  # noqa: SLF001
         assert gebunden._mounts  # noqa: SLF001
+
+
+# --- Die Regel beim Verbinden (``adressbindung.adressen_pruefen``) ------------- #
+#
+# Seit der Bindung entscheidet die Prüfung beim Verbinden, nicht mehr die der Tür davor. Die Fälle oben schlagen nur
+# auf ``127.0.0.1`` um; hier steht die Regel selbst: alle Adressen einer Antwort, das LAN nur mit Schalter, Push nie
+# ins eigene Netz, eine IP wörtlich wie ein Name.
+
+TUEREN_MIT_SCHALTER = [t for t in TUEREN if t != "push"]
+
+
+@pytest.mark.parametrize("reihenfolge", ["draussen_zuerst", "lan_zuerst"])
+@pytest.mark.parametrize("tuer", TUEREN_MIT_SCHALTER)
+def test_eine_gemischte_antwort_beim_verbinden_wird_ganz_abgelehnt(tuer, reihenfolge, benutzer, innen, netz):
+    """Für die Prüfung der Tür öffentlich, beim Verbinden zwei Adressen, eine davon im LAN (Schalter aus): Keine der
+    beiden wird angewählt, auch die draußen nicht."""
+    netz.danach = [DRAUSSEN, LAN] if reihenfolge == "draussen_zuerst" else [LAN, DRAUSSEN]
+    antwort = TUEREN[tuer](benutzer, netz, "wechsel.example.com", innen.port)
+    assert netz.wechsel_aufrufe >= 2, "the case did not get past the check"
+    assert netz.versuche == [], f"{tuer}: dialled {netz.versuche} although one answer was on the own network"
+    assert innen.verbindungen == 0, innen.anfragen
+    assert antwort.status_code >= 400, antwort.text
+    assert netz.abgewiesen == []
+
+
+@pytest.mark.parametrize("tuer", TUEREN_MIT_SCHALTER)
+def test_ein_name_der_ins_lan_umschlaegt_bleibt_ohne_schalter_draussen(tuer, benutzer, innen, netz):
+    """Umschlagen auf ``10.0.0.5`` statt auf ``127.0.0.1``: Ohne Schalter ist das LAN auch beim Verbinden zu."""
+    netz.danach = [LAN]
+    TUEREN[tuer](benutzer, netz, "wechsel.example.com", innen.port)
+    assert netz.wechsel_aufrufe >= 2, "the case did not get past the check"
+    assert innen.verbindungen == 0, f"{tuer}: the server on the own network was reached ({innen.anfragen})"
+    assert netz.abgewiesen == []
+
+
+@pytest.mark.parametrize("tuer", TUEREN_MIT_SCHALTER)
+def test_kontrolle_mit_schalter_kommt_ein_name_der_ins_lan_umschlaegt_an(tuer, benutzer, innen, netz, db):
+    """Derselbe Fall mit Schalter: Die Verbindung ins LAN kommt an. Ohne diesen Fall prüfte der vorige nur eine
+    Ablehnung, gleich aus welchem Grund."""
+    netzfreigabe.erlauben(db, True)
+    netz.danach = [LAN]
+    TUEREN[tuer](benutzer, netz, "wechsel.example.com", innen.port)
+    assert netz.wechsel_aufrufe >= 2, "the case did not get past the check"
+    assert innen.verbindungen >= 1, f"{tuer}: the switch did not open the own network at connect time"
+    assert netz.abgewiesen == []
+
+
+def test_push_folgt_einem_namen_ins_lan_auch_mit_schalter_nicht(benutzer, innen, netz, db):
+    """Mitteilungen gehen nie ins eigene Netz, auch wenn der Betreiber es für die anderen Türen freigibt."""
+    netzfreigabe.erlauben(db, True)
+    netz.danach = [LAN]
+    _push(benutzer, netz, "wechsel.example.com", innen.port)
+    assert netz.wechsel_aufrufe >= 2, "the case did not get past the check"
+    assert innen.verbindungen == 0, f"push reached the own network ({innen.anfragen})"
+    assert netz.abgewiesen == []
+
+
+def test_eine_ip_woertlich_wird_beim_verbinden_geprueft(netz):
+    from app.services import adressbindung
+
+    with pytest.raises(bildvermittler.Abgelehnt) as abgelehnt:
+        adressbindung.adressen_pruefen(LAN, 80, False)
+    assert abgelehnt.value.kennung == "bild_adresse_im_eigenen_netz"
+    with pytest.raises(bildvermittler.Abgelehnt):
+        adressbindung.adressen_pruefen(LOKAL, 80, True)
+    assert adressbindung.adressen_pruefen(LAN, 80, True) == [LAN]
+    assert adressbindung.adressen_pruefen(DRAUSSEN, 80, False) == [DRAUSSEN]
+
+
+def test_eine_ip_woertlich_im_lan_wird_am_netzteil_nicht_angewaehlt(innen, netz):
+    """Am gebundenen Klienten ohne Haken der Tür: innen abgelehnt vor dem Anwählen, draußen angenommen."""
+    with _gebunden() as k:
+        with pytest.raises(bildvermittler.Abgelehnt):
+            k.get(f"http://{LAN}:{innen.port}/x")
+        assert netz.versuche == []
+        assert innen.verbindungen == 0
+        assert k.get(f"http://{DRAUSSEN}:{innen.port}/x").status_code == 404
+    assert innen.verbindungen == 1
+    assert netz.abgewiesen == []
