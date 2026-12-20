@@ -1098,11 +1098,7 @@ def status_verlaesslich(klient, pfad: str) -> bool:
         if not klient.has_capability("UNSELECT"):
             return False
         klient.unselect_folder()
-    except IMAPClientError:
-        return False
-    except imaplib.IMAP4.error as fehler:
-        if not _leitung_heil_nach(fehler):
-            raise
+    except IMAPClientError:  # ist ``imaplib.IMAP4.error``, samt ``abort``
         return False
     return True
 
