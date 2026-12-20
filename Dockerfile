@@ -72,7 +72,16 @@ EXPOSE 8000
 
 # Der Healthcheck fragt genau das, was auch die Oberflaeche braucht. Ohne
 # Anmeldung - er soll ja gerade dann antworten, wenn etwas nicht stimmt.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+#
+# ⚠️ **Zehn Minuten Anlauf, alle fuenf Sekunden gefragt** (20.12.2026). Ein
+# Update kann beim ersten Start Tabellen umbauen (``db._kennungen_nachruesten``),
+# und solange antwortet nexmail nicht. Gemessen: 1,6 s fuer 52.000 Mails mit
+# 70 MB auf SSD; mit vorgeladenen Texten und auf einer drehenden Platte koennen
+# es Minuten werden. Mit 20 s Anlauf hiesse das „unhealthy", und wer dann neu
+# startet (oder ein Werkzeug, das das von selbst tut), bricht den Umbau ab, der
+# beim naechsten Start von vorn beginnt. Ein gesunder Start ist trotzdem nach
+# fuenf Sekunden „healthy": Der erste erfolgreiche Ruf beendet den Anlauf.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10m --start-interval=5s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${NEXMAIL_PORT:-8000}/api/health" || exit 1
 
 # ⚠️ **Ein Arbeitsprozess.** Die Datenbank ist SQLite, und der Abgleich der
