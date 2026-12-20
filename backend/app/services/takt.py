@@ -56,6 +56,8 @@ _sicherung_halt = threading.Event()
 
 _versandfaden: threading.Thread | None = None
 _versand_halt = threading.Event()
+#: Weckt den Versandplan, damit er neu rechnet, wann das Nächste fällig ist (``versandplan_wecken``).
+_versand_wecken = threading.Event()
 
 _aufraeumfaden: threading.Thread | None = None
 _aufraeumen_halt = threading.Event()
@@ -69,10 +71,13 @@ _kalender_halt = threading.Event()
 _pushfaden: threading.Thread | None = None
 _push_halt = threading.Event()
 
-#: Wie oft nach faelligen geplanten Sendungen gesehen wird. Eine Minute:
-#: Der Zeitpunkt wird auf die Minute eingestellt - viel spaeter als eine
-#: Minute darf „18:00" nicht hinausgehen.
+#: Wie lange der Versandplan höchstens schläft. Bis zum nächsten fälligen ``senden_ab`` schläft er nur so lange, wie
+#: es dauert; diese Minute ist das Nachsehen, wenn nichts geplant ist.
 VERSANDPLAN_NACHSEHEN_SEKUNDEN = 60
+
+#: Die kürzeste Pause, wenn nach einer Runde noch etwas Fälliges liegt (es ließ sich nicht senden, oder es wurde
+#: während der Runde fällig). Ein Eintrag, der jedes Mal scheitert, dreht so keine enge Schleife.
+VERSANDPLAN_MINDESTPAUSE_SEKUNDEN = 1.0
 
 #: Wie oft die verbundenen Kalender nachgesehen werden.
 #: ⚠️ **Seltener als die Post.** Ein Termin, der zehn Minuten spaeter
@@ -278,18 +283,55 @@ def _versandschleife() -> None:
     wie beim Sicherungsplan: ``NEXMAIL_TAKT_SEKUNDEN=0`` heisst „nicht dauernd
     Post holen" - nicht „geplante Mails gehen nie hinaus". Hinge der Plan am
     Takt, laege eine fuer 18:00 geplante Mail am naechsten Morgen noch da.
+
+    ⚠️ **Er schläft bis zum nächsten fälligen ``senden_ab``, nicht eine feste Minute** (20.12.2026). Mit dem festen
+    Nachsehen ging „Senden rückholen“ mit 30 Sekunden erst nach 37 bis 76 Sekunden hinaus, eine Abwesenheitsnotiz oder
+    eine geplante Mail bis zu einer Minute nach ihrer Zeit. Wer etwas mit ``senden_ab`` einreiht, weckt ihn
+    (``versandplan_wecken``), damit er neu rechnet. In Ruhe wacht er wie bisher einmal je Minute auf. Die erste Runde
+    kommt nach dem ersten Warten: Beim Start hat ``warteschlange_abarbeiten`` das Fällige schon geschickt.
     """
     from ..db import SessionLocal
     from . import senden as sendedienst
 
-    while not _versand_halt.wait(VERSANDPLAN_NACHSEHEN_SEKUNDEN):
-        try:
-            with SessionLocal() as db:
+    pause = _versandpause(SessionLocal, sendedienst, senden=False)
+    while not _versand_halt.is_set():
+        _versand_wecken.wait(pause)
+        if _versand_halt.is_set():
+            return
+        pause = _versandpause(SessionLocal, sendedienst, senden=True)
+
+
+def _versandpause(sitzung_bauen, sendedienst, senden: bool) -> float:
+    """Eine Runde des Versandplans (wenn ``senden``), dann: wie lange bis zur nächsten.
+
+    ⚠️ **Die Sitzung ist vor dem Warten zu** (``with``): Sie hielte sonst bis zu einer Minute eine Verbindung.
+    ⚠️ **Das Wecken wird vor der Abfrage gelöscht**, nicht danach: Wer zwischen Abfrage und Warten einreiht, weckt
+    die nächste Runde, statt verloren zu gehen.
+    """
+    _versand_wecken.clear()
+    try:
+        with sitzung_bauen() as db:
+            if senden:
                 sendedienst.faellige_geplante(db)
-        except Exception as fehler:  # noqa: BLE001
-            # Der Faden darf nie sterben - sonst bleibt Geplantes still
-            # liegen, und niemand merkt es vor dem Nachfragen des Empfaengers.
-            logger.warning("The scheduled-send check failed a round: %s", fehler)
+            naechster = sendedienst.naechster_zeitpunkt(db)
+    except Exception as fehler:  # noqa: BLE001
+        # Der Faden darf nie sterben - sonst bleibt Geplantes still
+        # liegen, und niemand merkt es vor dem Nachfragen des Empfaengers.
+        logger.warning("The scheduled-send check failed a round: %s", fehler)
+        return VERSANDPLAN_NACHSEHEN_SEKUNDEN
+    if naechster is None:
+        return VERSANDPLAN_NACHSEHEN_SEKUNDEN
+    rest = (naechster - sendedienst.utcnow()).total_seconds()
+    if rest <= 0:
+        return VERSANDPLAN_MINDESTPAUSE_SEKUNDEN
+    # Ein Hauch darüber: ``senden_ab <= jetzt`` soll beim Aufwachen schon gelten.
+    return min(rest + 0.01, VERSANDPLAN_NACHSEHEN_SEKUNDEN)
+
+
+def versandplan_wecken() -> None:
+    """Der Versandplan soll neu rechnen: Es gibt ein neues oder geändertes ``senden_ab``. Kostet nichts, wenn der
+    Faden nicht läuft."""
+    _versand_wecken.set()
 
 
 def versandplan_starten() -> None:
@@ -298,6 +340,7 @@ def versandplan_starten() -> None:
     if _versandfaden is not None and _versandfaden.is_alive():
         return
     _versand_halt.clear()
+    _versand_wecken.clear()
     _versandfaden = threading.Thread(
         target=_versandschleife, name="nexmail-versandplan", daemon=True
     )
@@ -503,6 +546,7 @@ def anhalten() -> None:
     _wiedervorlage_halt.set()
     _aufraeumen_halt.set()
     _versand_halt.set()
+    _versand_wecken.set()
     _sicherung_halt.set()
     _halt.set()
 

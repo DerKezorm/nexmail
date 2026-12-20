@@ -35,7 +35,7 @@ from email.utils import getaddresses, parseaddr
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -116,7 +116,23 @@ def einreihen(
     db.add(zeile)
     db.commit()
     logger.info("A message was queued for sending.")
+    if senden_ab is not None:
+        _versandplan_wecken()
     return zeile
+
+
+def _versandplan_wecken() -> None:
+    """Nach jedem neuen oder geänderten ``senden_ab``, erst nach dem Festschreiben (der Faden liest frisch)."""
+    from . import takt
+
+    takt.versandplan_wecken()
+
+
+def naechster_zeitpunkt(db: Session) -> datetime | None:
+    """Das früheste ``senden_ab`` aller Wartenden, über alle Benutzer und Postfächer (``takt._versandschleife``)."""
+    return db.execute(
+        select(func.min(Ausgang.senden_ab)).where(Ausgang.stand == "wartet", Ausgang.senden_ab.is_not(None))
+    ).scalar_one_or_none()
 
 
 def faellig_bedingung():
@@ -466,6 +482,8 @@ def versenden(db: Session, zeile: Ausgang, nachfrist: bool = True) -> None:
             ]
             zeile.senden_ab = utcnow() + timedelta(minutes=minuten)
         db.commit()
+        if zeile.senden_ab is not None:
+            _versandplan_wecken()
         if isinstance(fehler, smtplib.SMTPAuthenticationError):
             logger.warning(
                 "Sending failed (attempt %s): the mail server refused the sign-in: %s",

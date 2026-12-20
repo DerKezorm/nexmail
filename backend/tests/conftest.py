@@ -124,6 +124,16 @@ def ziel_sofort_nachziehen(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def kein_versandplan_nebenher(monkeypatch):
+    """⚠️ Der Versandplan startet mit jedem ``TestClient`` und wacht seit 20.12.2026 auf, sobald etwas mit
+    ``senden_ab`` eingereiht wird. Nebenher liefe er gegen dieselbe Datenbank wie der Test, der ``faellige_geplante``
+    selbst ruft. ``test_versandplan.py`` startet ihn ausdrücklich."""
+    from app.services import takt
+
+    monkeypatch.setattr(takt, "versandplan_starten", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def keine_geparkten_verbindungen():
     """Die geparkten IMAP-Verbindungen leben im Arbeitsspeicher (``abgleich.HALTER``):
     zwischen zwei Tests keine stehen lassen."""
