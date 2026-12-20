@@ -450,17 +450,26 @@ test('Aus einer Mail wird eine Aufgabe, und sie lässt sich abhaken', async ({ p
     'Aus einer Mail ist nicht genau eine Aufgabe geworden.',
   ).toHaveCount(vorher + 1)
 
-  // Abhaken wirkt — und ist umkehrbar.
+  /* Abhaken wirkt — und ist umkehrbar.
+     ⚠️ **Seit der Seitenleiste wie in nextasks (23.11.2026)** zeigt die Seite
+     ab Werk den Filter „Offen": Eine abgehakte Aufgabe verlässt ihn sofort und
+     steht unter „Erledigt". Dort wird der Haken geprüft und zurückgenommen,
+     danach steht sie wieder unter „Offen". */
+  const filter = page.getByRole('navigation', { name: /^(Aufgaben filtern|Filter tasks)$/ })
+  const abgehakt = page.waitForResponse(
+    (r) => r.request().method() === 'PATCH' && /\/api\/aufgaben\/[^/]+$/.test(new URL(r.url()).pathname),
+  )
   await kasten.click()
-  await expect
-    .poll(() => kasten.getAttribute('aria-checked'), {
-      message: 'Das Abhaken kommt nicht an.',
-      timeout: 10_000,
-    })
-    .toBe('true')
+  expect((await abgehakt).status(), 'Das Abhaken kommt nicht an.').toBe(200)
+  await expect(page.getByRole('checkbox'), 'Die erledigte Aufgabe steht noch unter „Offen".').toHaveCount(vorher)
+
+  await filter.getByRole('button', { name: /^(Erledigt|Done)/ }).click()
+  await expect(kasten, 'Unter „Erledigt" steht die Aufgabe nicht abgehakt.').toHaveAttribute('aria-checked', 'true')
 
   await kasten.click()
-  await expect.poll(() => kasten.getAttribute('aria-checked'), { timeout: 10_000 }).toBe('false')
+  await expect(page.getByRole('checkbox'), 'Die wieder geöffnete Aufgabe steht noch unter „Erledigt".').toHaveCount(vorher)
+  await filter.getByRole('button', { name: /^(Offen|Open)/ }).click()
+  await expect(kasten).toHaveAttribute('aria-checked', 'false')
 
   // Aufräumen: Die Aufgabe wieder weg, die Mail bleibt.
   await page.getByRole('button', { name: /Aufgabe entfernen|Remove task/ }).first().click()
