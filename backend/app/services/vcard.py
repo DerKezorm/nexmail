@@ -362,6 +362,24 @@ def _art_aus_typen(typen: list[str], fuer: str) -> str:
     return ""
 
 
+def _eigener_typ(params: list[str]) -> str:
+    """Ein eigener Typ wie ``TYPE=X-Hauptbuero`` als Beschriftung („Hauptbuero“), sonst "".
+
+    ⚠️ Er stand vorher als „Sonstige“ da. Gelesen wird er nur zur Anzeige: Die
+    Zeile bleibt beim Speichern unberührt, solange Art und Beschriftung gleich
+    bleiben (``_Karte._angleichen`` liest sie mit demselben Leser).
+    """
+    for p in params:
+        schluessel, _, werte = p.partition("=")
+        if schluessel.strip().upper() != "TYPE":
+            continue
+        for t in werte.split(","):
+            t = t.strip().strip('"')
+            if t[:2].upper() == "X-" and t[2:].strip():
+                return entmaskieren(t[2:].strip())
+    return ""
+
+
 def _beschriftung_lesen(marke: str) -> tuple[str, str]:
     """Aus ``X-ABLabel`` die Art (Apples Wort) oder die eigene Beschriftung."""
     treffer = _APPLE_MARKE.match(marke.strip())
@@ -435,10 +453,14 @@ def lesen(roh: str) -> dict:
             urls.append((pref, entmaskieren(wert)))
         elif name == "TEL" and wert:
             e = {**_LEER_NUMMER, "nummer": entmaskieren(wert), "art": _art_aus_typen(typen, "TEL"), "bevorzugt": pref}
+            if not e["art"]:
+                e["beschriftung"] = _eigener_typ(params)
             felder["nummern"].append(e)
             gruppen.setdefault(gruppe, []).append(e)
         elif name == "EMAIL" and wert:
             e = {**_LEER_ADRESSE, "adresse": entmaskieren(wert).lower(), "art": _art_aus_typen(typen, "EMAIL"), "bevorzugt": pref}
+            if not e["art"]:
+                e["beschriftung"] = _eigener_typ(params)
             felder["adressen"].append(e)
             gruppen.setdefault(gruppe, []).append(e)
         elif name == "ADR":

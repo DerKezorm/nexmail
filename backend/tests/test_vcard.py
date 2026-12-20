@@ -439,3 +439,30 @@ def test_ein_anderes_feld_laesst_fn_und_nummern_byte_fuer_byte_stehen():
     # Wer den Namen ändert, bekommt ein neues FN.
     anders = vcard.aktualisieren(karte, {**vcard.lesen(karte), "nachname": "Beispiel"})
     assert "FN:Jörg Beispiel" in _zeilen(anders)
+
+
+EIGENER_TYP = (
+    "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Beispiel;Ida;;;\r\nFN:Ida Beispiel\r\n"
+    "TEL;TYPE=work:+49 30 1111\r\n"
+    "TEL;TYPE=X-Hauptbuero:+49 30 2222\r\n"
+    "TEL;TYPE=WORK,X-Zweitsitz:+49 30 3333\r\n"
+    "EMAIL;TYPE=INTERNET,X-Verein:ida@example.org\r\n"
+    "END:VCARD\r\n"
+)
+
+
+def test_ein_eigener_typ_steht_als_beschriftung_statt_als_sonstige():
+    g = vcard.lesen(EIGENER_TYP)
+    assert g["nummern"][1] == _nummer("+49 30 2222", "", "Hauptbuero")
+    # Mit einer bekannten Art bleibt die Art, der eigene Typ kommt nicht dazu.
+    assert g["nummern"][2] == _nummer("+49 30 3333", "work", "")
+    assert (g["adressen"][0]["art"], g["adressen"][0]["beschriftung"]) == ("", "Verein")
+
+
+def test_ein_eigener_typ_bleibt_beim_speichern_wie_er_war():
+    g = vcard.lesen(EIGENER_TYP)
+    g["spitzname"] = "Idi"
+    neu = vcard.aktualisieren(EIGENER_TYP, g)
+    assert "TEL;TYPE=X-Hauptbuero:+49 30 2222" in _zeilen(neu)
+    assert "EMAIL;TYPE=INTERNET,X-Verein:ida@example.org" in _zeilen(neu)
+    assert "X-ABLabel" not in neu
