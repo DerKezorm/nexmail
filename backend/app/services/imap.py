@@ -953,6 +953,14 @@ class GelieheneVerbindung:
             or jetzt - self._leih_aufgebaut >= abgleich.HOECHSTALTER_SEKUNDEN
         ):
             return klient.logout()
+        # ⚠️ **Aus der Liste der Takt-Wache**: Sie kappt nach 30 Minuten, was ihr
+        # Faden offen hat; geparkt gehört die Leitung dem nächsten Menschen.
+        merker = VERBINDUNGEN_MERKEN.get()
+        if merker is not None:
+            try:
+                merker.remove(klient)
+            except ValueError:
+                pass
         halter.parken(
             self._leih_konto,
             abgleich.Geparkt(

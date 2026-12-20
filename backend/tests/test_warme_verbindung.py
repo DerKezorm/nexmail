@@ -602,6 +602,20 @@ def test_die_takt_wache_kennt_auch_die_wiederverwendete(db, konto, warm, zaehler
     assert abgleich.HALTER.geparkt() == {}
 
 
+def test_geparkt_verlaesst_sie_die_liste_der_takt_wache(db, konto, warm, zaehler, mensch, uhr):
+    """Sonst kappte die Wache nach 30 Minuten eine Leitung, die inzwischen ein Mensch benutzt."""
+    offen: list = []
+    merker = imapdienst.VERBINDUNGEN_MERKEN.set(offen)
+    try:
+        handlung(db, konto)  # frisch aufgebaut, gemerkt, geparkt
+        assert offen == []
+        handlung(db, konto)  # geliehen, gemerkt, wieder geparkt
+        assert offen == []
+    finally:
+        imapdienst.VERBINDUNGEN_MERKEN.reset(merker)
+    assert abgleich.HALTER.geparkt()[konto.id].klient is zaehler.aufbauten[0]
+
+
 def test_herunterfahren_kappt_alles_sofort(db, person, warm, zaehler, mensch, uhr):
     a = _postfach(db, person, "anna@example.org", "anna")
     b = _postfach(db, person, "bert@example.org", "bert")
