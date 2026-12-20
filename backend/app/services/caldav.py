@@ -37,6 +37,7 @@ import logging
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urljoin, urlparse
+from typing import NoReturn
 
 import html
 from collections.abc import Iterator
@@ -44,7 +45,7 @@ from contextlib import contextmanager
 
 import httpx
 
-from . import netzfreigabe
+from . import adressbindung, netzfreigabe
 from .bildvermittler import Abgelehnt, adresse_pruefen
 from ..meldung import Meldung
 
@@ -150,6 +151,11 @@ def _pruefen(url: str) -> None:
     raise CaldavFehler(_GRUENDE.get(str(grund), "caldav_nicht_erreichbar")) from grund
 
 
+def _adresse_abgelehnt(kennung: str) -> NoReturn:
+    """Was ``_pruefen`` für eine abgelehnte Adresse sagt, für die Ablehnung beim Verbinden (``adressbindung``)."""
+    raise CaldavFehler(_GRUENDE.get(kennung, "caldav_nicht_erreichbar"))
+
+
 def _ort(url: str) -> tuple[str, str, int | None]:
     """Schema, Host und Port: was ``_pruefen`` an einer Adresse ansieht. Der Pfad spielt dafür keine Rolle."""
     teile = urlparse(url)
@@ -245,7 +251,11 @@ def _klient(zugang: Zugang) -> httpx.Client:
     kopf = {"user-agent": "nexmail"}
     if zugang.token:
         kopf["authorization"] = f"Bearer {zugang.token}"
-    return httpx.Client(
+    # ⚠️ Jede Verbindung, auch nach einer Weiterleitung, geht nur auf die Adressen, die beim Verbinden geprüft wurden
+    # (``adressbindung``); ``_jede_anfrage`` sagt vorher, warum eine Adresse nicht geht.
+    return adressbindung.klient(
+        eigenes_netz=netzfreigabe.erlaubt_jetzt,
+        absage=_adresse_abgelehnt,
         auth=None if zugang.token else _BasicOderDigest(zugang.benutzer, zugang.passwort),
         timeout=ZEITGRENZE,
         follow_redirects=True,
@@ -709,7 +719,9 @@ def abo_holen(url: str, transport: object | None = None, marke: str = "") -> Abo
             kopf["if-none-match"] = marke
     try:
         # ⚠️ Jede Weiterleitung wird geprüft wie die Adresse selbst (``_jede_anfrage``).
-        with httpx.Client(
+        with adressbindung.klient(
+            eigenes_netz=netzfreigabe.erlaubt_jetzt,
+            absage=_adresse_abgelehnt,
             timeout=ZEITGRENZE,
             follow_redirects=True,
             transport=transport,  # type: ignore[arg-type]

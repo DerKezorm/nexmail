@@ -47,6 +47,7 @@ import threading
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 from datetime import datetime, time, timedelta
+from typing import NoReturn
 
 import http_ece
 import httpx
@@ -61,6 +62,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .. import crypto
+from . import adressbindung
 from ..config import get_settings
 from ..db import SessionLocal, einstellung_lesen, einstellung_schreiben
 from ..meldung import Meldung as Kennung
@@ -248,7 +250,8 @@ def endpunkt_pruefen(url: str) -> None:
     Browser (Google, Mozilla, Apple, Microsoft), also im Internet. Darum derselbe Riegel wie beim Bildvermittler:
     ``https``, kein Benutzer in der Adresse, und jede Adresse, auf die der Name zeigt, liegt draußen. Geprüft beim
     Anmelden und vor jedem Senden (ein Name kann später woanders hinzeigen); Weiterleitungen folgt ``zustellen`` nicht.
-    Das Restrisiko zwischen Prüfung und Abruf (DNS-Rebinding) steht bei ``bildvermittler.adresse_pruefen``.
+    Beim Senden geht die Verbindung nur auf die Adressen, die dabei geprüft wurden (``adressbindung``, gegen
+    DNS-Rebinding).
     Der Weg der iPhone-App geht über ``NEXMAIL_PUSH_RELAY`` und ist davon nicht berührt."""
     from . import bildvermittler
 
@@ -258,11 +261,25 @@ def endpunkt_pruefen(url: str) -> None:
     try:
         bildvermittler.adresse_pruefen(url)
     except bildvermittler.Abgelehnt as fehler:
-        if fehler.kennung == "bild_adresse_im_eigenen_netz":
-            raise EndpunktFehler("push_endpunkt_im_eigenen_netz") from fehler
-        if fehler.kennung == "bild_nicht_erreichbar":
-            raise EndpunktFehler("push_endpunkt_nicht_erreichbar") from fehler
-        raise EndpunktFehler("push_endpunkt_unerlaubt") from fehler
+        _endpunkt_abgelehnt(fehler.kennung)
+
+
+def _endpunkt_abgelehnt(kennung: str) -> NoReturn:
+    if kennung == "bild_adresse_im_eigenen_netz":
+        raise EndpunktFehler("push_endpunkt_im_eigenen_netz")
+    if kennung == "bild_nicht_erreichbar":
+        raise EndpunktFehler("push_endpunkt_nicht_erreichbar")
+    raise EndpunktFehler("push_endpunkt_unerlaubt")
+
+
+def _beim_verbinden_abgelehnt(kennung: str) -> NoReturn:
+    """Beim Verbinden zeigt der Name nicht mehr nur nach draußen (``adressbindung``): wie die Prüfung davor, nicht
+    senden, nicht löschen."""
+    try:
+        _endpunkt_abgelehnt(kennung)
+    except EndpunktFehler as absage:
+        logger.warning("A push endpoint was refused before sending (%s).", absage)
+        raise Zustellfehler(str(absage)) from absage
 
 
 def zustellen(db: Session, anmeldung: PushAnmeldung, meldung: Meldung) -> None:
@@ -312,7 +329,10 @@ def zustellen(db: Session, anmeldung: PushAnmeldung, meldung: Meldung) -> None:
     try:
         # ``follow_redirects=False`` ausdrücklich: Eine Weiterleitung käme am Riegel oben vorbei. Die Umgebung
         # (ausgehender Proxy über ``HTTPS_PROXY``) gilt weiter wie bei jedem anderen Abruf von nexmail.
-        with httpx.Client(timeout=10.0, follow_redirects=False) as klient:
+        # Verbunden wird nur auf die Adressen, die beim Verbinden geprüft wurden (``adressbindung``).
+        with adressbindung.klient(
+            eigenes_netz=False, absage=_beim_verbinden_abgelehnt, timeout=10.0, follow_redirects=False
+        ) as klient:
             antwort = klient.post(anmeldung.endpunkt, content=verschluesselt, headers=kopf)
     except httpx.HTTPError as fehler:
         raise Zustellfehler(str(fehler)) from fehler

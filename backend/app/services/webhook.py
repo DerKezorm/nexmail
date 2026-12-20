@@ -43,11 +43,12 @@ import time
 import uuid
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+from typing import NoReturn
 
 import httpx
 from sqlalchemy.orm import Session
 
-from . import netzfreigabe
+from . import adressbindung, netzfreigabe
 from .bildvermittler import Abgelehnt, adresse_pruefen
 from ..db import einstellung_lesen, einstellung_schreiben
 from ..meldung import Meldung
@@ -172,11 +173,18 @@ def _pruefen(url: str) -> None:
             grund = f
     # ⚠️ Nicht alles auf „im eigenen Netz" abbilden, wie bei den Kalendern:
     # Ein Name, den es nicht gibt, ist ein Tippfehler, kein gesperrtes Netz.
-    if str(grund) == "bild_adresse_im_eigenen_netz":
-        raise WebhookFehler("webhook_adresse_im_eigenen_netz") from grund
-    if str(grund) == "bild_adresse_unerlaubt":
-        raise WebhookFehler("webhook_adresse_ungueltig") from grund
-    raise WebhookFehler("webhook_nicht_erreichbar") from grund
+    _adresse_abgelehnt(str(grund))
+
+
+def _adresse_abgelehnt(kennung: str) -> NoReturn:
+    """Die Kennung für eine abgelehnte Adresse, bei der Prüfung und beim Verbinden (``adressbindung``).
+
+    ⚠️ **Jede Kennung steht wörtlich da**, sonst sieht der Wächter in ``test_meldungen.py`` sie nicht."""
+    if kennung == "bild_adresse_im_eigenen_netz":
+        raise WebhookFehler("webhook_adresse_im_eigenen_netz")
+    if kennung == "bild_adresse_unerlaubt":
+        raise WebhookFehler("webhook_adresse_ungueltig")
+    raise WebhookFehler("webhook_nicht_erreichbar")
 
 
 # --- Senden ------------------------------------------------------------------ #
@@ -218,8 +226,12 @@ def senden(zugang: Zugang, ereignis: str, daten: dict) -> Antwort:
         "x-nexmail-signature": unterschrift(zugang.geheimnis, zeitstempel, rumpf),
     }
     try:
-        with httpx.Client(
-            timeout=ZEITGRENZE, follow_redirects=False, transport=TRANSPORT
+        with adressbindung.klient(
+            eigenes_netz=netzfreigabe.erlaubt_jetzt,
+            absage=_adresse_abgelehnt,
+            timeout=ZEITGRENZE,
+            follow_redirects=False,
+            transport=TRANSPORT,
         ) as klient:
             with klient.stream("POST", zugang.url, content=rumpf, headers=kopf) as antwort:
                 status = antwort.status_code

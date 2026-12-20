@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import netzfreigabe
+from . import adressbindung, netzfreigabe
 from .bildvermittler import Abgelehnt, adresse_pruefen
 from ..meldung import Meldung
 from .webhook import _eigener_rechner
@@ -175,11 +175,18 @@ def _pruefen(url: str) -> None:
             return
         except Abgelehnt as f:
             grund = f
-    if str(grund) == "bild_adresse_im_eigenen_netz":
-        raise NextasksFehler("nextasks_adresse_im_eigenen_netz") from grund
-    if str(grund) == "bild_adresse_unerlaubt":
-        raise NextasksFehler("nextasks_adresse_ungueltig") from grund
-    raise NextasksFehler("nextasks_nicht_erreichbar") from grund
+    _adresse_abgelehnt(str(grund))
+
+
+def _adresse_abgelehnt(kennung: str) -> NoReturn:
+    """Die Kennung für eine abgelehnte Adresse, bei der Prüfung und beim Verbinden (``adressbindung``).
+
+    ⚠️ **Jede Kennung steht wörtlich da**, sonst sieht der Wächter in ``test_meldungen.py`` sie nicht."""
+    if kennung == "bild_adresse_im_eigenen_netz":
+        raise NextasksFehler("nextasks_adresse_im_eigenen_netz")
+    if kennung == "bild_adresse_unerlaubt":
+        raise NextasksFehler("nextasks_adresse_ungueltig")
+    raise NextasksFehler("nextasks_nicht_erreichbar")
 
 
 def schluessel_fuer(message_id: str) -> str:
@@ -288,7 +295,13 @@ def _anfrage(
     else:
         adresse_bereinigen(zugang.url)
     try:
-        with httpx.Client(timeout=ZEITGRENZE, follow_redirects=False, transport=TRANSPORT) as klient:
+        with adressbindung.klient(
+            eigenes_netz=netzfreigabe.erlaubt_jetzt,
+            absage=_adresse_abgelehnt,
+            timeout=ZEITGRENZE,
+            follow_redirects=False,
+            transport=TRANSPORT,
+        ) as klient:
             antwort = klient.request(
                 methode,
                 f"{zugang.url}/api/v1/{pfad}",
