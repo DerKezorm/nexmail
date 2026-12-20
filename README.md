@@ -421,6 +421,7 @@ The full compose file with every option and the reasoning behind each one is
 | `NEXMAIL_TAKT_SEKUNDEN` | `120` | How often nexmail checks for new mail by itself, in seconds. `0` turns it off (mail then comes on click); less than 30 counts as 30 |
 | `NEXMAIL_KI_JE_STUNDE` | `120` | AI requests per account and hour, each kind counted on its own; at least 1 |
 | `NEXMAIL_FREMDAUFRUFE_JE_STUNDE` | `60` | Calls to other services per account and hour (testing or saving a webhook, connecting nextasks or nextime, one-click unsubscribe), each kind counted on its own; at least 1 |
+| `NEXMAIL_IMAP_WARM_SEKUNDEN` | `60` | Seconds a mailbox keeps its one connection signed in after your last action, at most 600 since it was made; `0` signs in and out for every action. Background sync never extends it |
 | `NEXMAIL_KENNUNGEN_UMBAUEN` | none | `true` for one start rebuilds the tables for unique ids even where a start left them out (see *Updating from 0.40 or earlier*); remove it afterwards |
 | `NEXMAIL_ZEITZONE` | the browser's zone | Display time zone, such as `Europe/Berlin`. The setting in the interface wins when set |
 | `NEXMAIL_LOG_STUFE` | stored setting | `leise`, `normal`, `ausfuehrlich` or `alles`. Overrides the setting in the interface, which can then not be changed there |
