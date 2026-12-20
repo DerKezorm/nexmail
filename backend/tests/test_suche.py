@@ -322,3 +322,44 @@ def test_der_index_waechst_beim_loeschen_und_das_verdichten_holt_es_zurueck(db, 
     assert nach_dem_verdichten < nach_dem_loeschen, (
         f"Verdichten hat nichts gebracht: {nach_dem_loeschen} -> {nach_dem_verdichten} Byte."
     )
+
+
+# --- Den Index neu bauen: nur der Betreiber, ein Lauf zur Zeit (20.12.2026) -----------------------------------------
+
+
+def test_den_index_baut_nur_der_betreiber_neu(klient, zweiter_klient, db):
+    from conftest import anmelden, einrichten
+
+    einrichten(klient)
+    _, geheimnis = zweiten_benutzer_anlegen(db)
+    anmelden(zweiter_klient, "zweiter", "auch-geheim-456", geheimnis)
+
+    fremd = zweiter_klient.post("/api/suche/index-neu-bauen")
+    assert fremd.status_code == 403
+    assert fremd.json()["detail"] == "nur_betreiber"
+    assert "nachrichten" not in fremd.text
+
+    eigen = klient.post("/api/suche/index-neu-bauen")
+    assert eigen.status_code == 200, eigen.text
+    assert eigen.json() == {"nachrichten": 0}
+
+
+def test_ein_zweiter_neubau_waehrend_des_ersten_bekommt_409(klient, monkeypatch):
+    """Der erste Lauf hält die Sperre; der zweite wartet nicht dahinter, sondern hört es gleich."""
+    from conftest import einrichten
+
+    einrichten(klient)
+    gerufen = []
+    monkeypatch.setattr(suche, "neu_aufbauen", lambda db: gerufen.append(1) or 0)
+    assert suche.NEUBAU.acquire(blocking=False)
+    try:
+        antwort = klient.post("/api/suche/index-neu-bauen")
+    finally:
+        suche.NEUBAU.release()
+    assert antwort.status_code == 409
+    assert antwort.json()["detail"] == "index_neubau_laeuft"
+    assert gerufen == []
+    # Danach geht es wieder: die Sperre bleibt nicht hängen.
+    assert klient.post("/api/suche/index-neu-bauen").status_code == 200
+    assert klient.post("/api/suche/index-neu-bauen").status_code == 200
+    assert gerufen == [1, 1]

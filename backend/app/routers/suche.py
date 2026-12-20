@@ -12,7 +12,8 @@ import logging
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
-from ..deps import AngemeldeterBenutzer, DbSession
+from ..deps import AngemeldeterBenutzer, Betreiber, DbSession
+from ..meldung import MeldungHttp
 from ..services import suche as suchdienst
 from .nachrichten import Zeile, _zeile
 
@@ -69,12 +70,22 @@ def suchen(wunsch: Suchwunsch, person: AngemeldeterBenutzer, db: DbSession) -> S
 
 
 @router.post("/index-neu-bauen")
-def index_neu_bauen(person: AngemeldeterBenutzer, db: DbSession) -> dict[str, int]:
+def index_neu_bauen(person: Betreiber, db: DbSession) -> dict[str, int]:
     """Den Volltextindex aus der Tabelle neu befüllen.
 
     ⚠️ **Nach einer Wiederherstellung ist das nötig.** Die Sicherung bringt die
     Nachrichten mit, aber die Auslöser haben dabei nie gefeuert — die Suche
     fände sonst nichts, und niemand käme auf die Ursache.
+
+    ⚠️ **Nur der Betreiber, und ein Lauf zur Zeit** (seit 20.12.2026; vorher jeder Benutzer, beliebig oft). Der Index
+    gehört allen Benutzern, der Neubau läuft unter der Schreibsperre der Datenbank und hält Abgleich und Senden aller
+    auf, so lange, wie der Bestand groß ist. Ein zweiter Aufruf währenddessen bekommt 409. Die Zahl in der Antwort
+    zählt alle Nachrichten der Installation; sie sieht jetzt nur noch der Betreiber.
     """
-    logger.info("Full-text index rebuild requested by %s.", person.benutzername)
-    return {"nachrichten": suchdienst.neu_aufbauen(db)}
+    if not suchdienst.NEUBAU.acquire(blocking=False):
+        raise MeldungHttp(status.HTTP_409_CONFLICT, "index_neubau_laeuft", {})
+    try:
+        logger.info("Full-text index rebuild requested by %s.", person.benutzername)
+        return {"nachrichten": suchdienst.neu_aufbauen(db)}
+    finally:
+        suchdienst.NEUBAU.release()

@@ -249,6 +249,7 @@ BETREIBER_BEREICHE = (
     "/api/einstellungen/postausgang",
     "/api/einstellungen/eigenes-netz",
     "/api/einstellungen/webhook-mailtext",
+    "/api/suche/index-neu-bauen",
 )
 
 #: Alte Wege, die die Oberfläche nicht mehr ruft, die aber am Server hängen, mit ihrem neuen Zwilling aus einem

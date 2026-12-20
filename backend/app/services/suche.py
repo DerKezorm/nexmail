@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 
 from sqlalchemy import Engine, func, or_, select, text
 from sqlalchemy.orm import Session
@@ -126,6 +127,10 @@ def schema_anlegen(engine: Engine) -> None:
             ),
             {"k": KENNUNG},
         )
+
+
+#: Ein Neubau des Index zur Zeit (``routers/suche.index_neu_bauen``): Er läuft unter der Schreibsperre.
+NEUBAU = threading.Lock()
 
 
 def neu_aufbauen(db: Session) -> int:

@@ -1535,6 +1535,7 @@
     "ics_zu_gross": "Die Datei ist größer als {{max_mb}} MB.",
     "import_abgebrochen": "Der Server hat {{nach}} Mal hintereinander abgelehnt. Der Import wurde abgebrochen; was bis dahin ankam, bleibt liegen.",
     "import_laeuft_schon": "Es läuft schon ein Import. Bitte abwarten.",
+    "index_neubau_laeuft": "Der Suchindex wird gerade schon neu aufgebaut. Bitte abwarten.",
     "kalender_fehlt": "Ohne Kalender geht es nicht.",
     "kalender_keine_auswahl": "Kein Kalender ausgewählt.",
     "kalender_nicht_gefunden": "Diesen Kalender gibt es nicht.",

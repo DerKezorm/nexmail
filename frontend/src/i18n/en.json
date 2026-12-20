@@ -1535,6 +1535,7 @@
     "ics_zu_gross": "The file is larger than {{max_mb}} MB.",
     "import_abgebrochen": "The server refused {{nach}} times in a row. The import stopped; what arrived until then stays.",
     "import_laeuft_schon": "An import is already running. Please wait.",
+    "index_neubau_laeuft": "The search index is already being rebuilt. Please wait.",
     "kalender_fehlt": "A calendar is required.",
     "kalender_keine_auswahl": "No calendar selected.",
     "kalender_nicht_gefunden": "There is no such calendar.",
