@@ -149,13 +149,14 @@ http-ece==1.2.1
 # ⚠️ **Eine Bibliothek, weil Python keinen TXT-Abruf kennt.** ``socket`` loest
 # nur Adressen auf. Die Alternative waere DNS ueber HTTPS bei einem fremden
 # Dienst gewesen, und der erfuehre dann jede Absenderdomain aus der Post.
-# Reines Python, ohne eigene Abhaengigkeiten. Am 27.09.2026 gegen api.osv.dev
-# geprueft: null Meldungen.
+# Reines Python, ohne eigene Abhaengigkeiten. Mindestens 2.9.2: 2.8.0 traegt zwei
+# Meldungen (CVE-2026-114605, CVE-2026-128089), am 20.12.2026 gegen api.osv.dev geprueft.
 dnspython==2.9.2
 
 # Profilbilder (services/profilbild.py): jedes Bild wird neu gezeichnet, als
-# quadratisches WebP. Dieselben Fassungen wie nexnotes, damit sich beide Apps
-# gleich verhalten. pillow-heif liest HEIC-Fotos vom iPhone; seine Wheels
+# quadratisches WebP. Pillow mindestens 13.0.0: 12.3.0 traegt 42 Meldungen
+# (Bilder von aussen werden hier entschluesselt); nexlore ist auch auf 13.
+# pillow-heif liest HEIC-Fotos vom iPhone; seine Wheels
 # bringen libheif (LGPL-3.0) und x265 (GPL-2.0-or-later) mit, beides mit
 # nexmails AGPL-3.0 vereinbar (siehe THIRD-PARTY.md).
 pillow==13.0.0
