@@ -939,3 +939,50 @@ def test_eine_ausnahme_loeschen_laesst_die_reihe_stehen(db, welt):
         )
     ]
     assert tage == ["2026-09-07", "2026-09-21"]
+
+
+# --- Das Konfliktfenster, über die Adressen ------------------------------- #
+
+
+def test_das_konfliktfenster_zeigt_beide_fassungen_und_jede_wahl_wirkt(db, klient, welt):
+    """Der ganze Weg: Konflikt entsteht, das Fenster zeigt beide Fassungen,
+    „die andere gewinnt" und „meine gewinnt" kommen bis auf den Server.
+    ⚠️ Bis zum 20.12.2026 gab das Ansehen für jeden verbundenen Termin 500."""
+    person, kalender, server, zeile = _mit_konflikt(db, welt)
+    href = "/dav/anja/kalender/privat/a.ics"
+
+    geaendert = klient.patch(f"/api/kalender/termine/{zeile.id}", json={"titel": "Hier geaendert"})
+    assert geaendert.status_code == 400, geaendert.text
+    assert geaendert.json()["detail"] == "termin_konflikt"
+
+    bild = klient.get(f"/api/kalender/termine/{zeile.id}/konflikt")
+    assert bild.status_code == 200, bild.text
+    assert bild.json()["vorhanden"] is True
+    assert bild.json()["fremd"]["titel"] == "Am Telefon geaendert"
+    eigene = klient.get(
+        "/api/kalender/termine",
+        params={"von": "2026-09-07T00:00:00+00:00", "bis": "2026-09-08T00:00:00+00:00"},
+    ).json()
+    assert [t["titel"] for t in eigene] == ["Elternabend"]
+
+    # „Meine Fassung gewinnt": dasselbe Ändern, mit erzwingen.
+    mein = klient.patch(
+        f"/api/kalender/termine/{zeile.id}", json={"titel": "Hier geaendert", "erzwingen": True}
+    )
+    assert mein.status_code == 200, mein.text
+    assert "SUMMARY:Hier geaendert" in server.termine[href][1]
+    assert rfc5545_verstoesse(server.termine[href][1]) == []
+
+    # Wieder jemand am Telefon, und diesmal gewinnt die andere Fassung.
+    etag, ics = server.termine[href]
+    server.termine[href] = ("e9", ics.replace("SUMMARY:Hier geaendert", "SUMMARY:Wieder drueben"))
+    assert klient.patch(f"/api/kalender/termine/{zeile.id}", json={"titel": "X"}).status_code == 400
+    fremd = klient.post(f"/api/kalender/termine/{zeile.id}/konflikt")
+    assert fremd.status_code == 200, fremd.text
+    assert fremd.json()["titel"] == "Wieder drueben"
+    db.expire_all()
+    zeile = db.get(Termin, zeile.id)
+    assert zeile.titel == "Wieder drueben" and zeile.etag == "e9"
+    # Und danach geht ein Ändern ohne Konflikt durch.
+    assert klient.patch(f"/api/kalender/termine/{zeile.id}", json={"titel": "Ruhe"}).status_code == 200
+    assert "SUMMARY:Ruhe" in server.termine[href][1]

@@ -527,6 +527,14 @@ def konflikt_ansehen(
         },
         organisator=json.dumps(daten["organisator"]) if daten["organisator"] else "",
         teilnehmer=json.dumps(daten["teilnehmer"]) if daten["teilnehmer"] else "",
+        # ⚠️ **Was nicht aus der Datei kommt, kommt von der eigenen Zeile.** Eine
+        # Attrappe bekommt die Vorgaben der Spalten erst beim Einfuegen, also
+        # nie; ``aus_einladung`` stand als ``None`` da, und ``_sicht`` scheiterte
+        # mit 500. Das Konfliktfenster war fuer jeden verbundenen Termin tot
+        # (20.12.2026).
+        aus_einladung=bool(termin.aus_einladung),
+        eingeladen_am=termin.eingeladen_am,
+        fremde_antworten=termin.fremde_antworten or "",
     )
     return Konfliktbild(
         vorhanden=True,
