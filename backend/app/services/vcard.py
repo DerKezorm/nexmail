@@ -817,9 +817,14 @@ def aktualisieren(roh: str, felder: dict, uid: str = "", uid_ergaenzen: bool = T
         karte.uid_sichern(uid)
 
     # FN ist Pflicht und trägt das Nächste, was den Menschen benennt.
+    # ⚠️ **Nur neu, wenn sich der Name geändert hat oder FN fehlt.** Bis zum
+    # 20.12.2026 wurde FN bei jedem Speichern aus Vor- und Nachname gebaut,
+    # sobald es davon abwich: Aus „Dr. Jörg Ägidius Müller jun." wurde beim
+    # Ändern der Notiz „Jörg Müller", Titel und Zusatz waren weg.
     anzeige = anzeigename(neu)
     fn = karte.finde("FN")
-    if fn is None or _wert_von(karte.zeilen[fn]).strip() == "" or entmaskieren(_wert_von(karte.zeilen[fn]).strip()) != anzeige:
+    fn_leer = fn is None or _wert_von(karte.zeilen[fn]).strip() == ""
+    if fn_leer or anzeigename(alt) != anzeige:
         karte.setze("FN", maskieren(anzeige), "FN:")
     # N: Vorname und Nachname an ihre Stellen, Apples übrige Teile bleiben.
     if (alt["vorname"], alt["nachname"]) != (neu["vorname"], neu["nachname"]) or karte.finde("N") is None:

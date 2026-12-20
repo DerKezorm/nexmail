@@ -420,3 +420,22 @@ def test_das_foto_ueberlebt_jede_aenderung():
     v3 = f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna Beispiel\r\nN:Beispiel;Anna;;;\r\nPHOTO;ENCODING=b;TYPE=PNG:{PNG_1PX}\r\nEND:VCARD\r\n"
     neu = vcard.aktualisieren(v3, {"vorname": "Anna", "nachname": "Muster"})
     assert vcard.foto_lesen(neu) == vcard.foto_lesen(v3)
+
+
+def test_ein_anderes_feld_laesst_fn_und_nummern_byte_fuer_byte_stehen():
+    """⚠️ Was der Mensch nicht angefasst hat, bleibt, wie es kam: FN mit Titel
+    und Zusatz, Typen wie ``WORK,FAX`` und eigene ``X-``Typen."""
+    karte = (
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:k1@example.com\r\n"
+        "FN:Dr. Jörg Ägidius Müller-Lüdenscheidt jun.\r\n"
+        "N:Müller-Lüdenscheidt;Jörg;Ägidius;Dr.;jun.\r\n"
+        "TEL;TYPE=WORK,FAX:+49 30 1234\r\nTEL;TYPE=X-Hauptbuero:+49 30 9999\r\n"
+        "TEL;TYPE=CELL:+49 170 1\r\nEND:VCARD\r\n"
+    )
+    neu = vcard.aktualisieren(karte, {**vcard.lesen(karte), "notiz": "Neu"})
+    alt_zeilen = _zeilen(karte)
+    neu_zeilen = [z for z in _zeilen(neu) if not z.startswith(("NOTE:", "REV:"))]
+    assert neu_zeilen == alt_zeilen
+    # Wer den Namen ändert, bekommt ein neues FN.
+    anders = vcard.aktualisieren(karte, {**vcard.lesen(karte), "nachname": "Beispiel"})
+    assert "FN:Jörg Beispiel" in _zeilen(anders)
