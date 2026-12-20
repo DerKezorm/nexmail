@@ -44,6 +44,10 @@ ZEITGRENZE = 5.0
 #: Wie vielen Weiterleitungen ``_holen`` folgt (jede geprueft wie die Adresse selbst).
 MAX_SPRUENGE = 3
 
+#: Wie gross ein Autoconfig-Dokument sein darf. Echte sind wenige Kilobyte; gelesen wird blockweise und beim
+#: Ueberschreiten abgebrochen, damit ein fremder Server nexmail nicht mit einer endlosen Antwort fuellt (20.12.2026).
+MAX_BYTES = 256 * 1024
+
 #: Nur fuer Tests: ein eigener Transport statt eines echten Netzes.
 TRANSPORT: httpx.BaseTransport | None = None
 
@@ -193,17 +197,29 @@ def _holen(adresse_url: str) -> bytes | None:
             if not _darf(ziel, suche, merken=sprung == 0):
                 return None
             try:
-                antwort = klient.get(ziel)
+                with klient.stream("GET", ziel) as antwort:
+                    weiter = antwort.headers.get("location")
+                    if antwort.is_redirect and weiter:
+                        ziel = str(httpx.URL(ziel).join(weiter))
+                        continue
+                    if antwort.status_code != 200:
+                        return None
+                    return _lesen(antwort)
             except httpx.HTTPError:
                 return None
-            weiter = antwort.headers.get("location")
-            if antwort.is_redirect and weiter:
-                ziel = str(httpx.URL(ziel).join(weiter))
-                continue
-            if antwort.status_code != 200:
-                return None
-            return antwort.content
     return None
+
+
+def _lesen(antwort: httpx.Response) -> bytes | None:
+    """Den Rumpf blockweise lesen und beim Ueberschreiten von ``MAX_BYTES`` aufhoeren (nichts zurueck)."""
+    teile: list[bytes] = []
+    gelesen = 0
+    for stueck in antwort.iter_bytes():
+        gelesen += len(stueck)
+        if gelesen > MAX_BYTES:
+            return None
+        teile.append(stueck)
+    return b"".join(teile)
 
 
 def _klient() -> httpx.Client:

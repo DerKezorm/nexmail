@@ -835,3 +835,40 @@ def test_autoconfig_nimmt_keinen_proxy_aus_der_umgebung(monkeypatch, variable):
         assert klient._mounts == {}  # noqa: SLF001
         ziel = httpx.URL("https://autoconfig.example.com/mail/config-v1.1.xml")
         assert klient._transport_for_url(ziel) is klient._transport  # noqa: SLF001
+
+
+def test_autoconfig_liest_hoechstens_max_bytes(monkeypatch):
+    """Ein fremder Server mit einer endlosen Antwort füllt nexmail nicht: gelesen wird blockweise, und beim
+    Überschreiten der Grenze bleibt es bei nichts. Gezählt wird, wie viel überhaupt gelesen wurde."""
+    import httpx
+
+    gelesen: list[int] = []
+
+    class Endlos(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(10_000):
+                gelesen.append(64 * 1024)
+                yield b"<" * (64 * 1024)
+
+    monkeypatch.setattr(
+        anbieter, "TRANSPORT", httpx.MockTransport(lambda _a: httpx.Response(200, stream=Endlos()))
+    )
+    assert anbieter._holen("https://93.184.215.14/mail/config-v1.1.xml") is None
+    assert sum(gelesen) <= anbieter.MAX_BYTES + 64 * 1024
+
+
+def test_autoconfig_unter_der_grenze_kommt_ganz_an(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(anbieter, "TRANSPORT", httpx.MockTransport(lambda _a: httpx.Response(200, content=ICLOUD_XML)))
+    assert anbieter._holen("https://93.184.215.14/mail/config-v1.1.xml") == ICLOUD_XML
+
+
+def test_ein_dokument_mit_entitaeten_bombe_ergibt_nichts():
+    """Hält fest, worauf ``_aus_xml`` sich verlässt: expat (seit 2.4) bricht eine Entitäten-Vervielfachung ab, und
+    ElementTree lädt keine externen Entitäten. Ergebnis ist „nichts gefunden“, kein hängender Server."""
+    stufen = "".join(f'<!ENTITY e{i} "{f"&e{i - 1};" * 10}">' for i in range(1, 10))
+    bombe = f'<?xml version="1.0"?><!DOCTYPE c [<!ENTITY e0 "ha">{stufen}]><clientConfig>&e9;</clientConfig>'
+    assert anbieter._aus_xml(bombe.encode()) is None
+    fremd = b'<?xml version="1.0"?><!DOCTYPE c [<!ENTITY x SYSTEM "file:///etc/passwd">]><clientConfig>&x;</clientConfig>'
+    assert anbieter._aus_xml(fremd) is None
