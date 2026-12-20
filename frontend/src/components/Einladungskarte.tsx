@@ -39,31 +39,13 @@ import { servermeldung } from '../lib/servermeldung'
 import { Button } from '../ds'
 import { useNachfrage } from './Nachfrage'
 import { anzeigename } from '../lib/format'
+import { zeitraum } from '../lib/einladungszeit'
 
 interface Props {
   nachrichtId: string
   einladung: Einladung
   /** Nach einer Antwort — damit der Lesebereich den neuen Stand hält. */
   aufAntwort: (neu: Einladung) => void
-}
-
-/** Beginn und Ende als ein Satz. Bei einem ganzen Tag ohne Uhrzeit. */
-function zeitraum(e: Einladung, sprache: string): string {
-  if (!e.beginn) return ''
-  if (e.ganztaegig) {
-    const tag = new Date(`${e.beginn}T00:00:00`)
-    return tag.toLocaleDateString(sprache, { dateStyle: 'full' })
-  }
-  const von = new Date(e.beginn)
-  const lang = von.toLocaleString(sprache, { dateStyle: 'full', timeStyle: 'short' })
-  if (!e.ende) return lang
-  const bis = new Date(e.ende)
-  // Am selben Tag reicht die Uhrzeit für das Ende.
-  const gleicherTag = von.toDateString() === bis.toDateString()
-  const ende = gleicherTag
-    ? bis.toLocaleTimeString(sprache, { timeStyle: 'short' })
-    : bis.toLocaleString(sprache, { dateStyle: 'full', timeStyle: 'short' })
-  return `${lang} – ${ende}`
 }
 
 export function Einladungskarte({ nachrichtId, einladung, aufAntwort }: Props) {
