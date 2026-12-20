@@ -52,6 +52,8 @@ def test_vorhandene_daten_ohne_schluesseldatei_schreiben_keinen_neuen(aus_der_da
     alter = aus_der_datei.read_text(encoding="utf-8")
     aus_der_datei.unlink()
 
+    # Nur, was der zweite Start schreibt (der erste meldet seinen neuen Schluessel zu Recht).
+    caplog.clear()
     caplog.set_level(logging.INFO)
     with SessionLocal() as db, pytest.raises(crypto.SchluesselFehler) as fehler:
         _dek_laden(db)
