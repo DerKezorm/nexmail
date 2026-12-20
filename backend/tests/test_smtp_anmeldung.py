@@ -44,15 +44,13 @@ ANDERES_TOKEN = "ein-anderes-token"
 # --- Das Zertifikat --------------------------------------------------------- #
 
 
-@pytest.fixture(scope="module")
-def zertifikat(tmp_path_factory) -> tuple[Path, Path]:
-    """Ein selbst signiertes Zertifikat für 127.0.0.1, nur für diesen Lauf."""
+def _zertifikat_bauen(ordner: Path, *, ip: str = "", dns: str = "") -> tuple[Path, Path]:
+    """Ein selbst signiertes Zertifikat für ``ip`` oder ``dns``, nur für diesen Lauf."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import NameOID
 
-    ordner = tmp_path_factory.mktemp("smtp-tls")
     schluessel = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "strict.test")])
     jetzt = dt.datetime.now(dt.timezone.utc)
@@ -65,7 +63,9 @@ def zertifikat(tmp_path_factory) -> tuple[Path, Path]:
         .not_valid_before(jetzt - dt.timedelta(minutes=5))
         .not_valid_after(jetzt + dt.timedelta(days=1))
         .add_extension(
-            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            x509.SubjectAlternativeName(
+                [x509.IPAddress(ipaddress.ip_address(ip))] if ip else [x509.DNSName(dns)]
+            ),
             critical=False,
         )
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
@@ -84,15 +84,34 @@ def zertifikat(tmp_path_factory) -> tuple[Path, Path]:
     return zert_datei, schluessel_datei
 
 
+@pytest.fixture(scope="module")
+def zertifikat(tmp_path_factory) -> tuple[Path, Path]:
+    """Das Zertifikat des Doppelgängers für 127.0.0.1; ihm wird vertraut."""
+    return _zertifikat_bauen(tmp_path_factory.mktemp("smtp-tls"), ip="127.0.0.1")
+
+
+@pytest.fixture(scope="module")
+def fremdes_zertifikat(tmp_path_factory) -> tuple[Path, Path]:
+    """Richtiger Rechnername, aber niemand vertraut ihm (selbst signiert)."""
+    return _zertifikat_bauen(tmp_path_factory.mktemp("smtp-tls-fremd"), ip="127.0.0.1")
+
+
+@pytest.fixture(scope="module")
+def falscher_name(tmp_path_factory) -> tuple[Path, Path]:
+    """Vertraut, aber für einen anderen Rechner ausgestellt."""
+    return _zertifikat_bauen(tmp_path_factory.mktemp("smtp-tls-name"), dns="mail.example.org")
+
+
 @pytest.fixture
-def vertrauen(zertifikat, monkeypatch):
-    """nexmail prüft beim STARTTLS gegen ``ssl.create_default_context()``;
-    hier vertraut der genau dem einen Zertifikat des Doppelgängers."""
+def vertrauen(zertifikat, falscher_name, monkeypatch):
+    """nexmail prüft gegen ``ssl.create_default_context()``; hier vertraut der
+    genau den Zertifikaten ``zertifikat`` und ``falscher_name``."""
     echt = ssl.create_default_context
 
     def mit_doppelgaenger(*args, **kwargs):
         kontext = echt(*args, **kwargs)
         kontext.load_verify_locations(cafile=str(zertifikat[0]))
+        kontext.load_verify_locations(cafile=str(falscher_name[0]))
         return kontext
 
     monkeypatch.setattr(ssl, "create_default_context", mit_doppelgaenger)
@@ -150,6 +169,8 @@ class StrengerSmtp:
         #: Je Verbindung: war sie am Ende angemeldet?
         self.angemeldet: list[bool] = []
         self.fehler: list[BaseException] = []
+        #: Verbindungen, deren TLS-Handschlag der Gegenüber abbrach.
+        self.handschlag_abgebrochen = 0
         self._ende = threading.Event()
         self.faden = threading.Thread(target=self._annehmen, daemon=True)
         self.faden.start()
@@ -187,7 +208,11 @@ class StrengerSmtp:
         verbindung = roh
         tls = False
         if self.sicherheit == "ssl":
-            verbindung = self.kontext.wrap_socket(roh, server_side=True)
+            try:
+                verbindung = self.kontext.wrap_socket(roh, server_side=True)
+            except (ssl.SSLError, OSError):
+                self.handschlag_abgebrochen += 1
+                return
             tls = True
         datei = verbindung.makefile("rb")
         protokoll: list[tuple[str, int]] = []
@@ -225,7 +250,11 @@ class StrengerSmtp:
                     antworten(503, "5.5.1 Bad sequence of commands", befehl=wort)
                     continue
                 antworten(220, "2.0.0 Ready to start TLS", befehl=wort)
-                verbindung = self.kontext.wrap_socket(roh, server_side=True)
+                try:
+                    verbindung = self.kontext.wrap_socket(roh, server_side=True)
+                except (ssl.SSLError, OSError):
+                    self.handschlag_abgebrochen += 1
+                    return
                 datei = verbindung.makefile("rb")
                 tls = True
                 # RFC 3207: Was vor dem TLS gesagt wurde, gilt nicht mehr.
@@ -297,6 +326,16 @@ class StrengerSmtp:
 
     # -- Auswertung -- #
 
+    def abgebrochene_handschlaege(self, erwartet: int, frist: float = 5.0) -> int:
+        """Der Gegenüber bricht ab, bevor der Faden des Servers es merkt:
+        kurz warten, bis die Zahl erreicht ist (nie auf die Uhr allein)."""
+        import time
+
+        ende = time.monotonic() + frist
+        while self.handschlag_abgebrochen < erwartet and time.monotonic() < ende:
+            time.sleep(0.01)
+        return self.handschlag_abgebrochen
+
     def befehle(self, nummer: int = -1) -> list[str]:
         return [b for b, _ in self.verbindungen[nummer]]
 
@@ -306,8 +345,8 @@ def strenger(zertifikat, vertrauen):
     """Baut auf Wunsch einen Server; am Ende gehen alle wieder zu."""
     offen: list[StrengerSmtp] = []
 
-    def bauen(**optionen) -> StrengerSmtp:
-        server = StrengerSmtp(zertifikat, **optionen)
+    def bauen(mit_zertifikat: tuple[Path, Path] | None = None, **optionen) -> StrengerSmtp:
+        server = StrengerSmtp(mit_zertifikat or zertifikat, **optionen)
         offen.append(server)
         return server
 
@@ -474,3 +513,90 @@ def test_eine_503_ist_auch_nach_dem_ehlo_keine_anmeldung(strenger):
     assert fehler.value.art == imapdienst.Fehlerart.ANMELDUNG
     assert ("AUTH XOAUTH2", 503) in server.verbindungen[0]
     assert "(leere Zeile)" not in server.befehle(0)
+
+
+# --- Das Zertifikat wird geprüft, auch auf 465 ------------------------------ #
+#
+# ⚠️ Bis 20.12.2026 prüfte nexmail auf Port 465 gar nichts (``SMTP_SSL`` ohne
+# ``context``): Passwort und Token gingen an jeden Server, der sich meldete.
+
+
+def _kein_auth(server: StrengerSmtp) -> None:
+    """Weder Passwort noch Token sind beim Server angekommen."""
+    for befehle in server.verbindungen:
+        assert not any(b.startswith("AUTH") for b, _ in befehle), befehle
+    assert server.angemeldet == [False] * len(server.angemeldet)
+    assert server.mails == []
+
+
+@pytest.mark.parametrize("sicherheit", ["ssl", "starttls"])
+@pytest.mark.parametrize("welches", ["fremdes_zertifikat", "falscher_name"])
+@pytest.mark.parametrize("weg", ["token", "passwort"])
+def test_der_verbindungstest_lehnt_ein_ungueltiges_zertifikat_ab(
+    strenger, request, sicherheit, welches, weg
+):
+    """587 ist der Kontrollfall: Dort wurde immer geprüft."""
+    server = strenger(
+        mit_zertifikat=request.getfixturevalue(welches),
+        sicherheit=sicherheit,
+        benutzer="kim@example.org",
+        passwort="richtig",
+    )
+    token = TOKEN if weg == "token" else ""
+    passwort = "" if weg == "token" else "richtig"
+
+    with pytest.raises(imapdienst.Verbindungsfehler) as fehler:
+        imapdienst.smtp_pruefen(
+            "127.0.0.1", server.port, sicherheit, "kim@example.org", passwort, token=token
+        )
+
+    assert fehler.value.art == imapdienst.Fehlerart.VERSCHLUESSELUNG
+    assert server.abgebrochene_handschlaege(1) == 1
+    _kein_auth(server)
+
+
+@pytest.mark.parametrize("sicherheit", ["ssl", "starttls"])
+@pytest.mark.parametrize("welches", ["fremdes_zertifikat", "falscher_name"])
+def test_senden_geht_nicht_an_ein_ungueltiges_zertifikat(
+    db, konto, anbieter, strenger, imap_ablage, request, sicherheit, welches  # noqa: F811
+):
+    server = strenger(
+        mit_zertifikat=request.getfixturevalue(welches),
+        sicherheit=sicherheit,
+        benutzer=konto.smtp_benutzer,
+    )
+    _mit_zustimmung(db, konto, "microsoft", server, sicherheit)
+
+    zeile = senden.einreihen(db, konto, _entwurf())
+    with pytest.raises(senden.SendeFehler):
+        senden.versenden(db, zeile)
+
+    db.refresh(zeile)
+    assert zeile.stand != "gesendet"
+    assert server.abgebrochene_handschlaege(1) == 1
+    _kein_auth(server)
+
+
+def test_eine_eigene_zertifizierungsstelle_ueber_ssl_cert_file(
+    db, konto, fremdes_zertifikat, imap_ablage, monkeypatch, tmp_path  # noqa: F811
+):
+    """Wer eine eigene Zertifizierungsstelle hat, setzt ``SSL_CERT_FILE`` im
+    Container; ``create_default_context`` liest die Variable bei jedem Aufruf.
+    Ohne den Tausch des Vertrauens oben: nur die Variable."""
+    server = StrengerSmtp(fremdes_zertifikat, sicherheit="ssl", benutzer=konto.smtp_benutzer, passwort="geheim")
+    try:
+        monkeypatch.setenv("SSL_CERT_FILE", str(fremdes_zertifikat[0]))
+        konto.smtp_server = "127.0.0.1"
+        konto.smtp_port = server.port
+        konto.smtp_sicherheit = "ssl"
+        db.commit()
+
+        zeile = senden.einreihen(db, konto, _entwurf())
+        senden.versenden(db, zeile)
+
+        db.refresh(zeile)
+        assert zeile.stand == "gesendet", zeile.letzter_fehler
+        assert len(server.mails) == 1
+    finally:
+        server.schliessen()
+    assert server.fehler == []

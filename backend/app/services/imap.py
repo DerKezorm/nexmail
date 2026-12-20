@@ -392,7 +392,9 @@ def smtp_pruefen(
     """
     try:
         if sicherheit == "ssl":
-            verbindung = smtplib.SMTP_SSL(server, port, timeout=ZEITGRENZE)
+            from .senden import smtp_tls_kontext
+
+            verbindung = smtplib.SMTP_SSL(server, port, timeout=ZEITGRENZE, context=smtp_tls_kontext())
         else:
             verbindung = smtplib.SMTP(server, port, timeout=ZEITGRENZE)
             verbindung.starttls(context=ssl.create_default_context())

@@ -571,6 +571,22 @@ def mit_crlf(roh: bytes) -> bytes:
     return _ZEILENENDE.sub(b"\r\n", roh)
 
 
+def smtp_tls_kontext():
+    """Der TLS-Kontext für jede SMTP-Verbindung: prüft Zertifikat und Rechnernamen.
+
+    ⚠️ **Auch für SSL auf Port 465.** ``smtplib.SMTP_SSL`` ohne ``context``
+    nimmt ``ssl._create_stdlib_context()``, und der prüft gar nichts. Bis
+    20.12.2026 ging das Passwort oder Zugriffstoken auf 465 deshalb an jeden,
+    der sich dazwischenstellte; auf 587 (STARTTLS) wurde immer geprüft.
+    Senden und Verbindungstest holen ihn beide hier, damit sie nicht
+    auseinanderlaufen. Eine eigene Zertifizierungsstelle nimmt er über
+    ``SSL_CERT_FILE`` an (``load_default_certs``).
+    """
+    import ssl
+
+    return ssl.create_default_context()
+
+
 def _smtp_senden(
     konto: Konto, passwort: str, empfaenger: list[str], roh: bytes, token: str = ""
 ) -> dict:
@@ -580,13 +596,13 @@ def _smtp_senden(
 
     Gibt zurück, welche Empfänger der Server abgelehnt hat, obwohl er die Mail
     für die übrigen nahm (``{adresse: (code, antwort)}``); leer heißt: alle."""
-    import ssl
-
     if konto.smtp_sicherheit == "ssl":
-        verbindung = smtplib.SMTP_SSL(konto.smtp_server, konto.smtp_port, timeout=30)
+        verbindung = smtplib.SMTP_SSL(
+            konto.smtp_server, konto.smtp_port, timeout=30, context=smtp_tls_kontext()
+        )
     else:
         verbindung = smtplib.SMTP(konto.smtp_server, konto.smtp_port, timeout=30)
-        verbindung.starttls(context=ssl.create_default_context())
+        verbindung.starttls(context=smtp_tls_kontext())
     try:
         if token:
             _xoauth2_anmelden(verbindung, konto.smtp_benutzer, token)
