@@ -189,10 +189,31 @@ def reihenfolge(text: str) -> tuple[str, str]:
     return "".join(z for z in zerlegt if not unicodedata.combining(z)), text
 
 
+def _falten(text: str) -> str:
+    """Klein, wie Python es kann (``casefold``), nicht wie SQLite: „Özdemir“ → „özdemir“."""
+    return unicodedata.normalize("NFC", text or "").casefold()
+
+
+def _vorauswahl(suche: str) -> str:
+    """Das ``LIKE``-Muster, das die Datenbank vorab siebt: jedes Zeichen ausserhalb von ASCII wird ``_``.
+
+    ⚠️ **SQLites ``lower`` und ``LIKE`` falten nur ASCII** (20.12.2026): „öz“ fand „Özdemir“ nicht. Ohne eigene
+    SQL-Funktion bleibt die Datenbank fuer Umlaute blind; das Muster findet deshalb alles, was passen KANN (``_`` steht
+    fuer genau ein Zeichen, ``Ö`` wie ``ö``), und ``_passt`` entscheidet danach in Python. Reine ASCII-Eingaben siebt
+    die Datenbank wie bisher allein. ``%`` und ``_`` der Eingabe sind wie bisher Platzhalter."""
+    return "%" + "".join(z if z.isascii() else "_" for z in unicodedata.normalize("NFC", suche)) + "%"
+
+
+def _passt(suche: str, *felder: str | None) -> bool:
+    kern = _falten(suche)
+    return any(kern in _falten(feld or "") for feld in felder)
+
+
 def meine(db: Session, person: Benutzer, suche: str = "") -> list[Kontakt]:
     frage = select(Kontakt).where(Kontakt.benutzer_id == person.id)
-    if suche.strip():
-        muster = f"%{suche.strip().lower()}%"
+    suche = suche.strip()
+    if suche:
+        muster = _vorauswahl(suche.lower())
         frage = frage.where(
             or_(
                 func.lower(Kontakt.name).like(muster),
@@ -206,10 +227,14 @@ def meine(db: Session, person: Benutzer, suche: str = "") -> list[Kontakt]:
                 func.lower(Kontakt.adressen).like(muster),
             )
         )
-    return sorted(
-        db.execute(frage).scalars().all(),
-        key=lambda k: (reihenfolge(k.name), k.adresse),
-    )
+    gefunden = db.execute(frage).scalars().all()
+    if suche and not suche.isascii():
+        gefunden = [
+            k
+            for k in gefunden
+            if _passt(suche, k.name, k.spitzname, k.adresse, k.firma, k.telefon, k.nummern, k.adressen)
+        ]
+    return sorted(gefunden, key=lambda k: (reihenfolge(k.name), k.adresse))
 
 
 def vorschlagen(
@@ -225,10 +250,10 @@ def vorschlagen(
     „arbeit" tippt, meint die Arbeitsadresse; passt der Name, kommen alle,
     die bevorzugte zuerst.
     """
-    kern = anfang.strip().lower()
+    kern = _falten(anfang.strip())
     if not kern:
         return []
-    muster = f"%{kern}%"
+    muster = _vorauswahl(anfang.strip().lower())
     frage = (
         select(Kontakt)
         .where(
@@ -240,20 +265,29 @@ def vorschlagen(
             ),
         )
         .order_by(Kontakt.verwendet.desc(), Kontakt.name, Kontakt.adresse)
-        .limit(grenze * 3)
     )
+    # ⚠️ **Die Grenze zählt Treffer, nicht Zeilen der Vorauswahl.** Mit Umlauten findet das Muster mehr, als passt
+    # (``_vorauswahl``); die Zeilen kommen deshalb in Bloecken, und es wird gelesen, bis die Grenze voll ist.
+    if kern.isascii():
+        frage = frage.limit(grenze * 3)
+    else:
+        frage = frage.execution_options(yield_per=grenze * 3)
     aus: list[tuple[Kontakt, str]] = []
-    for k in db.execute(frage).scalars().all():
-        # ⚠️ Nur, wem man schreiben kann. Ein Vorschlag ohne Adresse setzte
-        # ein leeres Feld ein.
-        kandidaten = [k.adresse] if k.adresse else []
-        kandidaten += [a["adresse"] for a in _json_liste(k.adressen) if a.get("adresse") and a["adresse"] not in kandidaten]
-        if kern not in k.name.lower():
-            kandidaten = [a for a in kandidaten if kern in a]
-        for adresse in kandidaten:
-            aus.append((k, adresse))
-            if len(aus) >= grenze:
-                return aus
+    zeilen = db.execute(frage).scalars()
+    try:
+        for k in zeilen:
+            # ⚠️ Nur, wem man schreiben kann. Ein Vorschlag ohne Adresse setzte
+            # ein leeres Feld ein.
+            kandidaten = [k.adresse] if k.adresse else []
+            kandidaten += [a["adresse"] for a in _json_liste(k.adressen) if a.get("adresse") and a["adresse"] not in kandidaten]
+            if kern not in _falten(k.name):
+                kandidaten = [a for a in kandidaten if kern in _falten(a)]
+            for adresse in kandidaten:
+                aus.append((k, adresse))
+                if len(aus) >= grenze:
+                    return aus
+    finally:
+        zeilen.close()
     return aus
 
 

@@ -890,3 +890,45 @@ def test_der_import_nennt_was_nicht_hineinkam_und_warum(klient):
         assert antwort.status_code == 400, antwort.text
         assert antwort.json()["detail"] == "vcard_keine_karte"
     assert [k["name"] for k in klient.get("/api/kontakte").json()] == ["Nora"]
+
+
+# --- Umlaute und Akzente in Suche und Vorschlag (20.12.2026) ----------------- #
+# SQLites ``lower`` und ``LIKE`` falten nur ASCII: „öz“ fand „Özdemir“ nicht, „élo“ nicht „Éloïse“, weder in der
+# Kontaktliste noch beim Tippen einer Adresse.
+
+
+@pytest.mark.parametrize("suche", ["öz", "ÖZ", "Özdem", "özdemir"])
+def test_die_suche_faltet_auch_umlaute(klient, db, suche):
+    einrichten(klient)
+    person = db.query(Benutzer).one()
+    kontakte.anlegen(db, person, "a.oezdemir@example.org", "Ayşe Özdemir")
+    kontakte.anlegen(db, person, "bernd@example.org", "Bernd Ozan")
+
+    assert [k["name"] for k in klient.get("/api/kontakte", params={"suche": suche}).json()] == ["Ayşe Özdemir"]
+    assert [z["name"] for z in klient.get("/api/kontakte/vorschlag", params={"anfang": suche}).json()] == [
+        "Ayşe Özdemir"
+    ]
+
+
+def test_akzente_in_firma_und_name_werden_gefunden(db, person):
+    kontakte.anlegen(db, person, "eloise@example.org", "Éloïse Martin", firma="Bäckerei Groß")
+    kontakte.anlegen(db, person, "otto@example.org", "Otto")
+
+    assert [k.name for k in kontakte.meine(db, person, "éloï")] == ["Éloïse Martin"]
+    assert [k.name for k in kontakte.meine(db, person, "BÄCKEREI")] == ["Éloïse Martin"]
+    assert [k.name for k, _ in kontakte.vorschlagen(db, person, "ÉLO")] == ["Éloïse Martin"]
+    # Wie bisher: ASCII findet ASCII, ohne Treffer bleibt die Liste leer.
+    assert [k.name for k in kontakte.meine(db, person, "otto")] == ["Otto"]
+    assert kontakte.meine(db, person, "xyzzy") == []
+
+
+def test_der_vorschlag_bleibt_bei_seiner_grenze(db, person):
+    """Ein Platzhalter für jeden Umlaut der Eingabe macht die Vorauswahl der Datenbank weiter; gezählt wird trotzdem
+    nur, was wirklich passt, und nicht mehr als die Grenze."""
+    for i in range(30):
+        kontakte.anlegen(db, person, f"u{i}@example.org", f"Uzan {i}")
+    for i in range(3):
+        kontakte.anlegen(db, person, f"oe{i}@example.org", f"Özil {i}")
+
+    treffer = kontakte.vorschlagen(db, person, "öz", grenze=8)
+    assert sorted(k.name for k, _ in treffer) == ["Özil 0", "Özil 1", "Özil 2"]
