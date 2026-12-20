@@ -818,6 +818,49 @@ def test_ein_gescheiterter_nachhol_durchgang_ruht_bis_zum_takt(monkeypatch, nach
     assert "postfach" in takt._unfertig  # noqa: SLF001 - der nächste Takt versucht es wieder
 
 
+@pytest.mark.parametrize("schloss_frist", [None, 5.0])
+def test_die_zeile_ueber_ein_besetztes_schloss_nennt_konto_abgleichen(db, konto, monkeypatch, caplog, schloss_frist):
+    """Wer wartet und aufgibt, liest als Halter die Stelle in ``konto_abgleichen``, nicht die Hülle."""
+    import logging
+
+    server = StatusServer()
+    server.anlegen("INBOX")
+    monkeypatch.setattr(abgleich.imapdienst, "verbinden", lambda *a, **k: server)
+    drin, weiter = threading.Event(), threading.Event()
+    echt = abgleich.ordner_abgleichen
+
+    def haengen(*a, **kw):
+        drin.set()
+        weiter.wait(5)
+        return echt(*a, **kw)
+
+    monkeypatch.setattr(abgleich, "ordner_abgleichen", haengen)
+
+    def runde():
+        from app.db import SessionLocal
+
+        with SessionLocal() as eigene:
+            abgleich.konto_abgleichen(eigene, eigene.get(type(konto), konto.id), schloss_frist=schloss_frist)
+
+    faden = threading.Thread(target=runde, daemon=True)
+    faden.start()
+    assert drin.wait(5)
+    caplog.set_level(logging.INFO, logger="nexmail.abgleich")
+    marke = abgleich.SCHLOSS_FRIST.set(0.05)
+    try:
+        with pytest.raises(abgleich.WartenFehler):
+            with abgleich.HALTER.schloss(konto.id):
+                pass
+    finally:
+        abgleich.SCHLOSS_FRIST.reset(marke)
+        weiter.set()
+        faden.join(5)
+    zeilen = [r.getMessage() for r in caplog.records if "gave up on the mailbox lock" in r.getMessage()]
+    assert len(zeilen) == 1
+    assert "held by abgleich.py:" in zeilen[0]
+    assert " konto_abgleichen " in zeilen[0], zeilen[0]
+
+
 def test_ein_weckruf_vor_der_zeit_dreht_keine_gewoehnliche_runde(db, konto, monkeypatch, nachholen_frei):
     """Ohne Unfertiges weckt ``_wecken`` die Schleife, aber über alle Postfächer geht es erst zum Takt."""
     runden = []

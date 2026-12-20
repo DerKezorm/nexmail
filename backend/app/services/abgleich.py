@@ -492,8 +492,22 @@ class Kontoschloss:
         self._schloss.release()
 
 
+#: Rahmen, die ein Schloss nur weiterreichen; ``_wer`` nennt die Stelle darüber.
+_DURCHREICHER = frozenset({"_schloss_nehmen"})
+
+
 def _wer(rahmen) -> str:
-    """Die Stelle samt Faden, an der ein Schloss genommen wird."""
+    """Die Stelle samt Faden, an der ein Schloss genommen wird.
+
+    Hüllen (``contextlib``, ``_schloss_nehmen``) werden übersprungen: Die Zeile
+    über ein besetztes Schloss soll ``konto_abgleichen`` nennen, nicht
+    ``enter_context``.
+    """
+    while rahmen.f_back is not None and (
+        rahmen.f_code.co_filename.replace("\\", "/").endswith("/contextlib.py")
+        or rahmen.f_code.co_name in _DURCHREICHER
+    ):
+        rahmen = rahmen.f_back
     datei = rahmen.f_code.co_filename.replace("\\", "/").rsplit("/", 1)[-1]
     return f"{datei}:{rahmen.f_lineno} {rahmen.f_code.co_name} (thread {threading.current_thread().name})"
 
