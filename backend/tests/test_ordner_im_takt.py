@@ -721,6 +721,91 @@ def test_nach_einer_nachhol_runde_wartet_die_regel_wie_im_takt(db, konto, monkey
     assert angewandt == ["Zwei"]
 
 
+def _zwei_ordner(db, konto, monkeypatch):
+    server = StatusServer()
+    for pfad in ("INBOX", "Archiv"):
+        server.anlegen(pfad)
+        server.einwerfen(pfad, 1, f"Eins in {pfad}")
+    monkeypatch.setattr(abgleich.imapdienst, "verbinden", lambda *a, **k: server)
+    abgleich.konto_abgleichen(db, konto)
+    for pfad in ("INBOX", "Archiv"):
+        server.einwerfen(pfad, 2, f"Zwei in {pfad}")
+    return server
+
+
+def _nach_dem_posteingang(monkeypatch, danach):
+    echt = abgleich.ordner_abgleichen
+
+    def abgleichen(klient, db, konto, eintrag, **kw):
+        runde = echt(klient, db, konto, eintrag, **kw)
+        if eintrag.pfad == "INBOX":
+            danach(konto)
+        return runde
+
+    monkeypatch.setattr(abgleich, "ordner_abgleichen", abgleichen)
+
+
+def test_platz_zwischen_zwei_ordnern_zaehlt_als_platz_gemacht(db, konto, monkeypatch):
+    """Was ``konto_abgleichen`` in ``Runde`` schreibt, wenn nach dem Posteingang jemand wartet."""
+    _zwei_ordner(db, konto, monkeypatch)
+    faeden = []
+
+    def jemand_wartet(k):
+        schloss = abgleich.HALTER.schloss(k.id)
+
+        def warten():
+            with abgleich.HALTER.schloss(k.id):
+                pass
+
+        faden = threading.Thread(target=warten, daemon=True)
+        faden.start()
+        faeden.append(faden)
+        frist = time.monotonic() + 5
+        while not schloss.wird_gewartet() and time.monotonic() < frist:
+            time.sleep(0.01)
+
+    _nach_dem_posteingang(monkeypatch, jemand_wartet)
+    runden = abgleich.konto_abgleichen(db, konto, nur_geaenderte=True, bis=time.monotonic() + 30)
+    for faden in faeden:
+        faden.join(5)
+    assert runden["INBOX"].platz_gemacht
+    assert runden["INBOX"].weiter_bei == "Archiv"
+    assert "Archiv" not in runden
+
+
+def test_an_der_zeitgrenze_zwischen_zwei_ordnern_geht_es_beim_naechsten_weiter(db, konto, monkeypatch):
+    _zwei_ordner(db, konto, monkeypatch)
+    bis = time.monotonic() + 30
+    jetzt = {"t": None}
+    echt_uhr = abgleich.time.monotonic
+
+    def nach_der_grenze(_k):
+        jetzt["t"] = bis + 1
+
+    monkeypatch.setattr(abgleich.time, "monotonic", lambda: jetzt["t"] if jetzt["t"] is not None else echt_uhr())
+    _nach_dem_posteingang(monkeypatch, nach_der_grenze)
+    runden = abgleich.konto_abgleichen(db, konto, nur_geaenderte=True, bis=bis)
+    assert runden["INBOX"].unfertig
+    assert not runden["INBOX"].platz_gemacht
+    assert runden["INBOX"].weiter_bei == "Archiv"
+
+
+def test_ein_weckruf_vor_der_zeit_dreht_keine_gewoehnliche_runde(db, konto, monkeypatch, nachholen_frei):
+    """Ohne Unfertiges weckt ``_wecken`` die Schleife, aber über alle Postfächer geht es erst zum Takt."""
+    runden = []
+    monkeypatch.setattr(takt, "einmal", lambda nachholen=False: runden.append(nachholen) or {})
+    faden = threading.Thread(target=takt._schleife, args=(1000,), daemon=True)  # noqa: SLF001
+    faden.start()
+    for _ in range(5):
+        time.sleep(0.05)
+        takt._wecken.set()  # noqa: SLF001
+    time.sleep(0.2)
+    takt._halt.set()  # noqa: SLF001
+    takt._wecken.set()  # noqa: SLF001
+    faden.join(5)
+    assert runden == []
+
+
 def test_ein_klick_bekommt_das_schloss_binnen_eines_blocks(db, konto, monkeypatch):
     """Eine begrenzte Runde macht nach jedem Block Platz, nicht erst nach dem Ordner."""
     server = StatusServer()
