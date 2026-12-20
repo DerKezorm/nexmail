@@ -24,6 +24,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import type { Datumsgruppe } from '../lib/format'
+import type { Kopfzahlen } from '../lib/kopfzahlen'
 import { anzeigename, gruppeVon, kurzesDatum, planzeit } from '../lib/format'
 import { Postfachzeichen, type Postfachmerkmale } from './Postfachzeichen'
 import { Schlagwortmarke } from './Schlagwortmarke'
@@ -47,6 +48,8 @@ export interface Wischen {
 
 interface Props {
   nachrichten: Nachricht[]
+  /** Was der Kopf zählt, vom Server (`lib/kopfzahlen.ts`); ohne die Angabe die geladenen Zeilen. */
+  zahlen?: Kopfzahlen | null
   konten: Konto[]
   gewaehlt: string | null
   aufWahl: (id: string, mitStrg: boolean, mitUmschalt: boolean) => void
@@ -118,6 +121,7 @@ export function Nachrichtenliste({
   mehrfach,
   postfachZeigen,
   titel,
+  zahlen = null,
   aufKontext,
   aufZiehen,
   kompakt = false,
@@ -149,7 +153,8 @@ export function Nachrichtenliste({
      Nachricht, die man gerade gesucht hat. */
   const [offeneStraenge, setOffeneStraenge] = useState<Record<string, Nachricht[]>>({})
   const { t, i18n } = useTranslation()
-  const ungelesen = nachrichten.filter((n) => !n.gelesen).length
+  const ungelesen = zahlen?.ungelesen ?? nachrichten.filter((n) => !n.gelesen).length
+  const anzahl = zahlen?.anzahl ?? nachrichten.length
 
   /* Was in der zweiten Kopfzeile steht. Einmal benannt, weil die Zeile selbst
      wegfallen muss, wenn nichts davon zutrifft. */
@@ -224,9 +229,9 @@ export function Nachrichtenliste({
             {titel}
           </h2>
           <span className="min-w-0 shrink-[100] truncate text-[11px] tabular-nums text-fg-4">
-            {nachrichten.length === 1
+            {anzahl === 1
               ? t('liste.anzahl_eine')
-              : t('liste.anzahl_viele', { count: nachrichten.length })}
+              : t('liste.anzahl_viele', { count: anzahl })}
             {ungelesen > 0 && (
               <span className={amTelefon ? 'hidden sm:inline' : undefined}>
                 {` · ${t('liste.ungelesen', { count: ungelesen })}`}

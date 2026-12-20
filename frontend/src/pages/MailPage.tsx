@@ -22,6 +22,7 @@ import type { Ziel } from '../components/Ordnerspalte'
 import type { MenueEintrag } from '../components/Kontextmenue'
 import { Dialog, IconButton } from '../ds'
 import type { Lesemodus } from '../lib/lesemodus'
+import { kopfzahlen } from '../lib/kopfzahlen'
 import type { Ausgangseintrag, Konto, Nachricht, Ordner, Schlagwort } from '../daten/typen'
 import type { VolleNachricht } from '../api/laden'
 import type { Verfassart } from '../components/VerfassenFenster'
@@ -231,6 +232,15 @@ export function MailPage(p: Props) {
     ) : (
       <Nachrichtenliste
         nachrichten={sichtbar}
+        zahlen={kopfzahlen({
+          ziel,
+          ordner: p.ordner,
+          konten: p.konten,
+          gruppe: p.gruppe,
+          filter: p.filter ?? 'alle',
+          schlagwortFilter: p.schlagwortFilter ?? '',
+          suche: Boolean(p.suchbefund),
+        })}
         konten={p.konten}
         gewaehlt={p.gewaehlt}
         aufWahl={p.aufWahl}
