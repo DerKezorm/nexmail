@@ -151,7 +151,7 @@ http-ece==1.2.1
 # Dienst gewesen, und der erfuehre dann jede Absenderdomain aus der Post.
 # Reines Python, ohne eigene Abhaengigkeiten. Am 27.09.2026 gegen api.osv.dev
 # geprueft: null Meldungen.
-dnspython==2.8.0
+dnspython==2.9.2
 
 # Profilbilder (services/profilbild.py): jedes Bild wird neu gezeichnet, als
 # quadratisches WebP. Dieselben Fassungen wie nexnotes, damit sich beide Apps
