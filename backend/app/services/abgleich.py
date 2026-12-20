@@ -831,14 +831,18 @@ def ordner_abgleichen(
     *,
     bis: float | None = None,
     status: dict[bytes, int] | None = None,
+    platz_je_block: bool = False,
 ) -> Runde:
     """Einen Ordner auf Stand bringen.
 
     ``bis`` ist ein Zeitpunkt auf ``time.monotonic()``: Danach hört das Holen
     nach dem laufenden Block auf (``Runde.unfertig``), mindestens ein Block
-    kommt aber immer. ⚠️ **Eine begrenzte Runde macht auch nach jedem Block
-    Platz**, wenn jemand auf das Postfach wartet (``Runde.platz_gemacht``):
-    Ein Block dauert Sekunden, die ganze Runde bis zur Grenze. ``status`` ist, was ``STATUS`` vorher sagte; damit
+    kommt aber immer. ``platz_je_block`` (nur zusammen mit ``bis``): nach
+    jedem Block Platz machen, wenn jemand auf das Postfach wartet
+    (``Runde.platz_gemacht``); ein Block dauert Sekunden, die ganze Runde bis
+    zur Grenze. Das tun die Runden von ``konto_abgleichen`` (Takt, Nachholen);
+    das Öffnen eines Ordners (``ordner_nachziehen``) zählt seine Runden und
+    macht keinen Platz. ``status`` ist, was ``STATUS`` vorher sagte; damit
     berichtigt der Abgleich die Ungelesenen auch jenseits von ``FLAGS_FENSTER``.
     """
     runde = Runde()
@@ -920,7 +924,7 @@ def ordner_abgleichen(
     naechste_meldung = FORTSCHRITT_JE
     if melden:
         logger.info("%s: fetching %d messages.", ordner.pfad, len(neue))
-    schloss = HALTER.schloss(konto.id) if bis is not None else None
+    schloss = HALTER.schloss(konto.id) if bis is not None and platz_je_block else None
     for start in range(0, len(neue), BLOCK):
         if schloss is not None and start and schloss.wird_gewartet():
             runde.unfertig = True
@@ -2109,7 +2113,7 @@ def konto_abgleichen(
                 ordner_seit = time.monotonic()
                 try:
                     ergebnis[pfad] = ordner_abgleichen(
-                        klient, db, konto, eintrag, bis=bis, status=status
+                        klient, db, konto, eintrag, bis=bis, status=status, platz_je_block=True
                     )
                     if ergebnis[pfad].unfertig:
                         # Mitten im Ordner aufgehört: Dort geht es weiter.

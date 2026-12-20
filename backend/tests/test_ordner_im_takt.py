@@ -844,6 +844,51 @@ def test_ein_klick_bekommt_das_schloss_binnen_eines_blocks(db, konto, monkeypatc
     assert ergebnis["INBOX"].weiter_bei == "INBOX"
 
 
+def test_das_oeffnen_eines_ordners_macht_nicht_nach_jedem_block_platz(db, konto, monkeypatch):
+    """Wie vor dem Nachholen: Seine Runden sind als ganze Runden gezählt, Platz gibt es dazwischen."""
+    from app.models import Nachricht, Ordner
+
+    server = StatusServer()
+    server.anlegen("INBOX")
+    server.anlegen("Archiv")
+    monkeypatch.setattr(abgleich.imapdienst, "verbinden", lambda *a, **k: server)
+    abgleich.konto_abgleichen(db, konto)
+    for uid in range(1, abgleich.BLOCK * 3 + 1):
+        server.einwerfen("Archiv", uid, f"Mail {uid}")
+    archiv = db.query(Ordner).filter_by(konto_id=konto.id, pfad="Archiv").one()
+    echt = server.fetch
+    erster_block = threading.Event()
+
+    def langsam(uids, felder):
+        if len(uids) > 1:
+            erster_block.set()
+            time.sleep(0.2)
+        return echt(uids, felder)
+
+    monkeypatch.setattr(server, "fetch", langsam)
+    monkeypatch.setattr(abgleich, "ORDNER_OEFFNEN_RUNDEN", 1)
+    monkeypatch.setattr(abgleich, "IM_FADEN", True)  # sonst liefe es gleich, ohne Wartenden
+    faeden = []
+    echt_faden = threading.Thread
+
+    def faden(target, **k):
+        f = echt_faden(target=target, **k)
+        faeden.append(f)
+        return f
+
+    monkeypatch.setattr(abgleich.threading, "Thread", faden)
+    assert abgleich.ordner_nachziehen(konto.id, archiv.id)
+    assert erster_block.wait(10)
+    from app.db import SessionLocal
+
+    with abgleich.HALTER.schloss(konto.id), SessionLocal() as eigene:
+        da = eigene.query(Nachricht).filter_by(ordner_id=archiv.id).count()
+    for f in faeden:
+        f.join(10)
+    assert len(faeden) == 1
+    assert da == abgleich.BLOCK * 3
+
+
 # --- Der Takt überspringt einen unveränderten Posteingang (20.12.2026) ------ #
 
 
