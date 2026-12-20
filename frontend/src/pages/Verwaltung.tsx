@@ -19,6 +19,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, modulAnfrage } from '../api/client'
 import { verbindenAnfrage } from '../api/verbinden'
+import { sprachenFetcher } from '../lib/sprachname'
 import { InterfacesCard } from '../vendor/nexschluessel/InterfacesCard'
 import { McpOperatorSettings } from '../vendor/nexmcp'
 import { ConnectionsOperatorCard } from '../vendor/nexverbinden'
@@ -63,6 +64,9 @@ export function ServerVerbindungen({ dokuHref }: { dokuHref?: string }) {
   )
 }
 
+/** Die Liste mit Namen für Sprachen, deren Datei keinen nennt (`lib/sprachname.ts`). */
+const SPRACHEN_ABRUF = sprachenFetcher(() => BASIS, '/api/locales')
+
 /** Server › Allgemein › Sprachen (Modul sprachen 1.0.0): die Vorlage macht die Seite aus nexmails englischen Texten. */
 function Sprachen() {
   const [vorlage, setVorlage] = useState<Awaited<ReturnType<typeof englischeTexte>> | undefined>(undefined)
@@ -75,7 +79,7 @@ function Sprachen() {
       base="/api/locales"
       template={vorlage}
       onChange={eigeneSprachenVergessen}
-      fetcher={(pfad, init) => fetch(`${BASIS}${pfad}`, { credentials: 'include', ...init })}
+      fetcher={SPRACHEN_ABRUF}
     />
   )
 }

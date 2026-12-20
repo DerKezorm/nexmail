@@ -27,6 +27,7 @@ import { kontenVariables } from '../vendor/nexkonten/konten'
 import { postVariables } from '../vendor/nexpost/post'
 import { ownLanguages } from '../vendor/nexsprachen/languages'
 import { languageForModules, withModules, type Texts } from '../vendor/nexsprachen/sprachen'
+import { sprachenFetcher } from '../lib/sprachname'
 
 export const SPRACHEN = [
   { code: 'de', name: 'Deutsch' },
@@ -49,7 +50,8 @@ function basis(): string {
 /** Die eigenen Sprachen des Betreibers (Modul sprachen, Server › Allgemein › Sprachen), mit nexmails Basis-Pfad. */
 export const eigeneSprachen = ownLanguages({
   base: '/api/locales',
-  fetcher: (pfad, init) => fetch(`${basis()}${pfad}`, { credentials: 'include', ...init }),
+  // Mit Namen für Sprachen, deren Datei keinen nennt (`lib/sprachname.ts`).
+  fetcher: sprachenFetcher(basis, '/api/locales'),
 })
 
 /** Die eingebauten Sprachen in der Form des Moduls (`useLanguageOptions`). */
