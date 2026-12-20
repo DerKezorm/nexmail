@@ -103,6 +103,15 @@ class Bericht:
     abgeschnitten: bool = False
     #: Wahr, wenn jemand abgebrochen hat. Was bis dahin drin ist, bleibt drin.
     abgebrochen: bool = False
+    #: Nur beim ZIP mit Ordnerbaum: wie viele Ordner der Baum hat, wie viele fertig sind und welcher gerade dran ist
+    #: (Pfad im ZIP, mit ``/`` getrennt). Bei einer einzelnen mbox bleibt alles leer.
+    ordner_gesamt: int = 0
+    ordner_fertig: int = 0
+    ordner_jetzt: str = ""
+    #: Neu angelegte Ordner (Pfad unter dem Ziel, mit ``/``).
+    ordner_angelegt: list[str] = field(default_factory=list)
+    #: Ordner, die nicht angelegt oder nicht befüllt werden konnten; ihre Unterordner fallen mit weg.
+    ordner_fehler: list[str] = field(default_factory=list)
 
 
 class AustauschFehler(Meldung, RuntimeError):
@@ -397,8 +406,11 @@ def importieren(
     strom,
     bericht: Bericht | None = None,
     halt: threading.Event | None = None,
+    leer_erlaubt: bool = False,
 ) -> Bericht:
     """Eine mbox in einen Ordner einspielen.
+
+    ``leer_erlaubt``: Im Ordnerbaum eines ZIP ist eine leere mbox ein leerer Ordner, kein Versehen.
 
     ⚠️ **Unter dem Schloss des Kontos, und zwar die ganze Zeit.** Apple lässt
     genau eine Verbindung je Postfach zu; ein Import über eine Stunde hält den
@@ -453,7 +465,7 @@ def importieren(
 
             # ⚠️ **Keine einzige Nachricht heisst: das war keine mbox** (20.12.2026). Eine Notiz oder ein ZIP „gelang“
             # mit null Mails und ohne ein Wort, und wer die Datei verwechselt hatte, hielt den Ordner für leer.
-            if bericht.gelesen == 0 and not bericht.abgebrochen:
+            if bericht.gelesen == 0 and not bericht.abgebrochen and not leer_erlaubt:
                 raise AustauschFehler("mbox_ohne_nachrichten")
 
             # ⚠️ Ohne das steht die Post auf dem Server und nicht in der Liste —
@@ -723,8 +735,13 @@ def _lauf(vorgang: Vorgang, datei: Path) -> None:
         ordner = db.get(Ordner, vorgang.ordner_id)
         if konto is None or ordner is None:
             raise AustauschFehler("import_ziel_weg")
-        with datei.open("rb") as strom:
-            importieren(db, konto, ordner, strom, vorgang.bericht, vorgang.halt)
+        if datei.suffix == ".zip":
+            from .umzugsbaum import baum_importieren
+
+            baum_importieren(db, konto, ordner, datei, vorgang.bericht, vorgang.halt)
+        else:
+            with datei.open("rb") as strom:
+                importieren(db, konto, ordner, strom, vorgang.bericht, vorgang.halt)
     except AustauschFehler as fehler:
         vorgang.fehler, vorgang.fehler_werte = fehler.kennung, dict(fehler.werte)
         logger.info("Import %s ended: %s.", vorgang.id, fehler.kennung)

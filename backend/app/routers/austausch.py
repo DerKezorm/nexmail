@@ -18,6 +18,7 @@ import secrets
 from collections.abc import Iterator
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -25,7 +26,7 @@ from sqlalchemy import func, select
 from ..config import get_settings
 from ..deps import AngemeldeterBenutzer, DbSession
 from ..models import Konto, Nachricht, Ordner
-from ..services import austausch as dienst
+from ..services import austausch as dienst, umzugsbaum
 from ..services.mime import anhang_disposition
 from ..meldung import MeldungHttp
 
@@ -67,6 +68,13 @@ class Vorgangsstand(BaseModel):
     fehler_gesamt: int
     abgeschnitten: bool
     abgebrochen: bool
+    #: Nur beim ZIP mit Ordnerbaum (sonst 0 und leer): Ordner im Baum, davon fertig, der gerade laufende (Pfad im ZIP),
+    #: neu angelegte und solche, die nicht angelegt oder befüllt werden konnten.
+    ordner_gesamt: int = 0
+    ordner_fertig: int = 0
+    ordner_jetzt: str = ""
+    ordner_angelegt: list[str] = []
+    ordner_fehler: list[str] = []
 
 
 def _stand(vorgang: dienst.Vorgang) -> Vorgangsstand:
@@ -85,6 +93,11 @@ def _stand(vorgang: dienst.Vorgang) -> Vorgangsstand:
         fehler_gesamt=b.fehler_gesamt,
         abgeschnitten=b.abgeschnitten,
         abgebrochen=b.abgebrochen,
+        ordner_gesamt=b.ordner_gesamt,
+        ordner_fertig=b.ordner_fertig,
+        ordner_jetzt=b.ordner_jetzt,
+        ordner_angelegt=list(b.ordner_angelegt),
+        ordner_fehler=list(b.ordner_fehler),
     )
 
 
@@ -154,6 +167,16 @@ async def einspielen(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="datei_leer"
         )
+
+    # ⚠️ **Ein ZIP wird am Anfang erkannt, nicht am Namen**, und vor dem Vorgang am Verzeichnis geprüft: Was zu groß,
+    # zu tief, verschlüsselt oder ohne mbox ist, wird gleich abgewiesen, und die Datei geht sofort weg.
+    if umzugsbaum.ist_zip(pfad):
+        pfad = pfad.rename(pfad.with_suffix(".zip"))
+        try:
+            await run_in_threadpool(umzugsbaum.pruefen, pfad)
+        except dienst.AustauschFehler as fehler:
+            pfad.unlink(missing_ok=True)
+            raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from None
 
     vorgang = dienst.vorgang_starten(
         person.id, konto.id, ordner.id, datei.filename or "mbox", pfad
