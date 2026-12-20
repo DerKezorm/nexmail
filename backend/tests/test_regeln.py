@@ -540,3 +540,66 @@ def test_eine_fremde_signatur_gehoert_mir_nicht(db, postfach):
 
     with pytest.raises(signaturen.SignaturFehler):
         signaturen.entfernen(db, person, seine.id)
+
+
+# --- B-002: Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
+
+
+@pytest.fixture
+def weg_beim_warten(monkeypatch):
+    """Wer das Schloss nimmt, findet die genannten Zeilen schon entfernt vor (wie nach einem Abgleich)."""
+    from sqlalchemy import delete
+
+    from app.db import SessionLocal
+    from app.services import abgleich
+
+    echt = abgleich.HALTER.schloss
+    kennungen: list[int] = []
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            if kennungen:
+                with SessionLocal() as andere:
+                    andere.execute(delete(Nachricht).where(Nachricht.id.in_(kennungen)))
+                    andere.commit()
+                kennungen.clear()
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+    return kennungen
+
+
+def test_gelesen_uebergeht_eine_mail_die_beim_warten_verschwand(db, postfach, server, weg_beim_warten):
+    """„Jetzt anwenden" auf einen großen Ordner wartet gern auf einen laufenden Abgleich."""
+    person, konto, posteingang, _ = postfach
+    bleibt = _mail(db, person, konto, posteingang, 1, betreff="Newsletter")
+    geht = _mail(db, person, konto, posteingang, 2, betreff="Newsletter")
+    _regel(db, person, NEWSLETTER, [{"art": "gelesen"}])
+    weg_beim_warten.append(geht.id)
+
+    stand = regeln.anwenden(db, person, [bleibt, geht])
+
+    assert stand["gelesen"] == 1
+    assert server.gesetzt == [("INBOX", (1,), rb"\Seen")]
+    db.expire_all()
+    assert db.get(Nachricht, bleibt.id).gelesen is True
+
+
+def test_verschieben_einer_mail_die_beim_warten_verschwand_haelt_nichts_auf(
+    db, postfach, server, weg_beim_warten
+):
+    """Die Regeln laufen im Abgleich: Eine fortgegangene Mail darf ihn nicht abbrechen."""
+    person, konto, posteingang, archiv = postfach
+    n = _mail(db, person, konto, posteingang, 1, betreff="Newsletter")
+    _regel(db, person, NEWSLETTER, [{"art": "verschieben", "wert": str(archiv.id)}])
+    weg_beim_warten.append(n.id)
+
+    stand = regeln.anwenden(db, person, [n])
+
+    assert stand["verschoben"] == 0

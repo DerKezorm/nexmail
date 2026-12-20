@@ -168,7 +168,7 @@ def anwenden(db: Session, person: Benutzer, nachrichten: list[Nachricht]) -> dic
     Gibt zurück, wie oft welche Aktion gegriffen hat. Das Verschieben läuft
     über ``handeln`` — also mit IMAP-Befehl und Abgleich, nicht nur lokal.
     """
-    from . import handeln as handelndienst
+    from . import abgleich, handeln as handelndienst
     from . import schlagworte as schlagwortdienst
 
     stand = {
@@ -252,6 +252,9 @@ def anwenden(db: Session, person: Benutzer, nachrichten: list[Nachricht]) -> dic
         try:
             handelndienst.verschieben(db, frisch, ziel)
             stand["verschoben"] += len(frisch)
+        except abgleich.NachrichtWeg:
+            # Beim Warten auf das Postfach schon fortgegangen: nichts zu tun.
+            continue
         except handelndienst.HandelnFehler as fehler:
             # ⚠️ Eine Regel, die nicht greift, darf den Abgleich nicht
             # abbrechen - sonst kommt wegen einer krummen Regel gar keine Post
@@ -278,9 +281,13 @@ def _flag_setzen(
         ordner = db.get(Ordner, ordner_id)
         if ordner is None or not nachrichten:
             continue
-        uids = [n.uid for n in nachrichten.values()]
         try:
             with abgleich.HALTER.schloss(ordner.konto_id):
+                # ⚠️ Was beim Warten auf das Schloss verschwand, bleibt draußen (B-002).
+                da = abgleich.noch_vorhanden(db, list(nachrichten.values()))
+                if not da:
+                    continue
+                uids = [n.uid for n in da]
                 klient = imapdienst.fuer_konto(db, ordner.konto)
                 try:
                     klient.select_folder(ordner.pfad, readonly=False)
@@ -296,7 +303,7 @@ def _flag_setzen(
             # Abgleich nicht abbrechen.
             logger.warning("A rule could not set %s: %s", spalte, fehler)
             continue
-        for nachricht in nachrichten.values():
+        for nachricht in da:
             setattr(nachricht, spalte, True)
         gesetzt += len(uids)
     db.commit()
