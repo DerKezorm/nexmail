@@ -52,6 +52,7 @@ class Adapter(StandardAdapter):
         self.ids: dict[str, str] = {}
         self._clients: list[Any] = []
         self._angemeldet: dict[str, Any] = {}
+        self._sitzungen: list[Any] = []
         with SessionLocal() as db:
             for rolle in ("operator", "owner", "other"):
                 person = Benutzer(
@@ -103,6 +104,13 @@ class Adapter(StandardAdapter):
     def stop(self) -> None:
         for client in self._clients:
             client.__exit__(None, None, None)
+        # ⚠️ **Die Sitzungen aus ``store`` schließen** (20.12.2026). Offen
+        # gelassen hielt die letzte nach ``nexki.ask`` die Schreibsperre der
+        # Datenbank, bis der Müllsammler sie fand; die nächste Datei im selben
+        # Prozess (``tests/nexsicherung``) endete in „database is locked“.
+        for sitzung in self._sitzungen:
+            sitzung.close()
+        self._sitzungen.clear()
 
     def client(self, role: str) -> Any:
         from fastapi.testclient import TestClient
@@ -130,8 +138,9 @@ class Adapter(StandardAdapter):
         from app.db import SessionLocal
         from app.services import ki_store
 
-        self._sitzung = SessionLocal()
-        return ki_store.store_fuer(self._sitzung)
+        sitzung = SessionLocal()
+        self._sitzungen.append(sitzung)
+        return ki_store.store_fuer(sitzung)
 
     def account_id(self, role: str) -> Any:
         return self.ids[role]
