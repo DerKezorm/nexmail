@@ -52,6 +52,19 @@ def zone_der_anwendung(db) -> tzinfo:
     return zone(einstellung_lesen(db, SCHLUESSEL_ZEITZONE) or get_settings().zeitzone)
 
 
+def anzeigezone(db) -> tzinfo | None:
+    """Die Zone, in der nexmail Uhrzeiten in Text schreibt, der hinausgeht
+    (Zitat- und Weiterleitungskopf): die eingestellte, sonst ``None`` für die
+    Zone des Rechners.
+
+    ⚠️ **Ohne Einstellung nicht UTC.** Die Oberfläche nimmt dann die Zone des
+    Browsers; die kennt der Server nicht, die des Rechners (``TZ``) kommt ihr
+    näher als UTC.
+    """
+    name = zonenname_der_anwendung(db)
+    return zone(name) if name else None
+
+
 def zonenname_der_anwendung(db) -> str:
     """Der **Name** der eingestellten Zone, nicht das Objekt.
 

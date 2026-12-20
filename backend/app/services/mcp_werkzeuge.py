@@ -322,6 +322,7 @@ def draft_reply(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     # Hier fragt keine Oberfläche, deren Sprache gälte (Issue #27): die des Kontos, wie bei den Mails an es.
     from .. import anfragesprache
     from . import kontenpost
+    from . import zeit as zeitdienst
 
     sprache = anfragesprache.aus_kopfzeilen(kontenpost.mail_sprache(db, person.id), "")
     entwurf = verfassen.Entwurf(
@@ -330,7 +331,8 @@ def draft_reply(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
         an=an,
         kopie=kopie,
         betreff=verfassen.antwort_betreff(zerlegt.betreff, sprache),
-        html=_text_als_html(args["text"]) + verfassen.zitat_html(zerlegt, sprache),
+        html=_text_als_html(args["text"])
+        + verfassen.zitat_html(zerlegt, sprache, zone=zeitdienst.anzeigezone(db)),
         in_reply_to=zerlegt.message_id,
         references=verfassen.references_fuer_antwort(zerlegt),
     )

@@ -208,6 +208,29 @@ def test_eine_antwort_als_entwurf_schreibt_in_der_sprache_des_kontos(app, monkey
     assert abgelegt[0].betreff == "AW: Frage"
     assert "schrieb" in abgelegt[0].html and "wrote:" not in abgelegt[0].html
 
+def test_das_zitat_der_antwort_steht_in_der_eingestellten_zone(app, monkeypatch):
+    """Wie in der Oberfläche: nicht UTC (``zeit.anzeigezone``)."""
+    from app.db import einstellung_schreiben
+    from app.routers import verfassen as verfassen_router
+    from app.routers.einstellungen import SCHLUESSEL_ZEITZONE
+    from app.services import entwuerfe
+
+    roh = (
+        b"From: Kim <kim@example.com>\r\nTo: owner@example.com\r\nSubject: Frage\r\n"
+        b"Date: Sun, 20 Dec 2026 12:54:00 +0000\r\n"
+        b"Message-ID: <frage@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nGeht morgen?\r\n"
+    )
+    monkeypatch.setattr(verfassen_router, "_roh", lambda db, konto, nachricht: roh)
+    abgelegt: list[Any] = []
+    monkeypatch.setattr(entwuerfe, "ablegen", lambda db, konto, entwurf, ersetzt=None: abgelegt.append(entwurf) or 3)
+    with SessionLocal() as db:
+        einstellung_schreiben(db, SCHLUESSEL_ZEITZONE, "Europe/Berlin")
+        db.commit()
+    antwort = call(app, _schluessel(app, "draft"), "draft_reply", {"message_id": app.mail["owner"], "text": "Ja."})
+    assert not antwort["isError"], antwort
+    assert "On 2026-12-20 13:54, Kim wrote:" in abgelegt[0].html
+
+
 # --- aendern -----------------------------------------------------------------------------------------------------------
 
 

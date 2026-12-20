@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, tzinfo
 from email import message_from_bytes
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
@@ -286,29 +287,41 @@ def weiterleitung_anhang_betreff(betreff: str) -> str:
     return f"Fwd: {kern}" if kern else "Fwd:"
 
 
-def _zitatkopf(zerlegt: mime.Zerlegt, sprache: str | None) -> str:
-    return _koepfe(sprache)["schrieb"].format(datum=zerlegt.datum, wer=zerlegt.von.name or zerlegt.von.adresse)
+def _ortszeit(datum: datetime, zone: tzinfo | None) -> datetime:
+    """Die Zeit einer Mail in der Zone des Benutzers (``zeit.anzeigezone``).
+
+    ⚠️ **``zerlegt.datum`` ist UTC** (``mime._datum``). Bis 20.12.2026 stand
+    sie so im Zitat- und Weiterleitungskopf: „Am 20.12.2026 um 12:54 schrieb"
+    über einer Mail, die um 13:54 kam. ``None`` heißt: die Zone des Rechners.
+    """
+    return datum.astimezone(zone) if zone is not None else datum.astimezone()
 
 
-def zitat_text(zerlegt: mime.Zerlegt, sprache: str | None = None) -> str:
+def _zitatkopf(zerlegt: mime.Zerlegt, sprache: str | None, zone: tzinfo | None) -> str:
+    return _koepfe(sprache)["schrieb"].format(
+        datum=_ortszeit(zerlegt.datum, zone), wer=zerlegt.von.name or zerlegt.von.adresse
+    )
+
+
+def zitat_text(zerlegt: mime.Zerlegt, sprache: str | None = None, zone: tzinfo | None = None) -> str:
     """Das eingerückte Zitat für die Textfassung.
 
     ⚠️ **Zweite Pflegestelle neben ``frontend/src/i18n/``** — wie
     ``_DRUCK_TEXTE`` in ``routers/nachrichten.py``: Eine dritte Sprache
     braucht in ``_KOEPFE`` einen Eintrag, sonst bekommt sie den englischen Kopf.
     """
-    kopf = _zitatkopf(zerlegt, sprache)
+    kopf = _zitatkopf(zerlegt, sprache, zone)
     zeilen = (zerlegt.text or bereinigen.text_aus_html(zerlegt.html, 100_000)).splitlines()
     return kopf + "\n" + "\n".join(f"> {z}" for z in zeilen)
 
 
-def zitat_html(zerlegt: mime.Zerlegt, sprache: str | None = None) -> str:
+def zitat_html(zerlegt: mime.Zerlegt, sprache: str | None = None, zone: tzinfo | None = None) -> str:
     """Dasselbe für die HTML-Fassung.
 
     ⚠️ Das Zitat wird **bereinigt**, bevor es in den Entwurf wandert. Es ist
     fremdes HTML, und daran ändert sich nichts dadurch, dass man es weiterreicht.
     """
-    kopf = _zitatkopf(zerlegt, sprache)
+    kopf = _zitatkopf(zerlegt, sprache, zone)
     rumpf = (
         bereinigen.saeubern(zerlegt.html)
         if zerlegt.html
@@ -321,7 +334,9 @@ def zitat_html(zerlegt: mime.Zerlegt, sprache: str | None = None) -> str:
     )
 
 
-def weiterleitung_html(zerlegt: mime.Zerlegt, sprache: str | None = None) -> str:
+def weiterleitung_html(
+    zerlegt: mime.Zerlegt, sprache: str | None = None, zone: tzinfo | None = None
+) -> str:
     """Der Kopfblock, den weitergeleitete Mails tragen.
 
     ⚠️ **Die Trennzeile unten ist ein Vertrag mit der Oberfläche.**
@@ -335,7 +350,7 @@ def weiterleitung_html(zerlegt: mime.Zerlegt, sprache: str | None = None) -> str
     k = _koepfe(sprache)
     zeilen = [
         (k["von"], zerlegt.von.name and f"{zerlegt.von.name} <{zerlegt.von.adresse}>" or zerlegt.von.adresse),
-        (k["am"], zerlegt.datum.strftime(k["datum"])),
+        (k["am"], _ortszeit(zerlegt.datum, zone).strftime(k["datum"])),
         (k["betreff"], zerlegt.betreff),
         (k["an"], ", ".join(p.adresse for p in zerlegt.an)),
     ]

@@ -22,6 +22,7 @@ from ..services import (
     mime,
     senden,
     verfassen,
+    zeit as zeitdienst,
 )
 from ..meldung import MeldungHttp
 
@@ -169,7 +170,7 @@ def vorlage(
             an=[],
             kopie=[],
             betreff=verfassen.weiterleitung_betreff(zerlegt.betreff),
-            html=verfassen.weiterleitung_html(zerlegt),
+            html=verfassen.weiterleitung_html(zerlegt, zone=zeitdienst.anzeigezone(db)),
             in_reply_to="",
             references=[],
             # ⚠️ **Die Anhänge fahren mit** (Issue #23). Bis 0.35.0 stand hier
@@ -190,7 +191,7 @@ def vorlage(
         an=an,
         kopie=kopie,
         betreff=verfassen.antwort_betreff(zerlegt.betreff),
-        html=verfassen.zitat_html(zerlegt),
+        html=verfassen.zitat_html(zerlegt, zone=zeitdienst.anzeigezone(db)),
         in_reply_to=zerlegt.message_id,
         references=verfassen.references_fuer_antwort(zerlegt),
     )
