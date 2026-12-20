@@ -275,6 +275,10 @@ export function KalenderPage({ rahmen }: SeitenProps) {
   const [postfaecher, setPostfaecher] = useState<Konto[]>([])
   const [termine, setTermine] = useState<TerminZeile[]>([])
   const [fehler, setFehler] = useState('')
+  /* ⚠️ **Was beim Verschicken einer Einladung schiefging, steht für sich** (20.12.2026). `fehler` leert das Laden der
+     Termine (ein Ladefehler ist dann vorbei), und nach dem Speichern lädt der Kalender gleich neu: Die Meldung „ging
+     nicht hinaus“ war weg, bevor man sie sah. Diese bleibt, bis man sie schließt. */
+  const [versandfehler, setVersandfehler] = useState('')
   /* ⚠️ **nextime kann fehlen, ohne dass der Kalender fehlt** (MAIL-1 EC-1):
      Dann stehen die eigenen Kalender da, und an der Gruppe „nextime" steht,
      warum der Rest fehlt. Kein roter Balken über der ganzen Seite. */
@@ -594,10 +598,11 @@ export function KalenderPage({ rahmen }: SeitenProps) {
     })
     if (!ja) return
     try {
-      const satz = einladungsmeldung(t, await einladungVersenden(terminId))
-      if (satz) setFehler(satz)
+      setVersandfehler(einladungsmeldung(t, await einladungVersenden(terminId)))
     } catch (f) {
-      melden(f)
+      const kennung = f instanceof ApiFehler ? f.detail : ''
+      const schluessel = `kalender.fehler_${kennung}`
+      setVersandfehler(i18n.exists(schluessel) ? t(schluessel) : t('kalender.fehler_allgemein'))
     }
   }
 
@@ -1107,12 +1112,29 @@ export function KalenderPage({ rahmen }: SeitenProps) {
         </div>
       )}
 
-      {fehler && (
+      {fehler && !versandfehler && (
         <div
           role="alert"
           className="fixed bottom-5 left-1/2 z-[71] flex -translate-x-1/2 items-center gap-3 rounded-lg border border-danger bg-surface-1 px-4 py-2 shadow-[var(--shadow-3)]"
         >
           <span className="text-[13px] text-fg-1">{fehler}</span>
+        </div>
+      )}
+
+      {versandfehler && (
+        <div
+          role="alert"
+          data-testid="einladung-versandfehler"
+          className="fixed bottom-5 left-1/2 z-[71] flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg border border-danger bg-surface-1 px-4 py-2 shadow-[var(--shadow-3)]"
+        >
+          <span className="min-w-0 text-[13px] text-fg-1">{versandfehler}</span>
+          <button
+            type="button"
+            className="shrink-0 text-[12px] text-fg-4 hover:text-fg-1"
+            onClick={() => setVersandfehler('')}
+          >
+            {t('aktion.schliessen')}
+          </button>
         </div>
       )}
 
