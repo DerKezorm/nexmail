@@ -17,6 +17,7 @@ from __future__ import annotations
 import warnings
 
 import sqlite3
+from pathlib import Path
 
 import pytest
 from sqlalchemy import inspect, text
@@ -239,3 +240,251 @@ def test_der_ruecksetzpunkt_ist_keine_dateikopie(monkeypatch):
     monkeypatch.setattr(shutil, "copyfile", verboten)
 
     datenbank._sichern()
+
+
+# --- Kennungen nie zweimal: der Umbau des Bestands ------------------------- #
+#
+# ⚠️ Seit 20.12.2026 traegt jede ganzzahlige Kennung ``AUTOINCREMENT``
+# (``models.Base``). Ohne das gab SQLite nach dem Loeschen der hoechsten Zeile
+# deren Kennung an die naechste neue. Eine bestehende Datenbank wird beim Start
+# einmal umgebaut (``db._kennungen_nachruesten``).
+
+#: ``sqlite_master`` einer frischen 0.40.3, also genau das, was beim Update vorliegt.
+SCHEMA_0403 = Path(__file__).parent / "daten" / "schema-0.40.3.sql"
+
+
+def _bestand_von_0403() -> None:
+    """Die Datenbank durch eine im Zustand von 0.40.3 ersetzen, mit Luecken und geloeschten hoechsten Zeilen.
+
+    Nachrichten 1, 2, 5, 7 und 9, die 9 ist geloescht; Ordner 1 bis 3, der 3 ist geloescht; Kontakte 1 bis 4, der
+    4 ist geloescht, seine Zuordnung zur Gruppe blieb stehen. Dazu ein Index und ein Ausloeser von Hand. Eingefuegt wird ueber das ORM, wie die alte Fassung es
+    tat; die Ausloeser der alten Fassung schreiben Volltextindex und Aenderungsliste.
+    """
+    from app.models import Anhang, Aufgabe, Benutzer, Konto, Kontaktgruppe, KontaktgruppeMitglied, Nachricht, Ordner
+    from app.services import suche
+
+    engine.dispose()
+    pfad = _einstellungen.db_path
+    for rest in ("", "-wal", "-shm"):
+        Path(str(pfad) + rest).unlink(missing_ok=True)
+    roh = sqlite3.connect(pfad)
+    try:
+        roh.executescript(SCHEMA_0403.read_text(encoding="utf-8"))
+        roh.execute("INSERT INTO einstellung (schluessel, wert) VALUES ('suche_index', ?)", (suche.KENNUNG,))
+        roh.commit()
+    finally:
+        roh.close()
+    assert "AUTOINCREMENT" not in _anlage("nachricht").upper()
+
+    with SessionLocal() as db:
+        person = Benutzer(benutzername="anna", anzeigename="Anna", passwort_hash="x")
+        db.add(person)
+        db.flush()
+        konto = Konto(
+            benutzer_id=person.id, anzeigename="Privat", adresse="anna@example.com",
+            imap_server="imap.example.com", imap_benutzer="anna", smtp_server="smtp.example.com",
+            smtp_benutzer="anna",
+        )
+        db.add(konto)
+        db.flush()
+        for kennung, pfad_ in ((1, "INBOX"), (2, "Archiv"), (3, "Alt")):
+            db.add(Ordner(id=kennung, konto_id=konto.id, pfad=pfad_, name=pfad_))
+        db.flush()
+        for kennung in (1, 2, 5, 7, 9):
+            db.add(Nachricht(
+                id=kennung, benutzer_id=person.id, konto_id=konto.id, ordner_id=1 if kennung < 9 else 3,
+                uid=kennung, betreff=f"Rechnung {kennung}", von_adresse="post@example.org",
+                message_id=f"<m{kennung}@example.org>", koerper_text=f"Betrag {kennung} Euro",
+            ))
+        db.flush()
+        db.add(Anhang(nachricht_id=5, dateiname="rechnung.pdf", groesse=10))
+        db.add(Aufgabe(benutzer_id=person.id, konto_id=konto.id, nachricht_id=7, message_id="<m7@example.org>"))
+        for kennung in (1, 2, 3, 4):
+            db.add(Kontakt(id=kennung, benutzer_id=person.id, name=f"K{kennung}", adresse=f"k{kennung}@example.org"))
+        db.add(Kontaktgruppe(id=1, benutzer_id=person.id, name="Verein"))
+        db.add(KontaktgruppeMitglied(benutzer_id=person.id, gruppe_id=1, kontakt_id=4))
+        db.commit()
+    with engine.begin() as verbindung:
+        # Wie der Abgleich: an der ORM-Schicht vorbei.
+        verbindung.execute(text("DELETE FROM nachricht WHERE id = 9"))
+        verbindung.execute(text("DELETE FROM ordner WHERE id = 3"))
+        verbindung.execute(text("DELETE FROM kontakt WHERE id = 4"))
+        # Von Hand angelegt, nicht aus dem Modell: Auch das muss den Umbau ueberstehen.
+        verbindung.execute(text("CREATE INDEX von_hand_absender ON nachricht (von_adresse)"))
+        verbindung.execute(text(
+            "CREATE TRIGGER von_hand_zaehler AFTER INSERT ON nachricht BEGIN "
+            "UPDATE einstellung SET wert = wert + 1 WHERE schluessel = 'von_hand'; END"
+        ))
+    engine.dispose()
+
+
+def _stand() -> dict:
+    """Alles, was der Umbau nicht aendern darf: Zeilen, Indizes, Ausloeser, Suchtreffer."""
+    roh = sqlite3.connect(_einstellungen.db_path)
+    roh.row_factory = sqlite3.Row
+    try:
+        stand: dict = {}
+        for (name,) in roh.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+            "AND name NOT LIKE 'nachricht_fts%' ORDER BY name"
+        ).fetchall():
+            stand[f"zeilen:{name}"] = sorted(
+                (tuple(sorted(dict(z).items(), key=lambda p: p[0])) for z in roh.execute(f'SELECT * FROM "{name}"')),
+                key=repr,
+            )
+        stand["indizes"] = dict(roh.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
+        ).fetchall())
+        stand["ausloeser"] = dict(roh.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").fetchall())
+        stand["suche"] = [z[0] for z in roh.execute(
+            "SELECT rowid FROM nachricht_fts WHERE nachricht_fts MATCH 'Betrag' ORDER BY rowid"
+        )]
+        return stand
+    finally:
+        roh.close()
+
+
+def _ohne_autoincrement_in_sqlite() -> list[str]:
+    with engine.connect() as verbindung:
+        anlagen = dict(verbindung.execute(text("SELECT name, sql FROM sqlite_master WHERE type = 'table'")).all())
+    return sorted(
+        t.name for t in Base.metadata.sorted_tables
+        if t.dialect_options["sqlite"].get("autoincrement") and "AUTOINCREMENT" not in anlagen[t.name].upper()
+    )
+
+
+def test_ein_bestand_von_0403_wird_beim_start_umgebaut_und_behaelt_alles():
+    _bestand_von_0403()
+    vorher = _stand()
+    assert vorher["suche"] == [1, 2, 5, 7]
+    assert _ohne_autoincrement_in_sqlite()
+
+    init_db()
+
+    assert _ohne_autoincrement_in_sqlite() == []
+    nachher = _stand()
+    assert nachher["suche"] == vorher["suche"]
+    assert nachher["ausloeser"] == vorher["ausloeser"]
+    assert nachher["indizes"] == vorher["indizes"]
+    for schluessel, zeilen in vorher.items():
+        # Einstellungen und den Datenschluessel schreibt jeder erste Start.
+        if schluessel.startswith("zeilen:") and schluessel not in ("zeilen:einstellung", "zeilen:geheimnis"):
+            assert nachher[schluessel] == zeilen, schluessel
+    with engine.connect() as verbindung:
+        assert verbindung.execute(text("PRAGMA foreign_key_check")).all() == []
+        # Der Volltextindex passt zu seiner Tabelle, ohne neu gebaut worden zu sein.
+        verbindung.execute(text("INSERT INTO nachricht_fts(nachricht_fts) VALUES ('integrity-check')"))
+        ziel = {z[2] for z in verbindung.execute(text("PRAGMA foreign_key_list(anhang)"))}
+        assert ziel == {"nachricht"}
+
+
+def test_nach_dem_umbau_ist_jede_neue_kennung_hoeher_als_jede_je_vergebene():
+    """⚠️ **Auch als die schon geloeschte hoechste.** Die 9, der Ordner 3 und der Kontakt 4 stehen nirgends mehr in
+    ihrer Tabelle, wohl aber in der Aenderungsliste der App und in der Zuordnung zur Gruppe."""
+    from app.models import Nachricht, Ordner
+
+    _bestand_von_0403()
+    init_db()
+
+    with SessionLocal() as db:
+        person_id = db.execute(text("SELECT id FROM benutzer")).scalar()
+        konto_id = db.execute(text("SELECT id FROM konto")).scalar()
+        ordner = Ordner(konto_id=konto_id, pfad="Neu", name="Neu")
+        kontakt = Kontakt(benutzer_id=person_id, name="Neu", adresse="neu@example.org")
+        db.add_all([ordner, kontakt])
+        db.flush()
+        mail = Nachricht(benutzer_id=person_id, konto_id=konto_id, ordner_id=1, uid=99, betreff="Neu")
+        db.add(mail)
+        db.commit()
+        assert (mail.id, ordner.id, kontakt.id) == (10, 4, 5)
+
+
+def test_ein_zweiter_start_baut_nicht_noch_einmal_um():
+    from app import db as datenbank
+
+    _bestand_von_0403()
+    init_db()
+    ordner = _einstellungen.data_dir / "sicherungen"
+    vorher = set(ordner.glob("*.db"))
+    assert len(vorher) == 1, "Vor dem Umbau gehoert genau ein Ruecksetzpunkt."
+    anlage = _anlage("nachricht")
+
+    init_db()
+
+    assert datenbank._ohne_autoincrement() == []
+    assert set(ordner.glob("*.db")) == vorher
+    assert _anlage("nachricht") == anlage
+
+
+def test_ein_abgebrochener_umbau_laesst_die_alte_tabelle_heil(monkeypatch, caplog):
+    """⚠️ **Der schlimmste Augenblick: die alte Tabelle ist schon weg, die neue heisst noch anders.** Dort meldet
+    SQLite hier „Platte voll“. Der Start geht weiter, alles steht wie vorher, und der naechste Start baut um."""
+    from app import db as datenbank
+
+    _bestand_von_0403()
+    vorher = _stand()
+    echte = datenbank._treiberverbindung
+
+    class Voll:
+        def __init__(self) -> None:
+            self._v = echte()
+
+        def execute(self, sql, *argumente):
+            if sql.startswith("ALTER TABLE") and '"nachricht__neu"' in sql:
+                assert "nachricht" not in {
+                    n for (n,) in self._v.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                }
+                raise sqlite3.OperationalError("database or disk is full")
+            return self._v.execute(sql, *argumente)
+
+        @property
+        def in_transaction(self) -> bool:
+            return self._v.in_transaction
+
+        def close(self) -> None:
+            self._v.close()
+
+    monkeypatch.setattr(datenbank, "_treiberverbindung", Voll)
+    init_db()
+
+    assert "nachricht" in {t.name for t in datenbank._ohne_autoincrement()}
+    nachher = _stand()
+    assert nachher["suche"] == vorher["suche"]
+    assert nachher["ausloeser"] == vorher["ausloeser"]
+    assert nachher["zeilen:nachricht"] == vorher["zeilen:nachricht"]
+    assert nachher["zeilen:anhang"] == vorher["zeilen:anhang"]
+    assert "Rebuilding table nachricht failed" in caplog.text
+
+    monkeypatch.setattr(datenbank, "_treiberverbindung", echte)
+    init_db()
+    assert _ohne_autoincrement_in_sqlite() == []
+    assert _stand()["zeilen:nachricht"] == vorher["zeilen:nachricht"]
+
+
+def test_eine_spalte_die_das_modell_nicht_kennt_haelt_den_umbau_auf(caplog):
+    """Sie fiele beim Umkopieren weg. Das entscheidet keine Automatik; die Tabelle bleibt, wie sie ist."""
+    _bestand_von_0403()
+    with engine.begin() as verbindung:
+        verbindung.execute(text("ALTER TABLE signatur ADD COLUMN von_hand TEXT DEFAULT 'bleibt'"))
+
+    init_db()
+
+    assert _ohne_autoincrement_in_sqlite() == ["signatur"]
+    assert "columns the model does not know: von_hand" in caplog.text
+
+
+def test_eine_aeltere_fassung_mit_der_alten_kontakttabelle_kommt_in_einem_start_auf_den_stand():
+    """Von vor dem 05.09.2026: erst der Umbau der Kontakte, dann der der Kennungen, und ein Ruecksetzpunkt genuegt."""
+    _bestand_von_0403()
+    _alte_kontakttabelle([("u1", "Anna", "anna@example.org"), ("u1", "Bernd", "bernd@example.org")])
+    vorher = _stand()
+
+    init_db()
+
+    assert _ohne_autoincrement_in_sqlite() == []
+    assert len(list((_einstellungen.data_dir / "sicherungen").glob("*.db"))) == 1
+    nachher = _stand()
+    assert nachher["zeilen:nachricht"] == vorher["zeilen:nachricht"]
+    assert nachher["suche"] == vorher["suche"]
+    with SessionLocal() as db:
+        assert [k.name for k in db.query(Kontakt).order_by(Kontakt.id)] == ["Anna", "Bernd"]

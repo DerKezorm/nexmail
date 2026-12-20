@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import shutil
 import sqlite3
+import time
 import warnings
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -328,6 +329,230 @@ def _kontakt_umbauen() -> bool:
     return True
 
 
+#: Wo eine Kennung ausserhalb ihrer Tabelle stehen bleibt, nachdem die Zeile weg ist (ohne ``ON DELETE``). Beim
+#: Nachruesten zaehlt die hoechste davon mit: Eine neue Zeile soll auch ueber diese alten Verweise nichts treffen.
+_VERWEISE: dict[str, tuple[str, ...]] = {
+    "nachricht": (
+        "SELECT max(CAST(kennung AS INTEGER)) FROM aenderung WHERE art = 'nachricht'",
+        "SELECT max(nachricht_id) FROM aufgabe",
+    ),
+    "ordner": ("SELECT max(CAST(kennung AS INTEGER)) FROM aenderung WHERE art = 'ordner'",),
+    "kontakt": ("SELECT max(kontakt_id) FROM kontaktgruppe_mitglied",),
+    "kontaktgruppe": ("SELECT max(gruppe_id) FROM kontaktgruppe_mitglied",),
+}
+
+
+def _ohne_autoincrement() -> list:
+    """Die Tabellen, die laut Modell ``AUTOINCREMENT`` haben und in der Datenbank noch nicht.
+
+    ⚠️ **Erkannt am ``CREATE TABLE`` in ``sqlite_master``**, wie bei ``_kontakt_umbauen``: Nach einer
+    Wiederherstellung aus einer alten Sicherung steht dort wieder die alte Fassung, eine Marke waere dann falsch.
+    """
+    with engine.connect() as verbindung:
+        anlagen = dict(
+            verbindung.execute(text("SELECT name, sql FROM sqlite_master WHERE type = 'table'")).all()
+        )
+    return [
+        tabelle
+        for tabelle in Base.metadata.sorted_tables
+        if tabelle.dialect_options["sqlite"].get("autoincrement")
+        and tabelle.name in anlagen
+        and "AUTOINCREMENT" not in (anlagen[tabelle.name] or "").upper()
+    ]
+
+
+def _kennungen_nachruesten(schon_gesichert: bool) -> list[str]:
+    """Bestehende Tabellen mit ``AUTOINCREMENT`` neu anlegen, damit keine Kennung je wieder vergeben wird.
+
+    Seit 20.12.2026 setzt das Modell es fuer jede ganzzahlige Kennung (``models.Base``); ``create_all`` legt so aber
+    nur neue Tabellen an. SQLite kann ``AUTOINCREMENT`` nicht nachtraeglich einschalten, und eine eigene Zaehlung neben
+    SQLite muesste jede Stelle kennen, die Zeilen anlegt (auch die Bausteine und rohes SQL). Darum der Weg aus der
+    SQLite-Dokumentation („Making Other Kinds Of Table Schema Changes“): neue Tabelle anlegen, umkopieren, alte weg,
+    umbenennen, Indizes und Ausloeser wieder anlegen.
+
+    ⚠️ **Die Kennungen bleiben, wie sie sind.** Der Volltextindex (``content_rowid='id'``), die Aenderungen fuer die
+    App, Aufgaben und jede Verweisspalte zeigen weiter auf dieselbe Zeile; der Index wird nicht neu gebaut.
+
+    ⚠️ **Je Tabelle eine Transaktion, und ohne Fremdschluessel.** Mit ``foreign_keys=ON`` loescht ``DROP TABLE``
+    vorher jede Zeile, also per ``ON DELETE CASCADE`` alle Anhaenge (bei ``nachricht``) oder alle Mails (bei
+    ``ordner``). Das Pragma wirkt nur ausserhalb einer Transaktion, deshalb eine eigene Verbindung am Treiber. Bricht
+    der Umbau ab (Container gestoppt, Platte voll), rollt SQLite die Transaktion zurueck, und die alte Tabelle steht
+    unveraendert; der naechste Start versucht es wieder. ``legacy_alter_table`` haelt das Umbenennen davon ab,
+    Ausloeser anderer Tabellen zu pruefen, die mitten im Umbau auf die fehlende Tabelle zeigen.
+
+    ⚠️ **Die hoechste je vergebene Kennung ist im Bestand nicht mehr zu sehen**, wenn die oberste Zeile schon weg
+    ist. Gezaehlt wird darum auch, was in ``_VERWEISE`` steht, allen voran die Aenderungsliste der App: Dort steht
+    jede entfernte Mail und jeder entfernte Ordner der letzten Zeit.
+
+    ⚠️ **Spalten, die das Modell nicht mehr kennt, haelt die Tabelle auf.** Sie fielen beim Umkopieren weg; das
+    entscheidet keine Automatik (dieselbe Regel wie in ``_fehlende_spalten``). Die Tabelle bleibt dann, wie sie ist.
+    """
+    tabellen = _ohne_autoincrement()
+    if not tabellen:
+        return []
+    if not schon_gesichert:
+        _sichern()
+
+    umgebaut: list[str] = []
+    for tabelle in tabellen:
+        beginn = time.monotonic()
+        # ⚠️ Vorher sagen, dass es dauert (wie in ``_fehlende_indizes``): sonst sieht ein langer Start wie ein Haenger
+        # aus, und wer dann neu startet, faengt den Umbau von vorn an.
+        logger.info(
+            "Rebuilding table %s (%s rows) so that no id is ever given out twice; do not stop nexmail now ...",
+            tabelle.name,
+            _zeilen(tabelle.name),
+        )
+        try:
+            zeilen = _mit_autoincrement_neu_anlegen(tabelle)
+        except _NichtUmbauen as grund:
+            logger.warning("Table %s keeps its ids as before: %s", tabelle.name, grund)
+            continue
+        except sqlite3.Error:
+            logger.exception("Rebuilding table %s failed; it is unchanged and is tried again at the next start.",
+                             tabelle.name)
+            continue
+        logger.info(
+            "Table %s rebuilt: %s rows in %.1f s.", tabelle.name, zeilen, time.monotonic() - beginn
+        )
+        umgebaut.append(tabelle.name)
+    if umgebaut:
+        # ⚠️ **Das WAL waechst beim Umbau auf die Groesse der kopierten Tabelle** (gemessen 20.12.2026: 118 MB bei
+        # 52.000 Mails) und schrumpft danach nicht von selbst; die frei gewordenen Seiten der Datenbank dagegen
+        # nimmt SQLite fuer neue Zeilen wieder. Beim Start liest niemand sonst, also hier einmal auf null.
+        verbindung = _treiberverbindung()
+        try:
+            verbindung.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            verbindung.close()
+    return umgebaut
+
+
+def _zeilen(name: str) -> int:
+    with engine.connect() as verbindung:
+        return verbindung.execute(text(f'SELECT count(*) FROM "{name}"')).scalar() or 0
+
+
+class _NichtUmbauen(Exception):
+    pass
+
+
+def _mit_autoincrement_neu_anlegen(tabelle) -> int:
+    """Eine Tabelle umbauen (siehe ``_kennungen_nachruesten``). Gibt die Zahl der Zeilen zurueck."""
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    name = tabelle.name
+    neu = f"{name}__neu"
+    zitiert = engine.dialect.identifier_preparer.format_table(tabelle)
+    anlage = str(CreateTable(tabelle).compile(dialect=engine.dialect)).strip()
+    kopf = f"CREATE TABLE {zitiert} ("
+    if not anlage.startswith(kopf):
+        raise _NichtUmbauen("unexpected table definition")
+    anlage = f'CREATE TABLE "{neu}" (' + anlage[len(kopf):]
+    kennung = next(iter(tabelle.primary_key.columns)).name
+
+    verbindung = _treiberverbindung()
+    try:
+        verbindung.execute("PRAGMA foreign_keys=OFF")
+        verbindung.execute("PRAGMA busy_timeout=10000")
+        verbindung.execute("BEGIN IMMEDIATE")
+        try:
+            alte = [zeile[1] for zeile in verbindung.execute(f'PRAGMA table_info("{name}")')]
+            fremd = sorted(set(alte) - {spalte.name for spalte in tabelle.columns})
+            if fremd:
+                raise _NichtUmbauen("columns the model does not know: " + ", ".join(fremd))
+            indizes = verbindung.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL",
+                (name,),
+            ).fetchall()
+            ausloeser = [
+                sql
+                for (sql,) in verbindung.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?", (name,)
+                )
+            ]
+            vorher = verbindung.execute(f'SELECT count(*), max("{kennung}") FROM "{name}"').fetchone()
+            leer_vorher = _verweise_ins_leere(verbindung, name)
+
+            verbindung.execute(f'DROP TABLE IF EXISTS "{neu}"')
+            verbindung.execute(anlage)
+            ziel = [f'"{spalte.name}"' for spalte in tabelle.columns]
+            quelle = [
+                f'"{spalte.name}"' if spalte.name in alte else _vorgabe_als_sql(spalte) for spalte in tabelle.columns
+            ]
+            verbindung.execute(
+                f'INSERT INTO "{neu}" ({", ".join(ziel)}) SELECT {", ".join(quelle)} FROM "{name}" '
+                f'ORDER BY "{kennung}"'
+            )
+            verbindung.execute(f'DROP TABLE "{name}"')
+            verbindung.execute("PRAGMA legacy_alter_table=ON")
+            verbindung.execute(f'ALTER TABLE "{neu}" RENAME TO "{name}"')
+            verbindung.execute("PRAGMA legacy_alter_table=OFF")
+
+            for index in tabelle.indexes:
+                verbindung.execute(str(CreateIndex(index).compile(dialect=engine.dialect)))
+            da = {
+                index_name
+                for (index_name,) in verbindung.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", (name,)
+                )
+            }
+            # Was jemand von Hand angelegt hat, kommt mit (dieselbe Regel wie in ``_fehlende_indizes``).
+            for index_name, sql in indizes:
+                if index_name not in da:
+                    verbindung.execute(sql)
+            for sql in ausloeser:
+                verbindung.execute(sql)
+
+            hoechste = vorher[1] or 0
+            for abfrage in _VERWEISE.get(name, ()):
+                try:
+                    hoechste = max(hoechste, verbindung.execute(abfrage).fetchone()[0] or 0)
+                except sqlite3.OperationalError:
+                    pass  # Die Tabelle des Verweises gibt es in dieser Fassung noch nicht.
+            if hoechste:
+                verbindung.execute("DELETE FROM sqlite_sequence WHERE name = ?", (name,))
+                verbindung.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (name, hoechste))
+
+            nachher = verbindung.execute(f'SELECT count(*), max("{kennung}") FROM "{name}"').fetchone()
+            if tuple(nachher) != tuple(vorher):
+                raise sqlite3.DatabaseError(f"rows differ after the copy: {tuple(vorher)} != {tuple(nachher)}")
+            if _verweise_ins_leere(verbindung, name) != leer_vorher:
+                raise sqlite3.DatabaseError("foreign keys changed by the copy")
+            verbindung.execute("COMMIT")
+        except BaseException:
+            # ⚠️ Bei voller Platte hat SQLite womoeglich schon selbst zurueckgerollt; ein zweites ROLLBACK verdeckte
+            # dann den eigentlichen Fehler.
+            if verbindung.in_transaction:
+                verbindung.execute("ROLLBACK")
+            raise
+        return vorher[0]
+    finally:
+        verbindung.close()
+
+
+def _treiberverbindung() -> sqlite3.Connection:
+    """Eine Verbindung am Treiber, ohne SQLAlchemys Transaktionen: ``BEGIN`` und ``COMMIT`` stehen hier selbst."""
+    return sqlite3.connect(str(_einstellungen.db_path), isolation_level=None, timeout=30)
+
+
+def _verweise_ins_leere(verbindung, name: str) -> int:
+    """Wie viele Fremdschluessel von und auf diese Tabelle ins Leere zeigen.
+
+    Vorher und nachher gezaehlt, nicht „null verlangt“: Was schon vor dem Umbau ins Leere zeigte (etwa aus der Zeit
+    vor den Fremdschluesseln), laesst der Umbau, wie es ist; er darf nur nichts dazutun.
+    """
+    kinder = {name} | {
+        tabelle.name
+        for tabelle in Base.metadata.sorted_tables
+        if any(fk.column.table.name == name for fk in tabelle.foreign_keys)
+    }
+    da = {n for (n,) in verbindung.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return sum(
+        len(verbindung.execute(f'PRAGMA foreign_key_check("{kind}")').fetchall()) for kind in sorted(kinder & da)
+    )
+
+
 def _vorgabe_als_sql(spalte) -> str:
     """Der Vorgabewert einer Spalte als SQL-Literal, fuer ein rohes INSERT."""
     vorgabe = spalte.default.arg if spalte.default is not None else None
@@ -347,14 +572,17 @@ def init_db() -> None:
     Datenbank die Tabellen, die inzwischen dazugekommen sind.
     """
     fehlend = _fehlende_tabellen()
+    gesichert = False
     if fehlend and not _leere_installation():
         _sichern()
+        gesichert = True
 
     Base.metadata.create_all(bind=engine)
 
     # ⚠️ **Vor den Spalten und Indizes.** Der Umbau legt die Tabelle aus dem
     # Modell neu an, samt allem, was seither dazukam; danach fehlt dort nichts.
     if _kontakt_umbauen():
+        gesichert = True
         logger.info("Schema updated, table kontakt rebuilt (the address is optional now).")
 
     neue_spalten = _fehlende_spalten()
@@ -373,6 +601,12 @@ def init_db() -> None:
             ).rowcount
         if bewiesen:
             logger.info("Addresses of before the update count as confirmed: %s", bewiesen)
+
+    # ⚠️ **Nach den Spalten, vor den Indizes.** Der Umbau kopiert nur, was beide Fassungen kennen, und legt die Indizes
+    # des Modells selbst an.
+    umgebaut = _kennungen_nachruesten(gesichert)
+    if umgebaut:
+        logger.info("Schema updated, ids are never given out twice in: %s", ", ".join(umgebaut))
 
     # ⚠️ **Nach den Spalten.** Ein Index kann auf einer Spalte stehen,
     # die es eine Zeile weiter oben noch nicht gab.
