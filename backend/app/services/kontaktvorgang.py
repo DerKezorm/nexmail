@@ -54,6 +54,8 @@ class Vorgang:
     gelesen: int = 0
     neu: int = 0
     uebersprungen: int = 0
+    #: Karten ohne Name, Adresse, Nummer und Firma: nicht angelegt.
+    leer: int = 0
     fehler_gesamt: int = 0
     #: Die Kennungen der ersten Fehlschläge, für die Anzeige.
     fehler: list[str] = field(default_factory=list)
@@ -167,6 +169,8 @@ def _lauf(vorgang: Vorgang, inhalt: str) -> None:
                 in_folge = 0
                 if stand_der_karte == "neu":
                     vorgang.neu += 1
+                elif stand_der_karte == "leer":
+                    vorgang.leer += 1
                 else:
                     vorgang.uebersprungen += 1
     except Exception as fehler:  # noqa: BLE001

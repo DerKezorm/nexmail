@@ -810,20 +810,26 @@ def aus_vcard(db: Session, person: Benutzer, inhalt: str) -> dict[str, int]:
     """Eine vCard-Datei einlesen. Vorhandene Adressen werden ergänzt, nicht
     verdoppelt.
 
+    Gibt vier Zahlen: ``neu``, ``ergaenzt``, ``leer`` (Karten ohne Name,
+    Adresse, Nummer und Firma) und ``uebersprungen`` (stehen schon in einem
+    verbundenen Buch). ⚠️ Bis zum 20.12.2026 kamen nur die ersten zwei: Eine
+    Datei voller unbrauchbarer Karten meldete „0 neu, 0 ergänzt", und niemand
+    erfuhr, warum.
+
     ⚠️ **Der Feldleser steht in ``felder_aus_vcard``**, nicht hier. Der
     CardDAV-Abgleich braucht denselben; zwei Kopien liefen auseinander, und die
     eine Seite läse dann ein Feld, das die andere übergeht.
     """
-    neu = 0
-    ergaenzt = 0
+    zahlen = {"neu": 0, "ergaenzt": 0, "leer": 0, "uebersprungen": 0}
     for felder, karte in karten_aus_datei(inhalt):
-        stand = _uebernehmen(db, person, felder, karte)
-        neu += stand == "neu"
-        ergaenzt += stand == "ergaenzt"
+        zahlen[_uebernehmen(db, person, felder, karte)] += 1
 
     db.commit()
-    logger.info("vCard import: %s new, %s updated.", neu, ergaenzt)
-    return {"neu": neu, "ergaenzt": ergaenzt}
+    logger.info(
+        "vCard import: %s new, %s updated, %s empty, %s skipped.",
+        zahlen["neu"], zahlen["ergaenzt"], zahlen["leer"], zahlen["uebersprungen"],
+    )
+    return zahlen
 
 
 def karten_aus_datei(inhalt: str) -> list[tuple[dict, list[str]]]:
@@ -871,7 +877,9 @@ def in_buch_einlesen(
     roh = "BEGIN:VCARD\r\n" + "\r\n".join(karte) + "\r\nEND:VCARD\r\n" if karte else ""
     neu = felder_pruefen_lose(felder)
     if not (neu["adresse"] or neu["name"] or neu["telefon"] or neu["firma"]):
-        return "uebersprungen"
+        # Eine Karte ohne Name, Adresse, Nummer und Firma ist keine Dublette:
+        # Die Oberflaeche nennt sie eigens, statt „schon vorhanden" zu sagen.
+        return "leer"
     if neu["adresse"]:
         vorhanden = db.scalar(
             select(Kontakt).where(Kontakt.benutzer_id == person.id, Kontakt.adresse == neu["adresse"])
@@ -908,7 +916,7 @@ def _uebernehmen(
     adresse = neu["adresse"]
     name, telefon, firma = neu["name"], neu["telefon"], neu["firma"]
     if not (adresse or name or telefon or firma):
-        return "uebersprungen"
+        return "leer"
 
     if adresse:
         vorhanden = db.execute(

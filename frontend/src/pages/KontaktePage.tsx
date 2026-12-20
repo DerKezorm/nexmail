@@ -130,12 +130,16 @@ interface Einlesestand {
   fehler_gesamt: number
   fehler: string[]
   abgebrochen: boolean
+  /** Karten ohne Name, Adresse, Nummer und Firma. */
+  leer?: number
 }
 
 interface Einleseantwort {
   neu: number
   ergaenzt: number
   vorgang: Einlesestand | null
+  leer?: number
+  uebersprungen?: number
 }
 
 interface Abgleichbericht {
@@ -495,7 +499,12 @@ export function KontaktePage({ rahmen }: SeitenProps) {
       setEinlesen(stand.vorgang)
       return
     }
-    setMeldung(t('kontakte.eingelesen', { neu: stand.neu, ergaenzt: stand.ergaenzt }))
+    /* ⚠️ Was nicht hineinkam, wird mit Grund genannt. „0 neu, 0 ergänzt"
+       allein sah aus wie eine Datei ohne Neues. */
+    const saetze = [t('kontakte.eingelesen', { neu: stand.neu, ergaenzt: stand.ergaenzt })]
+    if (stand.leer) saetze.push(t('kontakte.eingelesen_leer', { count: stand.leer }))
+    if (stand.uebersprungen) saetze.push(t('kontakte.eingelesen_verbunden', { count: stand.uebersprungen }))
+    setMeldung(saetze.join(' '))
   }
 
   async function einlesenAbbrechen() {
@@ -510,11 +519,14 @@ export function KontaktePage({ rahmen }: SeitenProps) {
   /** Der Satz zum Stand eines Imports: laufend, fertig oder gescheitert. */
   function einlesenText(stand: Einlesestand): string {
     if (stand.laeuft) return t('kontakte.einlesen_laeuft', { fertig: stand.gelesen, gesamt: stand.gesamt })
-    const zahlen = t('kontakte.eingelesen_buch', {
-      neu: stand.neu,
-      uebersprungen: stand.uebersprungen,
-      fehler: stand.fehler_gesamt,
-    })
+    const zahlen = [
+      t('kontakte.eingelesen_buch', {
+        neu: stand.neu,
+        uebersprungen: stand.uebersprungen,
+        fehler: stand.fehler_gesamt,
+      }),
+      ...(stand.leer ? [t('kontakte.eingelesen_leer', { count: stand.leer })] : []),
+    ].join(' ')
     if (stand.fehler_satz) {
       const schluessel = `serverfehler.${stand.fehler_satz}`
       return `${zahlen} ${t('kontakte.einlesen_gescheitert')} ${i18n.exists(schluessel) ? t(schluessel) : ''}`.trim()

@@ -407,7 +407,7 @@ def test_vcard_ergaenzt_statt_zu_verdoppeln(db, person):
 
     stand = kontakte.aus_vcard(db, person, karte)
 
-    assert stand == {"neu": 0, "ergaenzt": 1}
+    assert stand == {"neu": 0, "ergaenzt": 1, "leer": 0, "uebersprungen": 0}
     eintrag = kontakte.meine(db, person)[0]
     # Der eigene Name bleibt: Eine fremde Datei weiß es nicht besser.
     assert eintrag.name == "Anna"
@@ -423,7 +423,7 @@ def test_eine_vcard_ohne_adresse_kommt_trotzdem_an(db, person):
         "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:w1\r\nFN:Werkstatt Beispiel\r\n"
         "TEL:030 1234\r\nEND:VCARD\r\n"
     )
-    assert kontakte.aus_vcard(db, person, karte) == {"neu": 1, "ergaenzt": 0}
+    assert kontakte.aus_vcard(db, person, karte) == {"neu": 1, "ergaenzt": 0, "leer": 0, "uebersprungen": 0}
     eintrag = kontakte.meine(db, person)[0]
     assert eintrag.adresse == "" and eintrag.telefon == "030 1234"
     assert eintrag.uid == "w1"
@@ -437,8 +437,8 @@ def test_dieselbe_datei_zweimal_verdoppelt_auch_ohne_adresse_nichts(db, person):
         "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:w1\r\nFN:Werkstatt\r\nTEL:030 1234\r\nEND:VCARD\r\n"
         "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Oma\r\nTEL:030 9999\r\nEND:VCARD\r\n"
     )
-    assert kontakte.aus_vcard(db, person, datei) == {"neu": 2, "ergaenzt": 0}
-    assert kontakte.aus_vcard(db, person, datei) == {"neu": 0, "ergaenzt": 2}
+    assert kontakte.aus_vcard(db, person, datei) == {"neu": 2, "ergaenzt": 0, "leer": 0, "uebersprungen": 0}
+    assert kontakte.aus_vcard(db, person, datei) == {"neu": 0, "ergaenzt": 2, "leer": 0, "uebersprungen": 0}
     assert len(kontakte.meine(db, person)) == 2
 
 
@@ -581,7 +581,7 @@ def test_apples_gruppenzeilen_werden_gelesen(db, person):
 
 def test_eine_leere_vcard_wird_uebersprungen(db, person):
     karte = "BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:nur eine Notiz\r\nEND:VCARD\r\n"
-    assert kontakte.aus_vcard(db, person, karte) == {"neu": 0, "ergaenzt": 0}
+    assert kontakte.aus_vcard(db, person, karte) == {"neu": 0, "ergaenzt": 0, "leer": 1, "uebersprungen": 0}
     assert kontakte.meine(db, person) == []
 
 
@@ -859,3 +859,34 @@ def test_umlaute_stehen_im_alphabet_nicht_hinter_z(db, person):
     alle = {k.name: k for k in kontakte.meine(db, person)}
     kontakte.mitglieder_setzen(db, person, gruppe["id"], [alle["Zander"].id, alle["Özdemir"].id, alle["Ángel"].id])
     assert kontakte.gruppen(db, person)[0]["mitglied_ids"] == [alle[n].id for n in ["Ángel", "Özdemir", "Zander"]]
+
+
+def test_der_import_nennt_was_nicht_hineinkam_und_warum(klient):
+    """⚠️ „0 neu, 0 ergänzt" sah aus wie eine Datei ohne Neues. Über die
+    Adresse: Karten ohne Inhalt werden gezählt, eine Datei ohne jede Karte ist
+    ein Fehler mit Kennung."""
+    from conftest import einrichten
+
+    einrichten(klient)
+
+    def einlesen(inhalt: str):
+        return klient.post(
+            "/api/kontakte/vcard", files={"datei": ("kontakte.vcf", inhalt.encode("utf-8"), "text/vcard")}
+        )
+
+    datei = (
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Nora\r\nEMAIL:nora@example.org\r\nEND:VCARD\r\n"
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:nur eine Notiz\r\nEND:VCARD\r\n"
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nEND:VCARD\r\n"
+    )
+    antwort = einlesen(datei)
+    assert antwort.status_code == 200, antwort.text
+    assert {k: antwort.json()[k] for k in ("neu", "ergaenzt", "leer", "uebersprungen")} == {
+        "neu": 1, "ergaenzt": 0, "leer": 2, "uebersprungen": 0,
+    }
+
+    for falsch in ["BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "Name;Mail\r\nNora;nora@example.org\r\n", ""]:
+        antwort = einlesen(falsch)
+        assert antwort.status_code == 400, antwort.text
+        assert antwort.json()["detail"] == "vcard_keine_karte"
+    assert [k["name"] for k in klient.get("/api/kontakte").json()] == ["Nora"]

@@ -405,6 +405,8 @@ class Vorgangsstand(BaseModel):
     fehler_gesamt: int
     fehler: list[str]
     abgebrochen: bool
+    #: Karten ohne Name, Adresse, Nummer und Firma.
+    leer: int = 0
 
 
 class Einleseantwort(BaseModel):
@@ -414,6 +416,10 @@ class Einleseantwort(BaseModel):
     neu: int = 0
     ergaenzt: int = 0
     vorgang: Vorgangsstand | None = None
+    #: Karten ohne Name, Adresse, Nummer und Firma: nicht angelegt.
+    leer: int = 0
+    #: Stehen schon in einem verbundenen Buch und bleiben dort, wie sie sind.
+    uebersprungen: int = 0
 
 
 def _vorgangsstand(v: kontaktvorgang.Vorgang) -> Vorgangsstand:
@@ -421,6 +427,7 @@ def _vorgangsstand(v: kontaktvorgang.Vorgang) -> Vorgangsstand:
         id=v.id, dateiname=v.dateiname, laeuft=v.laeuft, fehler_satz=v.fehler_satz,
         gesamt=v.gesamt, gelesen=v.gelesen, neu=v.neu, uebersprungen=v.uebersprungen,
         fehler_gesamt=v.fehler_gesamt, fehler=list(v.fehler), abgebrochen=v.abgebrochen,
+        leer=v.leer,
     )
 
 
@@ -536,6 +543,11 @@ async def einlesen(
     except UnicodeDecodeError:
         inhalt = roh.decode("cp1252", errors="replace")
         logger.info("A vCard was not UTF-8; read as Windows-1252 instead.")
+    # ⚠️ **Keine einzige Karte ist ein Fehler, keine leere Zahl.** Eine
+    # falsche Datei (eine .ics, eine CSV) meldete bis zum 20.12.2026
+    # „0 neu, 0 ergänzt" und sah aus wie ein Import ohne Neues.
+    if not kontaktdienst.karten_aus_datei(inhalt):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="vcard_keine_karte")
     if adressbuch_id:
         try:
             buch = adressbuecher.meines(db, person, adressbuch_id)
@@ -549,4 +561,7 @@ async def einlesen(
             )
             return Einleseantwort(vorgang=_vorgangsstand(vorgang))
     zahlen = kontaktdienst.aus_vcard(db, person, inhalt)
-    return Einleseantwort(neu=zahlen["neu"], ergaenzt=zahlen["ergaenzt"])
+    return Einleseantwort(
+        neu=zahlen["neu"], ergaenzt=zahlen["ergaenzt"], leer=zahlen["leer"],
+        uebersprungen=zahlen["uebersprungen"],
+    )

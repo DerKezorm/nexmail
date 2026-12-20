@@ -578,7 +578,7 @@ def test_der_import_fasst_verbundene_kontakte_nicht_an(klient, db, welt):
     _verbinden(klient)
     karte = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Vera\r\nEMAIL:vera@example.org\r\nNOTE:lokal\r\nEND:VCARD\r\n"
 
-    assert kontaktdienst.aus_vcard(db, person, karte) == {"neu": 0, "ergaenzt": 0}
+    assert kontaktdienst.aus_vcard(db, person, karte) == {"neu": 0, "ergaenzt": 0, "leer": 0, "uebersprungen": 1}
     assert db.query(Kontakt).one().notiz == "Kennt den Weg"
 
 
@@ -782,3 +782,23 @@ def test_eine_abgelehnte_karte_reisst_nicht_mit_der_naechsten_in_die_datenbank(k
     zeilen = {z["name"] for z in klient.get("/api/kontakte").json()}
     assert "Werkstatt" in zeilen and "Jonas Keller" not in zeilen
     assert db.query(Kontakt).count() == 2
+
+
+def test_eine_leere_karte_in_ein_verbundenes_buch_wird_eigens_gezaehlt(klient, db, welt):
+    """Eine Karte ohne Name, Adresse, Nummer und Firma ist nicht „schon
+    vorhanden"; der Stand zählt sie als ``leer``. Eine Datei ohne Karte kommt
+    gar nicht erst zum Vorgang."""
+    _person, server = welt
+    buch = _verbinden(klient)
+    vorher = len(server.karten)
+    datei = "BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:nur eine Notiz\r\nEND:VCARD\r\n"
+    stand = _abwarten(klient, _einlesen(klient, buch["id"], datei)["vorgang"]["id"])
+    assert (stand["gesamt"], stand["neu"], stand["uebersprungen"], stand["leer"]) == (1, 0, 0, 1)
+    assert len(server.karten) == vorher
+
+    antwort = klient.post(
+        "/api/kontakte/vcard",
+        files={"datei": ("kalender.ics", b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", "text/calendar")},
+        data={"adressbuch_id": buch["id"]},
+    )
+    assert antwort.status_code == 400 and antwort.json()["detail"] == "vcard_keine_karte"
