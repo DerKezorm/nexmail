@@ -627,3 +627,115 @@ def test_verschoben_zaehlt_nur_was_wirklich_umzog(db, postfach, server, weg_beim
 
     assert server.bewegt == [("INBOX", (1,), archiv.pfad)]
     assert stand["verschoben"] == 1
+
+
+# --- Jedes Feld mal jeder Vergleich ---------------------------------------- #
+#
+# ⚠️ **Als Tabelle, weil die Lücke in der Mitte lag** (20.12.2026): „ist",
+# „beginnt mit" und „endet auf" trafen beim Empfänger nie und „ist" beim
+# Inhalt nie, während „enthält" überall ging. Ein Test je Feld mit „enthält"
+# sah das nicht.
+
+def _tabellenmail(db, person, konto, ordner):
+    import json as _json
+
+    n = _mail(
+        db,
+        person,
+        konto,
+        ordner,
+        77,
+        betreff="Rechnung Mai",
+        von_name="Anja Kessler",
+        von_adresse="anja@shop.test",
+    )
+    n.an_json = _json.dumps(
+        [{"n": "Carla Beispiel", "a": "carla@example.net"}, {"n": "", "a": "bernd@example.org"}]
+    )
+    n.kopie_json = _json.dumps([{"n": "Sabine", "a": "sabine@example.com"}])
+    n.anreisser = "Hallo Alias"
+    n.koerper_text = "Hallo Alias\n"
+    db.commit()
+    return n
+
+
+#: (Feld, Vergleich, Wert, trifft?)
+TABELLE = [
+    # Absender: Name und Adresse zählen je für sich.
+    ("von", "enthaelt", "shop.test", True),
+    ("von", "enthaelt", "nirgends", False),
+    ("von", "enthaelt_nicht", "nirgends", True),
+    ("von", "enthaelt_nicht", "kessler", False),
+    ("von", "ist", "anja@shop.test", True),
+    ("von", "ist", "Anja Kessler", True),
+    ("von", "ist", "anja", False),
+    ("von", "beginnt", "anja@", True),
+    ("von", "beginnt", "kessler", False),
+    ("von", "endet", "@shop.test", True),
+    ("von", "endet", "anja", False),
+    # Empfänger: An und Kopie, jeder Name und jede Adresse für sich.
+    ("an", "enthaelt", "carla", True),
+    ("an", "enthaelt", "niemand", False),
+    ("an", "enthaelt_nicht", "niemand", True),
+    ("an", "enthaelt_nicht", "bernd", False),
+    ("an", "ist", "carla@example.net", True),
+    ("an", "ist", "sabine@example.com", True),
+    ("an", "ist", "Carla Beispiel", True),
+    ("an", "ist", "carla", False),
+    ("an", "beginnt", "carla", True),
+    ("an", "beginnt", "bernd@", True),
+    ("an", "beginnt", "example", False),
+    ("an", "endet", "@example.org", True),
+    ("an", "endet", "beispiel", True),
+    ("an", "endet", "@example.de", False),
+    # Betreff.
+    ("betreff", "enthaelt", "rechnung", True),
+    ("betreff", "enthaelt", "juni", False),
+    ("betreff", "enthaelt_nicht", "juni", True),
+    ("betreff", "enthaelt_nicht", "mai", False),
+    ("betreff", "ist", "rechnung mai", True),
+    ("betreff", "ist", "rechnung", False),
+    ("betreff", "beginnt", "rechnung", True),
+    ("betreff", "beginnt", "mai", False),
+    ("betreff", "endet", "mai", True),
+    ("betreff", "endet", "rechnung", False),
+    # Inhalt.
+    ("inhalt", "enthaelt", "alias", True),
+    ("inhalt", "enthaelt", "tschüss", False),
+    ("inhalt", "enthaelt_nicht", "tschüss", True),
+    ("inhalt", "enthaelt_nicht", "hallo", False),
+    ("inhalt", "ist", "hallo alias", True),
+    ("inhalt", "ist", "hallo", False),
+    ("inhalt", "beginnt", "hallo", True),
+    ("inhalt", "beginnt", "alias", False),
+    ("inhalt", "endet", "alias", True),
+    ("inhalt", "endet", "hallo", False),
+]
+
+
+@pytest.mark.parametrize(("feld", "vergleich", "wert", "trifft"), TABELLE)
+def test_jedes_feld_mal_jeder_vergleich(db, postfach, feld, vergleich, wert, trifft):
+    person, konto, posteingang, _ = postfach
+    n = _tabellenmail(db, person, konto, posteingang)
+    r = _regel(db, person, [{"feld": feld, "vergleich": vergleich, "wert": wert}], [])
+
+    assert regeln.regel_trifft(n, r) is trifft
+
+
+def test_die_tabelle_deckt_jedes_feld_und_jeden_vergleich_ab():
+    paare = {(f, v) for f, v, _, _ in TABELLE}
+    for feld in regeln.FELDER:
+        for vergleich in regeln.VERGLEICHE:
+            assert (feld, vergleich) in paare, (feld, vergleich)
+            # Je Paar ein Treffer und ein Nicht-Treffer: Sonst bestünde eine
+            # Regel, die immer oder nie trifft.
+            assert {t for f, v, _, t in TABELLE if (f, v) == (feld, vergleich)} == {True, False}
+
+
+def test_ohne_text_prueft_der_inhalt_den_anreisser(db, postfach):
+    """Der Abgleich holt nur Kopfdaten; dann ist der Anreißer, was da ist."""
+    person, konto, posteingang, _ = postfach
+    n = _mail(db, person, konto, posteingang, 78, anreisser="Ihre Bestellung ist unterwegs")
+    r = _regel(db, person, [{"feld": "inhalt", "vergleich": "beginnt", "wert": "ihre bestellung"}], [])
+
+    assert regeln.regel_trifft(n, r) is True

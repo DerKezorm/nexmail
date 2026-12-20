@@ -106,33 +106,57 @@ def ziele_pruefen(db: Session, person: Benutzer, konto_id: str, aktionen: list[d
 # --- Prüfen ---------------------------------------------------------------- #
 
 
-def _feldwert(nachricht: Nachricht, feld: str) -> str:
+def _personen(roh: str) -> list[str]:
+    """Name und Adresse jedes Empfängers, je als eigener Wert."""
+    werte: list[str] = []
+    for eintrag in _liste(roh):
+        for schluessel in ("a", "n"):
+            wert = str(eintrag.get(schluessel) or "").strip()
+            if wert:
+                werte.append(wert)
+    return werte
+
+
+def _feldwerte(nachricht: Nachricht, feld: str) -> list[str]:
+    """Die Werte, gegen die eine Bedingung auf ``feld`` prüft.
+
+    ⚠️ **Jeder Wert für sich, nicht alles in einer Zeile** (20.12.2026). Bis
+    dahin war „An" der JSON-Text der Empfänger (``[{"n": …, "a": …}]``) und der
+    Inhalt Anreißer plus Text hintereinander. „Enthält" traf daran, „ist",
+    „beginnt mit" und „endet auf" nie: Keine Adresse steht am Anfang eines
+    JSON-Texts, und kein Text ist gleich sich selbst mit vorgesetztem Anreißer.
+    Jetzt zählt der Name und die Adresse jedes Empfängers einzeln, beim
+    Absender ebenso, und beim Inhalt der Text, wenn er da ist (sonst der
+    Anreißer, siehe Kopf der Datei).
+    """
     if feld == "von":
-        return f"{nachricht.von_name} {nachricht.von_adresse}"
+        return [w for w in (nachricht.von_name or "", nachricht.von_adresse or "") if w.strip()]
     if feld == "an":
-        return nachricht.an_json + " " + nachricht.kopie_json
+        return _personen(nachricht.an_json) + _personen(nachricht.kopie_json)
     if feld == "betreff":
-        return nachricht.betreff or ""
+        return [nachricht.betreff or ""]
     # „inhalt": Was da ist. Siehe Kopf der Datei.
-    return f"{nachricht.anreisser or ''} {nachricht.koerper_text or ''}"
+    return [nachricht.koerper_text or nachricht.anreisser or ""]
 
 
 def _trifft_zu(nachricht: Nachricht, bedingung: dict) -> bool:
-    haystack = _feldwert(nachricht, bedingung.get("feld", "")).lower()
+    werte = [w.strip().lower() for w in _feldwerte(nachricht, bedingung.get("feld", ""))]
     nadel = str(bedingung.get("wert", "")).strip().lower()
     if not nadel:
         return False
     vergleich = bedingung.get("vergleich")
     if vergleich == "enthaelt":
-        return nadel in haystack
+        return any(nadel in w for w in werte)
     if vergleich == "enthaelt_nicht":
-        return nadel not in haystack
+        # ⚠️ In keinem Wert, nicht „in irgendeinem nicht": Sonst träfe „An
+        # enthält nicht anna" auf eine Mail an Anna und Bernd, schon wegen Bernd.
+        return all(nadel not in w for w in werte)
     if vergleich == "ist":
-        return haystack.strip() == nadel
+        return any(w == nadel for w in werte)
     if vergleich == "beginnt":
-        return haystack.strip().startswith(nadel)
+        return any(w.startswith(nadel) for w in werte)
     if vergleich == "endet":
-        return haystack.strip().endswith(nadel)
+        return any(w.endswith(nadel) for w in werte)
     return False
 
 
