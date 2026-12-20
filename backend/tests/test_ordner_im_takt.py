@@ -660,6 +660,67 @@ def test_ab_einem_ordner_bleibt_der_posteingang_davor_zu(db, konto, monkeypatch)
     assert server.geoeffnet[0] == "INBOX"
 
 
+def _neue_post_nach_einem_abgleich(db, konto, monkeypatch):
+    server = StatusServer()
+    server.anlegen("INBOX")
+    server.einwerfen("INBOX", 1, "Eins")
+    monkeypatch.setattr(abgleich.imapdienst, "verbinden", lambda *a, **k: server)
+    abgleich.konto_abgleichen(db, konto)
+    server.einwerfen("INBOX", 2, "Zwei")
+    return server
+
+
+def _fremd_halten(konto_id, sekunden):
+    """Ein anderer Faden nimmt das Postfach und hält es ``sekunden`` lang."""
+    haelt = threading.Event()
+
+    def fremd():
+        with abgleich.HALTER.schloss(konto_id):
+            haelt.set()
+            time.sleep(sekunden)
+
+    faden = threading.Thread(target=fremd, daemon=True)
+    faden.start()
+    assert haelt.wait(5)
+    return faden
+
+
+def test_das_nachholen_gibt_ein_besetztes_postfach_nach_kurzer_frist_auf(db, konto, monkeypatch, nachholen_frei):
+    """Der echte Weg: ``einmal`` wartet nicht die Takt-Frist auf ein Postfach, das jemand hält."""
+    _neue_post_nach_einem_abgleich(db, konto, monkeypatch)
+    monkeypatch.setattr(takt, "NACHHOLEN_SCHLOSS_FRIST", 0.2)
+    takt._unfertig[konto.id] = takt.Nachholen()  # noqa: SLF001
+    faden = _fremd_halten(konto.id, 2.0)
+    beginn = time.monotonic()
+    stand = takt.einmal(nachholen=True)
+    dauer = time.monotonic() - beginn
+    faden.join(5)
+    assert stand["gescheitert"] == 1
+    assert dauer < 1.5, dauer
+    assert takt._unfertig[konto.id].besetzt == 1  # noqa: SLF001
+
+
+def test_nach_einer_nachhol_runde_wartet_die_regel_wie_im_takt(db, konto, monkeypatch, nachholen_frei):
+    """Was nach der Runde das Schloss neu nimmt, behält die Frist des Takts, nicht die kurze."""
+    from app.services import regeln as regeldienst
+
+    _neue_post_nach_einem_abgleich(db, konto, monkeypatch)
+    monkeypatch.setattr(takt, "NACHHOLEN_SCHLOSS_FRIST", 0.1)
+    takt._unfertig[konto.id] = takt.Nachholen()  # noqa: SLF001
+    angewandt = []
+
+    def anwenden(_db, _person, nachrichten):
+        # Gleich nach der Runde nimmt jemand das Postfach, länger als die kurze Frist.
+        faden = _fremd_halten(konto.id, 0.5)
+        with abgleich.HALTER.schloss(konto.id):
+            angewandt.extend(n.betreff for n in nachrichten)
+        faden.join(5)
+
+    monkeypatch.setattr(regeldienst, "anwenden", anwenden)
+    takt.einmal(nachholen=True)
+    assert angewandt == ["Zwei"]
+
+
 def test_ein_klick_bekommt_das_schloss_binnen_eines_blocks(db, konto, monkeypatch):
     """Eine begrenzte Runde macht nach jedem Block Platz, nicht erst nach dem Ordner."""
     server = StatusServer()

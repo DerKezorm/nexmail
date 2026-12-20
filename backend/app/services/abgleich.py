@@ -27,6 +27,7 @@ import re
 import sys
 import threading
 import time
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 
@@ -1980,6 +1981,23 @@ def _verbindung_heilen(db: Session, konto: Konto, klient):
     return imapdienst.fuer_konto(db, konto)
 
 
+@contextmanager
+def _schloss_nehmen(konto_id: str, frist: float | None):
+    """``HALTER.schloss``, mit ``frist`` nur fürs Nehmen statt der des Aufrufers."""
+    if frist is None:
+        with HALTER.schloss(konto_id) as schloss:
+            yield schloss
+        return
+    stapel = ExitStack()
+    marke = SCHLOSS_FRIST.set(frist)
+    try:
+        schloss = stapel.enter_context(HALTER.schloss(konto_id))
+    finally:
+        SCHLOSS_FRIST.reset(marke)
+    with stapel:
+        yield schloss
+
+
 def konto_abgleichen(
     db: Session,
     konto: Konto,
@@ -1988,8 +2006,15 @@ def konto_abgleichen(
     nur_geaenderte: bool = False,
     bis: float | None = None,
     ab: str | None = None,
+    schloss_frist: float | None = None,
 ) -> dict[str, Runde]:
     """Alle (oder nur den wichtigsten) Ordner eines Kontos abgleichen.
+
+    ``schloss_frist``: so lange höchstens auf das Schloss des Postfachs warten,
+    nur für diese Runde (das Nachholen im Takt wartet kurz). ⚠️ Nicht für das,
+    was danach das Schloss neu nimmt (Regeln, Antworten auf Einladungen): Das
+    behält die Frist des Aufrufers, sonst bliebe eine Regel für neue Post
+    liegen, weil gerade jemand anderes das Postfach hält.
 
     ``ab``: erst bei diesem Ordner anfangen (``Runde.weiter_bei`` der Runde
     davor), für das Nachholen im Takt. Die Ordner davor, auch der
@@ -2004,7 +2029,7 @@ def konto_abgleichen(
     """
 
     ergebnis: dict[str, Runde] = {}
-    with HALTER.schloss(konto.id) as schloss:
+    with _schloss_nehmen(konto.id, schloss_frist) as schloss:
         # ⚠️ **Wartet die Anmeldewache auf einen Beweis, keine geparkte
         # Leitung** (20.12.2026): Über sie gelänge der Abgleich, ohne dass es
         # als Anmeldung zählt; die Pause des Servers stiege weiter, die Marke

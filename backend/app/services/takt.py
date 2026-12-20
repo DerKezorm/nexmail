@@ -723,7 +723,10 @@ def einmal(nachholen: bool = False) -> dict[str, int]:
     # ⚠️ **Frist und Verbindungsliste nur für die Dauer der Runde.** ``einmal``
     # läuft auch im Haupt-Faden (Tests, „Aktualisieren"); stehen gelassen,
     # wartete danach jede Anfrage dort nur noch fünf Minuten auf ein Schloss.
-    frist = abgleich.SCHLOSS_FRIST.set(NACHHOLEN_SCHLOSS_FRIST if nachholen else TAKT_SCHLOSS_FRIST)
+    # Das Nachholen wartet nur um das Schloss seiner Runde kurz
+    # (``NACHHOLEN_SCHLOSS_FRIST`` an ``konto_abgleichen``), nicht für das,
+    # was danach im selben Faden das Schloss neu nimmt.
+    frist = abgleich.SCHLOSS_FRIST.set(TAKT_SCHLOSS_FRIST)
     merker = imapdienst.VERBINDUNGEN_MERKEN.set(_offen)
     _leben()
     try:
@@ -807,6 +810,7 @@ def _runde(nachholen: bool = False) -> dict[str, int]:
                         nur_geaenderte=True,
                         bis=time.monotonic() + abgleich.HINTERGRUND_RUNDE_SEKUNDEN,
                         ab=vorher.weiter_bei if vorher else None,
+                        schloss_frist=NACHHOLEN_SCHLOSS_FRIST if nachholen else None,
                     )
                     unfertig = any(r.unfertig for r in runden.values())
                     _ordnerblick_faellig[konto.id] = (
