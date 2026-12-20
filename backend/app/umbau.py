@@ -316,10 +316,11 @@ def _schreibtempo_messen() -> float:
 def _umbauzeit_messen(tabelle) -> float:
     """Sekunden fuer den Umbau dieser Tabelle, gemessen an einem Fuenfzigstel und hochgerechnet.
 
-    ⚠️ **Auf der echten Datenbank, in einer Transaktion, die zurueckgerollt wird.** Eine Stichprobe im Speicher und
-    eine Schreibprobe daneben schaetzten am 20.12.2026 bei 500.000 Mails 18 s, es wurden 63 s: Es fehlten das Journal,
-    in das SQLite eine grosse Transaktion auslagert, und das Sortieren fuer die Indizes. Hier laeuft dasselbe wie in
-    ``_umbauen`` (erst die Zeilen in eine neue Tabelle, dann die Indizes), nur mit weniger Zeilen und ohne ``COMMIT``.
+    ⚠️ **Auf der echten Datenbank, bis zum Zurueckschreiben.** Am 20.12.2026 bei 500.000 Mails geschaetzt, 63 s
+    gebraucht: eine Stichprobe im Speicher samt Schreibprobe sagte 18 s, eine zurueckgerollte Transaktion 24 s. Es
+    fehlte das Teure: Nach dem ``COMMIT`` schreibt SQLite das Journal (Gigabytes) verstreut in die Datei zurueck. Hier
+    laeuft dasselbe wie in ``_umbauen`` (Zeilen in eine neue Tabelle, Indizes, ``COMMIT``, Zurueckschreiben), nur
+    mit weniger Zeilen, und die Tabelle der Stichprobe geht danach wieder weg. Ihr Platz bleibt frei fuer neue Mails.
     Kleine Tabellen kosten nichts und werden nicht gemessen.
     """
     from sqlalchemy.schema import CreateIndex
@@ -341,9 +342,11 @@ def _umbauzeit_messen(tabelle) -> float:
             kopf, _, rest = sql.partition(" ON ")
             befehl, _, index_name = kopf.rpartition(" ")
             indizes.append(f'{befehl} "{index_name}__probe" ON "{probe}" ({rest.partition(" (")[2]}')
+        # Ein Rest von einem Start, der mitten in der Messung endete.
+        verbindung.execute(f'DROP TABLE IF EXISTS "{probe}"')
+        beginn = time.monotonic()
         verbindung.execute("BEGIN IMMEDIATE")
         try:
-            beginn = time.monotonic()
             verbindung.execute(anlage)
             verbindung.execute(
                 f'INSERT INTO "{probe}" ({", ".join(plan["ziel"])}) SELECT {", ".join(plan["quelle"])} '
@@ -351,10 +354,14 @@ def _umbauzeit_messen(tabelle) -> float:
             )
             for sql in indizes:
                 verbindung.execute(sql)
-            dauer = time.monotonic() - beginn
-        finally:
+            verbindung.execute("COMMIT")
+        except BaseException:
             if verbindung.in_transaction:
                 verbindung.execute("ROLLBACK")
+            raise
+        verbindung.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        dauer = time.monotonic() - beginn
+        verbindung.execute(f'DROP TABLE IF EXISTS "{probe}"')
         return dauer * plan["zeilen"] / stichprobe
     finally:
         verbindung.close()

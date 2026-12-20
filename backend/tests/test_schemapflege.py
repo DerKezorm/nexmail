@@ -617,7 +617,7 @@ def test_ein_umbau_laenger_als_das_startfenster_wartet_auf_die_variable(monkeypa
 
 
 def test_die_messung_vor_einem_grossen_umbau_laeuft_wirklich_und_hinterlaesst_nichts(monkeypatch, caplog):
-    """Die Stichprobe kopiert Zeilen und Indizes in eine Tabelle, die zurueckgerollt wird, die Schreibprobe eine Datei
+    """Die Stichprobe kopiert Zeilen und Indizes in eine eigene Tabelle und raeumt sie weg, die Schreibprobe eine Datei
     in den Datenordner. Beides muss gegen die echte Tabelle durchlaufen und darf nichts liegen lassen."""
     from app import umbau
 
