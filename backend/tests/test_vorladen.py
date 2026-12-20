@@ -399,6 +399,64 @@ def test_hat_das_vorladen_die_mail_waehrend_des_wartens_geholt_holt_das_oeffnen_
     assert server.ganz == [("INBOX", 1)]
 
 
+def _wegnehmen(kennung: int) -> None:
+    """Die Zeile so entfernen wie der Abgleich: von außen, an der Sitzung vorbei."""
+    from sqlalchemy import delete
+
+    from app.db import SessionLocal
+
+    with SessionLocal() as andere:
+        andere.execute(delete(Nachricht).where(Nachricht.id == kennung))
+        andere.commit()
+
+
+def test_verschwindet_die_mail_waehrend_des_wartens_aufs_schloss_ist_sie_404(
+    klient, db, konto, monkeypatch
+):
+    """B-002: Der Abgleich hat sie entfernt, während das Öffnen anstand."""
+    server = _welt(db, konto, monkeypatch)
+    _einwerfen(server, "INBOX", 1, "Gleich weg", tage=900)
+    abgleich.konto_abgleichen(db, konto)
+    kennung = db.query(Nachricht).one().id
+    echt = abgleich.HALTER.schloss
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            _wegnehmen(kennung)
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+
+    assert klient.get(f"/api/nachrichten/{kennung}").status_code == 404
+
+
+def test_verschwindet_die_mail_waehrend_des_abrufs_ist_sie_404(klient, db, konto, monkeypatch):
+    """Dasselbe, während der Mailserver den Text liefert: nichts wird halb abgelegt."""
+    server = _welt(db, konto, monkeypatch)
+    _einwerfen(server, "INBOX", 1, "Unterwegs weg", tage=900)
+    abgleich.konto_abgleichen(db, konto)
+    kennung = db.query(Nachricht).one().id
+    echt = server.fetch
+
+    def fetch(uids, felder):
+        antwort = echt(uids, felder)
+        if any(str(f) == "BODY.PEEK[]" for f in felder):
+            _wegnehmen(kennung)
+        return antwort
+
+    monkeypatch.setattr(server, "fetch", fetch)
+
+    assert klient.get(f"/api/nachrichten/{kennung}").status_code == 404
+    db.expire_all()
+    assert db.query(Nachricht).count() == 0
+
+
 # --- Die nächste Mail vorausladen (die Oberfläche fragt) ------------------ #
 
 

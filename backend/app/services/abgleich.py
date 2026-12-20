@@ -31,8 +31,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import InvalidRequestError, SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from ..config import get_settings
 from ..meldung import Meldung
@@ -101,6 +102,27 @@ class WartenFehler(Meldung):
     eine App auf dem Telefon darf das nicht: Dort hängt sonst der Spinner, bis
     iOS die Anfrage abschießt, und niemand erfährt warum.
     """
+
+
+class NachrichtWeg(Exception):
+    """Die Zeile der Mail ist fort, während auf Schloss oder Mailserver gewartet wurde.
+
+    ⚠️ **B-002 (Live-Protokoll seit 14.12.2026).** Wer den Text holt, wartet:
+    auf das Schloss des Postfachs, auf den Faden, auf den Mailserver. In der
+    Zeit kann der Abgleich die Mail entfernen oder ein anderer Griff sie
+    löschen. Danach warf ``db.refresh`` „Could not refresh instance" und das
+    Festschreiben ``StaleDataError``, beides als 500. Für den, der fragt, ist
+    das „gibt es nicht", und so antworten die Routen auch (404).
+    """
+
+
+def noch_da(db: Session, nachricht: Nachricht) -> bool:
+    """Die Zeile frisch lesen. Falsch: Sie ist inzwischen weg."""
+    try:
+        db.refresh(nachricht)
+    except InvalidRequestError:
+        return False
+    return True
 
 
 class Verbindungshalter:
@@ -1094,7 +1116,13 @@ def koerper_holen(klient, db: Session, nachricht: Nachricht, *, waehlen: bool = 
             )
         )
     nachricht.hat_anhang = any(not a.eingebettet(zerlegt.html) for a in zerlegt.anhaenge)
-    db.commit()
+    kennung = nachricht.id
+    try:
+        db.commit()
+    except StaleDataError as fehler:
+        # Während der Server lieferte, ist die Zeile verschwunden (B-002).
+        db.rollback()
+        raise NachrichtWeg(kennung) from fehler
 
 
 _unterwegs: dict[int, threading.Thread] = {}
@@ -1109,13 +1137,16 @@ def _koerper_im_faden(nachricht_id: int) -> None:
     try:
         with SessionLocal() as db:
             nachricht = db.get(Nachricht, nachricht_id)
-            if nachricht is None or nachricht.koerper_geholt is not None:
+            if nachricht is None:
+                raise NachrichtWeg(nachricht_id)
+            if nachricht.koerper_geholt is not None:
                 return
             konto = db.get(Konto, nachricht.konto_id)
             with HALTER.schloss(konto.id):
                 # ⚠️ Wer das Schloss vor uns hatte, kann die Mail schon geholt
                 # haben (das Vorladen); dann nicht ein zweites Mal.
-                db.refresh(nachricht)
+                if not noch_da(db, nachricht):
+                    raise NachrichtWeg(nachricht_id)
                 if nachricht.koerper_geholt is not None:
                     return
                 klient = imapdienst.fuer_konto(db, konto)

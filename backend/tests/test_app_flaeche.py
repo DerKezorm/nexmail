@@ -1387,6 +1387,82 @@ def test_ein_fehler_beim_abruf_kommt_bei_der_app_an(api, db, person, monkeypatch
     assert api("GET", f"/messages/{n.id}").status_code == 502
 
 
+def _wegnehmen(kennung: int) -> None:
+    """Die Zeile so entfernen wie der Abgleich: von außen, an der Sitzung vorbei."""
+    from sqlalchemy import delete
+
+    from app.db import SessionLocal
+
+    with SessionLocal() as andere:
+        andere.execute(delete(Nachricht).where(Nachricht.id == kennung))
+        andere.commit()
+
+
+def _doppel(monkeypatch, beim_abruf=None) -> FalscherServer:
+    class Server(FalscherServer):
+        def fetch(self, uids, felder):
+            antwort = super().fetch(uids, felder)
+            if beim_abruf is not None:
+                beim_abruf()
+            return antwort
+
+    doppel = Server()
+    doppel.anlegen("INBOX")
+    doppel.einwerfen("INBOX", 1, "Hallo", roh=b"From: a@example.org\r\n\r\nGeholt.\r\n")
+    monkeypatch.setattr(imapdienst, "fuer_konto", lambda *_a, **_k: doppel)
+    return doppel
+
+
+def test_verschwindet_die_mail_bevor_der_abruf_beginnt_ist_sie_404(api, db, person, monkeypatch):
+    """B-002: Der Faden findet sie nicht mehr; danach darf nichts sie neu lesen wollen."""
+    konto, eingang, _ = postfach(db, person)
+    n = mail(db, person, konto, eingang, 1, koerper_geholt=None)
+    _doppel(monkeypatch)
+    echt = abgleich.koerper_mit_frist
+
+    def erst_weg(kennung, frist):
+        _wegnehmen(kennung)
+        return echt(kennung, frist)
+
+    monkeypatch.setattr(abgleich, "koerper_mit_frist", erst_weg)
+
+    assert api("GET", f"/messages/{n.id}").status_code == 404
+
+
+def test_verschwindet_die_mail_waehrend_des_wartens_aufs_schloss_ist_sie_404(
+    api, db, person, monkeypatch
+):
+    konto, eingang, _ = postfach(db, person)
+    n = mail(db, person, konto, eingang, 1, koerper_geholt=None)
+    kennung = n.id
+    _doppel(monkeypatch)
+    echt = abgleich.HALTER.schloss
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            _wegnehmen(kennung)
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+
+    assert api("GET", f"/messages/{kennung}").status_code == 404
+
+
+def test_verschwindet_die_mail_waehrend_des_abrufs_ist_sie_404(api, db, person, monkeypatch):
+    konto, eingang, _ = postfach(db, person)
+    n = mail(db, person, konto, eingang, 1, koerper_geholt=None)
+    kennung = n.id
+    _doppel(monkeypatch, beim_abruf=lambda: _wegnehmen(kennung))
+
+    assert api("GET", f"/messages/{kennung}").status_code == 404
+
+
 def test_ein_abgleich_im_hintergrund_laeuft_einmal_je_postfach(db, person, monkeypatch):
     konto, _, _ = postfach(db, person)
     frei = threading.Event()

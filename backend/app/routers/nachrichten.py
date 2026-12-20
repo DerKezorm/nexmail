@@ -565,23 +565,41 @@ def _meine(db, person, nachricht_id: int) -> Nachricht:
 
 
 def _koerper_sicherstellen(db, nachricht: Nachricht) -> None:
-    """Den Körper nachholen, falls er noch nie geholt wurde."""
+    """Den Körper nachholen, falls er noch nie geholt wurde.
+
+    ⚠️ **Verschwindet die Mail beim Warten, ist sie 404** wie in ``_meine``
+    (B-002): Schloss, Faden und Mailserver lassen dem Abgleich Zeit, sie zu
+    entfernen.
+    """
     if nachricht.koerper_geholt is not None:
         return
+    try:
+        _koerper_nachholen(db, nachricht)
+    except abgleich.NachrichtWeg as fehler:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from fehler
+
+
+def _koerper_nachholen(db, nachricht: Nachricht) -> None:
     # ⚠️ **Mit Frist (die App) in einem eigenen Faden.** Der Abruf lässt sich
     # nicht abbrechen; läuft die Frist ab, antwortet die App „gleich noch einmal",
     # und die Mail liegt beim nächsten Versuch schon da.
+    kennung = nachricht.id
     frist = abgleich.KOERPER_FRIST.get()
     if frist is not None:
-        abgleich.koerper_mit_frist(nachricht.id, frist)
-        db.refresh(nachricht)
+        abgleich.koerper_mit_frist(kennung, frist)
+        if not abgleich.noch_da(db, nachricht):
+            raise abgleich.NachrichtWeg(kennung)
         return
     konto = db.get(Konto, nachricht.konto_id)
+    if konto is None:
+        # Das Postfach ist samt seinen Mails gegangen.
+        raise abgleich.NachrichtWeg(kennung)
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
     with abgleich.HALTER.schloss(konto.id):
         # ⚠️ Wer das Schloss vor uns hatte, kann die Mail schon geholt haben
         # (das Vorladen, 15.12.2026); dann nicht ein zweites Mal.
-        db.refresh(nachricht)
+        if not abgleich.noch_da(db, nachricht):
+            raise abgleich.NachrichtWeg(kennung)
         if nachricht.koerper_geholt is not None:
             return
         klient = imapdienst.fuer_konto(db, konto)
