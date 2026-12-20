@@ -313,14 +313,25 @@ class Sendewunsch(BaseModel):
     #: Postfachs. ⚠️ **Der Wert wird geprüft, nicht übernommen** — siehe
     #: ``aliase.absender_pruefen``.
     von_adresse: str = Field(default="", max_length=320)
+    #: Der Eintrag im Ausgang, den dieser Versand ersetzt: der vorige Versuch
+    #: aus demselben Fenster, der nicht hinausging. Leer heißt: keiner.
+    #: ⚠️ Ohne ihn legte jedes erneute Senden aus dem offenen Fenster eine
+    #: zweite Zeile an, und die erste ging beim nächsten Start doch noch hinaus.
+    ersetzt_ausgang: str = Field(default="", max_length=32)
 
 
 class Sendeergebnis(BaseModel):
     id: str
     stand: str
+    #: Warum die Nachricht nicht (an alle) hinausging, lesbar für jede
+    #: Gegenstelle: Adresse und Antwort des Servers, oder der Text des Fehlers.
     fehler: str = ""
     #: Gesetzt, wenn die Nachricht geplant wurde statt sofort zu gehen.
     senden_ab: datetime | None = None
+    #: Die Art des Fehlers, wenn nexmail sie kennt; die Oberfläche übersetzt
+    #: ``ausgang.fehler_<art>`` mit ``fehler_werte``. Leer heißt: nur ``fehler``.
+    fehler_art: str = ""
+    fehler_werte: dict[str, str] = {}
 
 
 def _entwurf_bauen(konto: Konto, wunsch: Sendewunsch) -> verfassen.Entwurf:
@@ -416,6 +427,9 @@ def senden_(wunsch: Sendewunsch, person: AngemeldeterBenutzer, db: DbSession) ->
     except aliasdienst.AliasFehler as fehler:
         raise MeldungHttp.aus(fehler, status.HTTP_400_BAD_REQUEST) from fehler
 
+    if wunsch.ersetzt_ausgang:
+        _vorigen_versuch_wegnehmen(db, person, wunsch.ersetzt_ausgang)
+
     # ⚠️ Naiv hieße hier UTC: Der Client schickt ISO mit Zone; wer keine
     # mitschickt, hat sie beim Umrechnen schon angewandt.
     geplant_ab = wunsch.senden_ab
@@ -458,7 +472,14 @@ def senden_(wunsch: Sendewunsch, person: AngemeldeterBenutzer, db: DbSession) ->
         senden.versenden(db, zeile)
     except senden.SendeFehler as fehler:
         # Kein 500: Die Mail ist nicht verloren, sie liegt im Ausgang.
-        return Sendeergebnis(id=zeile.id, stand=zeile.stand, fehler=str(fehler))
+        text, art, werte = senden.fehler_lesen(zeile.letzter_fehler)
+        return Sendeergebnis(
+            id=zeile.id,
+            stand=zeile.stand,
+            fehler=text or str(fehler),
+            fehler_art=art,
+            fehler_werte=werte,
+        )
 
     # ⚠️ Der Entwurf muss weg, **nachdem** die Mail draußen ist. Sonst steht
     # sie zweimal im Postfach - einmal gesendet, einmal als Entwurf, den
@@ -471,6 +492,41 @@ def senden_(wunsch: Sendewunsch, person: AngemeldeterBenutzer, db: DbSession) ->
             logger.warning("The draft could not be removed after sending: %s", fehler)
 
     return Sendeergebnis(id=zeile.id, stand=zeile.stand)
+
+
+def _vorigen_versuch_wegnehmen(db, person, ausgang_id: str) -> None:
+    """Den vorigen, liegen gebliebenen Versuch aus demselben Fenster entfernen.
+
+    ⚠️ **Beansprucht wie beim Abbruch**, mit demselben bedingten UPDATE: Hat
+    der Versandplan oder ein Neustart ihn inzwischen hinausgeschickt oder ist
+    er gerade unterwegs, geht der neue nicht auch noch hinaus (409), sonst
+    bekäme jeder Empfänger die Nachricht zweimal. Ein Eintrag, den es nicht
+    mehr gibt (im Postausgang abgebrochen), hält nichts auf.
+
+    Kein Entwurf wie beim Abbruch: Der Inhalt steht im Fenster und geht gleich
+    mit dem neuen Eintrag in den Ausgang.
+    """
+    from sqlalchemy import update
+
+    zeile = db.get(Ausgang, ausgang_id)
+    if zeile is None or zeile.benutzer_id != person.id:
+        return
+    beansprucht = db.execute(
+        update(Ausgang)
+        .where(
+            Ausgang.id == ausgang_id,
+            Ausgang.stand.in_(["wartet", "gescheitert"]),
+            Ausgang.gesendet.is_(None),
+        )
+        .values(stand="abgebrochen")
+    )
+    db.commit()
+    if not beansprucht.rowcount:
+        db.expire_all()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="schon_unterwegs")
+    db.delete(db.get(Ausgang, ausgang_id))
+    db.commit()
+    senden.datei_wegwerfen(ausgang_id)
 
 
 class Entwurfsergebnis(BaseModel):
@@ -544,10 +600,14 @@ class Ausgangszeile(BaseModel):
     stand: str
     betreff: str
     versuche: int
+    #: Lesbar für jede Gegenstelle; mit ``fehler_art`` übersetzt die
+    #: Oberfläche ``ausgang.fehler_<art>`` mit ``fehler_werte``.
     letzter_fehler: str
     angelegt: datetime
     #: Gesetzt bei geplantem Versand — die Oberfläche zeigt den Zeitpunkt.
     senden_ab: datetime | None = None
+    fehler_art: str = ""
+    fehler_werte: dict[str, str] = {}
 
 
 @router.get("/ausgang", response_model=list[Ausgangszeile])
@@ -562,18 +622,23 @@ def ausgang(person: AngemeldeterBenutzer, db: DbSession) -> list[Ausgangszeile]:
         .scalars()
         .all()
     )
-    return [
-        Ausgangszeile(
-            id=z.id,
-            stand=z.stand,
-            betreff=z.betreff,
-            versuche=z.versuche,
-            letzter_fehler=z.letzter_fehler,
-            angelegt=z.angelegt,
-            senden_ab=z.senden_ab,
+    zeilen_aus = []
+    for z in zeilen:
+        text, art, werte = senden.fehler_lesen(z.letzter_fehler)
+        zeilen_aus.append(
+            Ausgangszeile(
+                id=z.id,
+                stand=z.stand,
+                betreff=z.betreff,
+                versuche=z.versuche,
+                letzter_fehler=text,
+                angelegt=z.angelegt,
+                senden_ab=z.senden_ab,
+                fehler_art=art,
+                fehler_werte=werte,
+            )
         )
-        for z in zeilen
-    ]
+    return zeilen_aus
 
 
 class Abbruchergebnis(BaseModel):

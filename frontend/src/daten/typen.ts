@@ -123,4 +123,7 @@ export interface Ausgangseintrag {
   angelegt: string
   /** ISO-UTC. Gesetzt heißt: geplanter Versand ab diesem Zeitpunkt. */
   senden_ab: string | null
+  /** Die Art des Fehlers, wenn der Server sie kennt (`ausgang.fehler_<art>`, `lib/versandgrund.ts`). */
+  fehler_art?: string
+  fehler_werte?: Record<string, string>
 }

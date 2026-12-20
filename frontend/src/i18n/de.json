@@ -199,6 +199,10 @@
     "stand_wartet": "Wartet auf den nächsten Versuch",
     "stand_unterwegs": "Wird gerade gesendet …",
     "stand_gescheitert": "Gescheitert, kein weiterer Versuch von selbst",
+    "fehler_empfaenger_abgelehnt": "Der Mailserver hat diese Empfänger abgelehnt: {{empfaenger}}. Bitte die Adresse prüfen.",
+    "fehler_empfaenger_voruebergehend": "Der Mailserver nimmt diese Empfänger gerade nicht an: {{empfaenger}}. nexmail versucht es später noch einmal.",
+    "fehler_versand_abgelehnt": "Der Mailserver hat die Nachricht abgelehnt: {{antwort}}",
+    "fehler_versand_voruebergehend": "Der Mailserver nimmt die Nachricht gerade nicht an: {{antwort}}. nexmail versucht es später noch einmal.",
     "abbrechen": "Versand abbrechen",
     "abbrechen_frage": "Die Nachricht wird nicht gesendet. Ihr Inhalt wird als Entwurf im Postfach abgelegt, es geht also nichts verloren."
   },
@@ -1967,6 +1971,7 @@
     "vorlagen_fehler": "Die Vorlagen ließen sich nicht laden. Hier klicken zum Nachholen.",
     "verwerfen": "Verwerfen",
     "im_ausgang": "Noch nicht draußen. Die Nachricht liegt im Ausgang und wird erneut versucht. ({{grund}})",
+    "nicht_gesendet": "Nicht gesendet. {{grund}}",
     "spaeter": "Später senden",
     "spaeter_heute": "Heute 18:00",
     "spaeter_morgen": "Morgen 08:00",

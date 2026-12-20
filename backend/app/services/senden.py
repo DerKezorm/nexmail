@@ -76,6 +76,11 @@ def _datei(kennung: str) -> Path:
     return ausgangsordner() / f"{kennung}.eml"
 
 
+def datei_wegwerfen(kennung: str) -> None:
+    """Die vorbereitete Nachricht eines entfernten Eintrags wegwerfen."""
+    _datei(kennung).unlink(missing_ok=True)
+
+
 def einreihen(
     db: Session, konto: Konto, entwurf: Entwurf, senden_ab: datetime | None = None
 ) -> Ausgang:
@@ -117,6 +122,99 @@ def faellig_bedingung():
     Mail beim naechsten Neustart sofort hinaus.
     """
     return or_(Ausgang.senden_ab.is_(None), Ausgang.senden_ab <= utcnow())
+
+
+# --- Was der Mailserver ablehnte ------------------------------------------- #
+#
+# ⚠️ **Der Server benennt, die Oberfläche übersetzt, auch im Postausgang**
+# (20.12.2026). Bis dahin stand in ``letzter_fehler`` ``str(Ausnahme)``, bei
+# abgelehnten Empfängern also ein rohes Python-Wörterbuch wie
+# ``{'x@example.com': (550, b'5.1.1 ...')}``. Jetzt steht dort für die
+# Ablehnungen, die nexmail kennt, eine Art samt Werten (``_ablehnung_ablegen``);
+# die Oberfläche setzt daraus ``ausgang.fehler_<art>`` zusammen. Ältere Zeilen
+# und alle übrigen Fehler tragen weiter ihren Text, ``fehler_lesen`` kann beides.
+#
+# Ohne neue Spalte, mit Absicht: Der Text in der Spalte bleibt lesbar genug
+# für jede Gegenstelle, die nur ``letzter_fehler`` kennt (die iPhone-App zeigt
+# ihn wörtlich), denn ``text`` ist Adresse plus Antwort des Servers, ohne
+# einen Satz in irgendeiner Sprache.
+
+#: So viele abgelehnte Empfänger stehen im Text, der Rest als Zahl.
+MAX_ABGELEHNTE_IM_TEXT = 20
+
+
+def _antwort_text(code: int, antwort: bytes | str) -> str:
+    """``550 5.1.1 User unknown``: Code und Antwort des Servers in einer Zeile."""
+    if isinstance(antwort, bytes):
+        antwort = antwort.decode("utf-8", errors="replace")
+    zeile = " ".join(str(antwort).split())
+    return f"{code} {zeile}".strip()[:200]
+
+
+def _abgelehnte(empfaenger: dict) -> str:
+    """``a@example.com (550 5.1.1 …); b@example.org (450 …)``"""
+    teile = [
+        f"{adresse} ({_antwort_text(code, antwort)})"
+        for adresse, (code, antwort) in list(empfaenger.items())[:MAX_ABGELEHNTE_IM_TEXT]
+    ]
+    rest = len(empfaenger) - len(teile)
+    if rest > 0:
+        teile.append(f"+{rest}")
+    return "; ".join(teile)
+
+
+def _ablehnung(fehler: Exception) -> tuple[str, dict[str, str], bool] | None:
+    """Art, Werte und ob es endgültig ist, für eine Ablehnung des Mailservers.
+
+    ⚠️ **5xx ist endgültig, 4xx vorübergehend** (RFC 5321, 4.2.1). Bis
+    20.12.2026 wurde ein ``550 User unknown`` wie ein Netzwackler behandelt und
+    bei jedem Start und jedem Klick wieder versucht, bis die fünf Versuche
+    verbraucht waren; an der Antwort ändert das nichts.
+
+    ⚠️ **Eine abgelehnte Anmeldung (535) zählt hier nicht.** Sie behebt der
+    Betreiber mit einem neuen Passwort, und danach soll die liegen gebliebene
+    Post von selbst hinausgehen; sie geht wie bisher über ``anmeldewache``.
+    """
+    if isinstance(fehler, smtplib.SMTPRecipientsRefused):
+        empfaenger = fehler.recipients or {}
+        endgueltig = bool(empfaenger) and all(500 <= code < 600 for code, _ in empfaenger.values())
+        art = "empfaenger_abgelehnt" if endgueltig else "empfaenger_voruebergehend"
+        return art, {"empfaenger": _abgelehnte(empfaenger)}, endgueltig
+    if isinstance(fehler, smtplib.SMTPAuthenticationError):
+        return None
+    if isinstance(fehler, (smtplib.SMTPSenderRefused, smtplib.SMTPDataError)):
+        code = int(fehler.smtp_code or 0)
+        endgueltig = 500 <= code < 600
+        art = "versand_abgelehnt" if endgueltig else "versand_voruebergehend"
+        return art, {"antwort": _antwort_text(code, fehler.smtp_error)}, endgueltig
+    return None
+
+
+def _ablehnung_ablegen(art: str, werte: dict[str, str]) -> str:
+    """Was in ``letzter_fehler`` steht: Art, Werte und der Text für alle,
+    die keine Art kennen."""
+    text = werte.get("empfaenger") or werte.get("antwort") or art
+    return json.dumps({"art": art, "werte": werte, "text": text}, ensure_ascii=False)
+
+
+def fehler_lesen(spalte: str) -> tuple[str, str, dict[str, str]]:
+    """``letzter_fehler`` auseinandernehmen: (Text, Art, Werte).
+
+    Ältere Zeilen und Fehler ohne Art tragen nur einen Text; dann ist die Art
+    leer und die Werte auch.
+    """
+    roh = spalte or ""
+    if roh.startswith("{"):
+        try:
+            daten = json.loads(roh)
+        except ValueError:
+            daten = None
+        if isinstance(daten, dict) and isinstance(daten.get("art"), str):
+            werte = {str(k): str(v) for k, v in (daten.get("werte") or {}).items()}
+            return str(daten.get("text") or ""), daten["art"], werte
+    return roh, "", {}
+
+
 
 
 def _in_gesendet_ablegen(db: Session, konto: Konto, roh: bytes) -> bool:
@@ -214,8 +312,12 @@ def versenden(db: Session, zeile: Ausgang) -> None:
             from . import anmeldewache
 
             anmeldewache.fehler_melden(db, konto, fehler, anmeldewache.SMTP)
-        zeile.stand = "gescheitert" if zeile.versuche >= MAX_VERSUCHE else "wartet"
-        zeile.letzter_fehler = str(fehler)[:500]
+        ablehnung = _ablehnung(fehler)
+        endgueltig = ablehnung is not None and ablehnung[2]
+        zeile.stand = "gescheitert" if endgueltig or zeile.versuche >= MAX_VERSUCHE else "wartet"
+        zeile.letzter_fehler = (
+            _ablehnung_ablegen(ablehnung[0], ablehnung[1]) if ablehnung else str(fehler)[:500]
+        )
         # ⚠️ **Geplantes rueckt nach hinten statt sofort wieder dran zu sein.**
         # Der Versandplan sieht jede Minute nach; ohne Verschiebung waeren
         # alle fuenf Versuche nach fuenf Minuten verbraucht. Gewoehnliche

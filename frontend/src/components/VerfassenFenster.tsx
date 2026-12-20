@@ -35,6 +35,7 @@ import { eigenerText, erwaehntAnhang } from '../lib/anhang'
 import { groesse } from '../lib/format'
 import { useGemerkt } from '../lib/haken'
 import { servermeldung } from '../lib/servermeldung'
+import { versandgrund } from '../lib/versandgrund'
 import { useImmichAuswahl } from '../immich/Auswahl'
 
 export type Verfassart = 'neu' | 'antwort' | 'allen' | 'weiter' | 'anhang' | 'entwurf'
@@ -62,6 +63,16 @@ export interface Sendedaten {
    *  der Server räumt dann nichts weg. 0 heißt unbekannt. */
   entwurf_uidvalidity?: number
   wichtigkeit: 'hoch' | 'normal' | 'niedrig'
+}
+
+/** Was `/api/verfassen/senden` antwortet. */
+interface Sendeantwort {
+  id: string
+  stand: string
+  fehler: string
+  senden_ab?: string | null
+  fehler_art?: string
+  fehler_werte?: Record<string, string>
 }
 
 interface Anlage {
@@ -301,6 +312,10 @@ export function VerfassenFenster({
   const frageOffen = useRef(false)
   /** Der Ausgang mit dem Stand von JETZT, siehe unten. */
   const bewahren = useRef<() => Promise<void>>(async () => undefined)
+  /* Der Eintrag im Ausgang, den der letzte Versuch aus diesem Fenster hinterließ, als er nicht hinausging. Der nächste
+     Versuch ersetzt ihn (`ersetzt_ausgang`): Bis 20.12.2026 legte jedes erneute Senden eine zweite Zeile an, und die
+     erste ging beim nächsten Start womöglich doch noch hinaus. */
+  const vorigerVersuch = useRef('')
 
   useEffect(() => {
     if (!planOffen) return
@@ -363,6 +378,7 @@ export function VerfassenFenster({
 
     setEntwurfUid(0)
     setEntwurfGueltigkeit(0)
+    vorigerVersuch.current = ''
     setWichtigkeit('normal')
     setSignaturHtml('')
     signaturVerwaltet.current = false
@@ -799,6 +815,22 @@ export function VerfassenFenster({
     aufSchliessen()
   }
 
+  /** Nicht draußen: Der Satz dazu, und der Eintrag im Ausgang wird beim nächsten Versuch ersetzt. ⚠️ **Gescheitert
+   *  heißt endgültig** (der Server wies ab, 5xx): Dann verspricht der Satz keinen weiteren Versuch. */
+  function nichtDraussen(ergebnis: Sendeantwort) {
+    vorigerVersuch.current = ergebnis.id
+    const grund = versandgrund(t, {
+      text: ergebnis.fehler,
+      fehler_art: ergebnis.fehler_art,
+      fehler_werte: ergebnis.fehler_werte,
+    })
+    setFehler(
+      ergebnis.stand === 'gescheitert'
+        ? t('verfassen.nicht_gesendet', { grund })
+        : t('verfassen.im_ausgang', { grund }),
+    )
+  }
+
   async function senden() {
     /* Die Anhang-Erinnerung: Steht im eigenen Text etwas von einem Anhang und
        hängt keiner dran, wird einmal nachgefragt. Abbrechen lässt das Fenster
@@ -832,12 +864,11 @@ export function VerfassenFenster({
            das Rückholen wäre bei jedem Senden still wirkungslos. `bis` dient
            nur der ablaufenden Leiste — ein reiner Countdown, keine Uhrzeit. */
         const bis = Date.now() + rueckholen * 1000
-        const ergebnis = await api.senden<{
-          id: string
-          stand: string
-          fehler: string
-          senden_ab: string | null
-        }>('/api/verfassen/senden', { ...daten, rueckhol_sekunden: rueckholen })
+        const ergebnis = await api.senden<Sendeantwort>('/api/verfassen/senden', {
+          ...daten,
+          rueckhol_sekunden: rueckholen,
+          ersetzt_ausgang: vorigerVersuch.current,
+        })
 
         if (ergebnis.senden_ab) {
           aufGesendet?.()
@@ -853,14 +884,14 @@ export function VerfassenFenster({
           aufSchliessen()
           return
         }
-        setFehler(t('verfassen.im_ausgang', { grund: ergebnis.fehler }))
+        nichtDraussen(ergebnis)
         return
       }
 
-      const ergebnis = await api.senden<{ stand: string; fehler: string }>(
-        '/api/verfassen/senden',
-        daten,
-      )
+      const ergebnis = await api.senden<Sendeantwort>('/api/verfassen/senden', {
+        ...daten,
+        ersetzt_ausgang: vorigerVersuch.current,
+      })
 
       if (ergebnis.stand === 'gesendet') {
         aufGesendet?.()
@@ -868,7 +899,7 @@ export function VerfassenFenster({
         return
       }
       // Nicht draußen, aber auch nicht weg: Sie liegt im Ausgang.
-      setFehler(t('verfassen.im_ausgang', { grund: ergebnis.fehler }))
+      nichtDraussen(ergebnis)
     } catch (f) {
       setFehler(servermeldung(f, t('anmeldung.fehler_allgemein')))
     } finally {
@@ -896,10 +927,11 @@ export function VerfassenFenster({
     setFehler('')
     setSendet(true)
     try {
-      const ergebnis = await api.senden<{ stand: string; fehler: string; senden_ab: string | null }>(
-        '/api/verfassen/senden',
-        { ...nutzdaten(), senden_ab: zeitpunkt.toISOString() },
-      )
+      const ergebnis = await api.senden<Sendeantwort>('/api/verfassen/senden', {
+        ...nutzdaten(),
+        senden_ab: zeitpunkt.toISOString(),
+        ersetzt_ausgang: vorigerVersuch.current,
+      })
       // ⚠️ Ein schon abgelaufener Zeitpunkt geht sofort hinaus - dann meldet
       // der Server „gesendet" statt eines Plans. Beides ist ein Erfolg.
       if (ergebnis.stand === 'gesendet' || ergebnis.senden_ab) {
@@ -907,7 +939,7 @@ export function VerfassenFenster({
         aufSchliessen()
         return
       }
-      setFehler(t('verfassen.im_ausgang', { grund: ergebnis.fehler }))
+      nichtDraussen(ergebnis)
     } catch (f) {
       setFehler(servermeldung(f, t('anmeldung.fehler_allgemein')))
     } finally {

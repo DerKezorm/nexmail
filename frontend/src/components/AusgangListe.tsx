@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next'
 import { Clock, Send } from 'lucide-react'
 import { Button, EmptyState } from '../ds'
 import { planzeit } from '../lib/format'
+import { versandgrund } from '../lib/versandgrund'
 import type { Ausgangseintrag } from '../daten/typen'
 
 interface Props {
@@ -64,7 +65,9 @@ export function AusgangListe({ eintraege, aufAbbrechen }: Props) {
                       )}
                     </p>
                     {e.letzter_fehler && (
-                      <p className="m-0 mt-0.5 text-[12px] text-danger">{e.letzter_fehler}</p>
+                      <p className="m-0 mt-0.5 text-[12px] text-danger">
+                        {versandgrund(t, { text: e.letzter_fehler, fehler_art: e.fehler_art, fehler_werte: e.fehler_werte })}
+                      </p>
                     )}
                   </div>
                   {/* Was gerade gesendet wird, lässt sich nicht mehr
