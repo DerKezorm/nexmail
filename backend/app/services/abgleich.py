@@ -518,6 +518,13 @@ class Runde:
     neue_ids: list[int] = field(default_factory=list)
     #: Die Runde hörte an ihrer Zeitgrenze auf; es fehlt noch Post (Issue #35).
     unfertig: bool = False
+    #: Sie hörte auf, weil jemand auf das Postfach wartete (``unfertig`` ist dann
+    #: auch gesetzt). ⚠️ Nicht dasselbe wie die Zeitgrenze: Gleich weiterzumachen
+    #: hieße, dem nächsten Klick wieder im Weg zu stehen.
+    platz_gemacht: bool = False
+    #: Der Ordner, bei dem die nächste Runde weitermachen kann (nur in der
+    #: letzten Runde eines Postfachs gesetzt, das aufhörte).
+    weiter_bei: str | None = None
 
 
 #: Was ``STATUS`` je Ordner gefragt wird (Issue #35).
@@ -828,7 +835,9 @@ def ordner_abgleichen(
 
     ``bis`` ist ein Zeitpunkt auf ``time.monotonic()``: Danach hört das Holen
     nach dem laufenden Block auf (``Runde.unfertig``), mindestens ein Block
-    kommt aber immer. ``status`` ist, was ``STATUS`` vorher sagte; damit
+    kommt aber immer. ⚠️ **Eine begrenzte Runde macht auch nach jedem Block
+    Platz**, wenn jemand auf das Postfach wartet (``Runde.platz_gemacht``):
+    Ein Block dauert Sekunden, die ganze Runde bis zur Grenze. ``status`` ist, was ``STATUS`` vorher sagte; damit
     berichtigt der Abgleich die Ungelesenen auch jenseits von ``FLAGS_FENSTER``.
     """
     runde = Runde()
@@ -910,7 +919,18 @@ def ordner_abgleichen(
     naechste_meldung = FORTSCHRITT_JE
     if melden:
         logger.info("%s: fetching %d messages.", ordner.pfad, len(neue))
+    schloss = HALTER.schloss(konto.id) if bis is not None else None
     for start in range(0, len(neue), BLOCK):
+        if schloss is not None and start and schloss.wird_gewartet():
+            runde.unfertig = True
+            runde.platz_gemacht = True
+            logger.info(
+                "%s: %d of %d messages fetched, made way for a waiting request.",
+                ordner.pfad,
+                start,
+                len(neue),
+            )
+            break
         if bis is not None and start and time.monotonic() >= bis:
             runde.unfertig = True
             logger.info(
@@ -1592,11 +1612,12 @@ def im_hintergrund(
                     )
                     if begrenzt and any(r.unfertig for r in runden.values()):
                         # ⚠️ Der Rest gleich, nicht erst mit dem nächsten Takt
-                        # (20.12.2026): Der Takt holt unfertige Postfächer ohne
-                        # Wartezeit nach, sobald er sie kennt.
+                        # (20.12.2026): Der Takt holt dieses Postfach ohne
+                        # Wartezeit nach, ab dem Ordner, an dem es aufhörte,
+                        # und nur dieses (``takt.nachholen_vormerken``).
                         from . import takt
 
-                        takt.wecken()
+                        takt.nachholen_vormerken(konto_id, runden)
         except Exception as fehler:  # noqa: BLE001 - niemand wartet darauf
             logger.info("A background sync did not finish: %s", type(fehler).__name__)
         finally:
@@ -1966,8 +1987,14 @@ def konto_abgleichen(
     *,
     nur_geaenderte: bool = False,
     bis: float | None = None,
+    ab: str | None = None,
 ) -> dict[str, Runde]:
     """Alle (oder nur den wichtigsten) Ordner eines Kontos abgleichen.
+
+    ``ab``: erst bei diesem Ordner anfangen (``Runde.weiter_bei`` der Runde
+    davor), für das Nachholen im Takt. Die Ordner davor, auch der
+    Posteingang, kamen in der Runde davor dran; den Posteingang hält der
+    gewöhnliche Takt aktuell. Gibt es den Ordner nicht mehr, von vorn.
 
     ``nur_geaenderte`` (Issue #35): der Posteingang immer, die übrigen
     abonnierten Ordner nur, wenn ``STATUS`` sagt, dass sich dort etwas getan
@@ -2009,13 +2036,18 @@ def konto_abgleichen(
             ordner.sort(key=lambda o: o.rolle != "posteingang")
             if nur_posteingang:
                 ordner = [o for o in ordner if o.rolle == "posteingang"]
+            if ab is not None:
+                stelle = next((i for i, o in enumerate(ordner) if o.pfad == ab), 0)
+                ordner = ordner[stelle:]
             for eintrag in ordner:
                 # Vorher gemerkt: Nach dem Zurückrollen ist die Zeile abgelaufen.
                 pfad = eintrag.pfad
                 if bis is not None and ergebnis and time.monotonic() >= bis:
                     logger.info("A sync round stopped at its time limit before %s.", pfad)
                     # Die letzte Runde trägt es; der Takt fragt danach.
-                    next(reversed(ergebnis.values())).unfertig = True
+                    letzte = next(reversed(ergebnis.values()))
+                    letzte.unfertig = True
+                    letzte.weiter_bei = letzte.weiter_bei or pfad
                     break
                 # ⚠️ **Eine begrenzte Runde macht nach dem Posteingang Platz**,
                 # wenn jemand auf das Postfach wartet (15.12.2026): Wer eine
@@ -2023,7 +2055,10 @@ def konto_abgleichen(
                 # stehen. Die nächste Runde macht weiter.
                 if bis is not None and ergebnis and schloss.wird_gewartet():
                     logger.info("A sync round made way for a waiting request before %s.", pfad)
-                    next(reversed(ergebnis.values())).unfertig = True
+                    letzte = next(reversed(ergebnis.values()))
+                    letzte.unfertig = True
+                    letzte.platz_gemacht = True
+                    letzte.weiter_bei = letzte.weiter_bei or pfad
                     break
                 status = None
                 if (
@@ -2051,6 +2086,9 @@ def konto_abgleichen(
                     ergebnis[pfad] = ordner_abgleichen(
                         klient, db, konto, eintrag, bis=bis, status=status
                     )
+                    if ergebnis[pfad].unfertig:
+                        # Mitten im Ordner aufgehört: Dort geht es weiter.
+                        ergebnis[pfad].weiter_bei = pfad
                     # Auch nach einer unfertigen Runde: Dann fehlen hier
                     # Zeilen, ``MESSAGES`` passt nicht, und die nächste gleicht ab.
                     if stand is not None:

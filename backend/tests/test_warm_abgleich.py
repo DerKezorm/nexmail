@@ -167,6 +167,16 @@ def test_der_blick_ohne_unselect_gleicht_den_gewaehlten_ab(db, konto, monkeypatc
     assert _da(db, "Neu im Archiv") == 1
 
 
+def test_das_nachholen_ab_einem_gewaehlten_ordner_fragt_nicht_dessen_alten_stand(db, konto, welt):
+    """Ab ``weiter_bei`` fehlt der Posteingang davor, der sonst den gewählten Ordner abwählte."""
+    _mensch_oeffnet(db, konto, "Archiv")
+    welt.einwerfen("Archiv", 2, "Neu im Archiv")
+    welt.befehle.clear()
+    abgleich.konto_abgleichen(db, konto, nur_geaenderte=True, ab="Archiv")
+    assert "STATUS(gewaehlt)" not in welt.befehle
+    assert _da(db, "Neu im Archiv") == 1
+
+
 # --- Geliehen ist nicht angemeldet ------------------------------------------ #
 
 

@@ -32,12 +32,23 @@ nur die ab, an denen sich etwas getan hat, begrenzt auf
 Abgleich eines großen Postfachs arbeitete nexmail 30 Sekunden und wartete dann
 90 (52.000 Mails in 21,5 Minuten, die meiste Zeit Leerlauf). Jetzt holt der
 Takt die unfertigen Postfächer reihum in begrenzten Runden nach (``nachholen``),
-mit einer Sekunde Pause dazwischen, in der eine wartende Handlung das Schloss
-bekommt; eine Runde macht ohnehin Platz, sobald jemand wartet
-(``Kontoschloss.wird_gewartet``). Jedes Postfach hat je Durchgang eine Runde,
-ein klemmendes hält die anderen also höchstens eine Runde lang auf, und eines,
-das scheitert, fällt bis zum nächsten Takt heraus. Ein neues Postfach weckt den
-Takt (``wecken``), statt bis zum nächsten zu warten.
+mit einer Sekunde Pause dazwischen, und jede Runde fängt bei dem Ordner an, an
+dem die davor aufhörte (``Runde.weiter_bei``), nicht wieder beim Posteingang.
+Was dabei gilt:
+
+* **Wer wartet, geht vor.** Eine begrenzte Runde macht nach jedem Block Platz,
+  sobald jemand auf das Postfach wartet (``Kontoschloss.wird_gewartet``), nicht
+  erst zwischen zwei Ordnern; ein Klick wartet also höchstens einen Block.
+* **Platz gemacht ist nicht fertig, aber auch nicht eilig.** Danach geht es
+  erst nach ``NACHHOLEN_RUHE_SEKUNDEN`` weiter, sonst stünde das Nachholen dem
+  nächsten Klick gleich wieder im Weg.
+* **Ohne Fortschritt hört es auf.** Holt ein Durchgang nichts und kommt keinen
+  Ordner weiter, fällt das Postfach bis zum nächsten Takt heraus; ebenso eines,
+  das scheitert, dessen Server ruht (``anmeldewache``) oder dessen Schloss
+  ``NACHHOLEN_BESETZT_HOECHSTENS`` Mal in Folge besetzt war.
+* **Nur wen es betrifft.** Eine begrenzte Runde außerhalb des Takts (der Abruf
+  der App, ein neues Postfach) merkt nur ihr eigenes Postfach vor
+  (``nachholen_vormerken``), nicht alle.
 
 ⚠️ **Ein Postfach, das klemmt, hält den Takt nicht auf.** Sonst bringt ein
 falsch eingetragener Server alle anderen zum Stillstand.
@@ -50,6 +61,7 @@ import sys
 import threading
 import time
 import traceback
+from dataclasses import dataclass
 
 from sqlalchemy import select
 
@@ -572,22 +584,88 @@ ORDNER_BLICK_SEKUNDEN = 300.0
 #: Nach einem Neustart sofort, ein Neustart kostet so einen Blick mehr.
 _ordnerblick_faellig: dict[str, float] = {}
 
-#: Postfächer, deren letzte begrenzte Runde an der Zeitgrenze aufhörte: Ihnen
-#: fehlt noch Post, ``nachholen`` macht ohne Wartezeit weiter.
-_unfertig: set[str] = set()
+@dataclass
+class Nachholen:
+    """Was der Takt über ein unfertiges Postfach weiß."""
+
+    #: Hier fängt der nächste Durchgang an (``Runde.weiter_bei``).
+    weiter_bei: str | None = None
+    #: Vorher nicht (``uhr()``): nach Platzmachen oder besetztem Schloss.
+    nicht_vor: float = 0.0
+    #: In Folge besetzt vorgefunden (``WartenFehler``).
+    besetzt: int = 0
+
+
+#: Postfächer, deren letzte begrenzte Runde aufhörte, bevor alles da war:
+#: ``nachholen`` macht ohne Wartezeit weiter. Nur unter ``_unfertig_schloss``.
+_unfertig: dict[str, Nachholen] = {}
+_unfertig_schloss = threading.Lock()
 
 #: Pause zwischen zwei Nachhol-Durchgängen: Darin kommt eine Handlung dran,
 #: die auf das Schloss wartet.
 NACHHOLEN_PAUSE_SEKUNDEN = 1.0
 
 #: So lange wartet das Nachholen höchstens auf das Schloss eines Postfachs.
-#: ⚠️ Kurz: Hält es jemand, ist das Postfach im nächsten Durchgang wieder dran.
+#: ⚠️ Kurz: Hält es jemand, ist das Postfach nach ``NACHHOLEN_RUHE_SEKUNDEN``
+#: wieder dran, höchstens ``NACHHOLEN_BESETZT_HOECHSTENS`` Mal in Folge.
 NACHHOLEN_SCHLOSS_FRIST = 5.0
 
+#: So lange ruht das Nachholen eines Postfachs, nachdem es Platz gemacht hat
+#: oder sein Schloss besetzt fand.
+NACHHOLEN_RUHE_SEKUNDEN = 10.0
 
-def wecken() -> None:
-    """Den Takt jetzt eine Runde drehen lassen statt erst beim nächsten Mal."""
-    _wecken.set()
+#: Nach so vielen besetzten Versuchen in Folge erst wieder mit dem Takt
+#: (Import, Export: Sie halten das Schloss Minuten).
+NACHHOLEN_BESETZT_HOECHSTENS = 3
+
+
+def nachholen_vormerken(konto_id: str, runden: dict) -> None:
+    """Ein Postfach, dessen begrenzte Runde außerhalb des Takts aufhörte, nachholen lassen.
+
+    Nur dieses eine (``Nachholen``), und der Takt wacht dafür auf.
+    """
+    if _nachholen_merken(konto_id, runden, None):
+        _wecken.set()
+
+
+def _nachholen_merken(konto_id: str, runden: dict, vorher: Nachholen | None) -> bool:
+    """Nach einer begrenzten Runde: weiter nachholen oder nicht. Wahr: vorgemerkt.
+
+    ⚠️ **Ohne Fortschritt nicht noch einmal.** Fängt ein Durchgang dort an, wo
+    der davor aufhörte, und hört wieder dort auf, ohne etwas zu holen (der
+    Vorlauf frisst die ganze Zeit, ein Ordner klemmt), hülfe ein weiterer
+    nicht: Er kostete eine Anmeldung und das Schloss, rund um die Uhr. Dann
+    erst wieder mit dem Takt.
+    """
+    unfertig = [r for r in runden.values() if r.unfertig]
+    if not unfertig:
+        with _unfertig_schloss:
+            _unfertig.pop(konto_id, None)
+        return False
+    weiter_bei = next((r.weiter_bei for r in unfertig if r.weiter_bei), None)
+    platz = any(r.platz_gemacht for r in unfertig)
+    geholt = sum(r.neu + r.nachgeholt for r in runden.values())
+    if vorher is not None and not platz and not geholt and weiter_bei == vorher.weiter_bei:
+        logger.info("Catching up stopped: a round got no further; the regular sync goes on.")
+        with _unfertig_schloss:
+            _unfertig.pop(konto_id, None)
+        return False
+    with _unfertig_schloss:
+        _unfertig[konto_id] = Nachholen(
+            weiter_bei=weiter_bei,
+            nicht_vor=uhr() + NACHHOLEN_RUHE_SEKUNDEN if platz else 0.0,
+        )
+    return True
+
+
+def _nachholen_bereit(jetzt: float) -> bool:
+    with _unfertig_schloss:
+        return any(e.nicht_vor <= jetzt for e in _unfertig.values())
+
+
+def _naechstes_nachholen() -> float | None:
+    with _unfertig_schloss:
+        return min((e.nicht_vor for e in _unfertig.values()), default=None)
 
 
 def _schleife(takt: int) -> None:
@@ -596,7 +674,8 @@ def _schleife(takt: int) -> None:
     # erste Antwort des Servers.
     faellig = uhr() + takt
     while not _halt.is_set():
-        if _unfertig and uhr() < faellig and not _wecken.is_set():
+        jetzt = uhr()
+        if jetzt < faellig and _nachholen_bereit(jetzt):
             # Nachholen bis zum nächsten Takt, Durchgang für Durchgang.
             try:
                 einmal(nachholen=True)
@@ -605,11 +684,18 @@ def _schleife(takt: int) -> None:
             _leben()
             _halt.wait(NACHHOLEN_PAUSE_SEKUNDEN)
             continue
-        if not _wecken.is_set():
-            _wecken.wait(max(0.0, faellig - uhr()))
+        # Warten bis zum Takt, oder bis ein ruhendes Postfach wieder dran ist,
+        # oder bis jemand eines vormerkt (``_wecken``).
+        bis = faellig
+        naechstes = _naechstes_nachholen()
+        if naechstes is not None and naechstes > jetzt:
+            bis = min(bis, naechstes)
+        _wecken.wait(max(0.0, bis - uhr()))
         _wecken.clear()
         if _halt.is_set():
             break
+        if uhr() < faellig:
+            continue
         faellig = uhr() + takt
         try:
             einmal()
@@ -625,8 +711,8 @@ def _schleife(takt: int) -> None:
 def einmal(nachholen: bool = False) -> dict[str, int]:
     """Eine Runde: jedes Postfach einmal, der Posteingang und, wenn fällig, der Rest.
 
-    ``nachholen``: nur die unfertigen Postfächer (``_unfertig``), je eine
-    begrenzte Runde über alle Ordner.
+    ``nachholen``: nur die unfertigen Postfächer (``_unfertig``), die jetzt dran
+    sind, je eine begrenzte Runde ab ``Nachholen.weiter_bei``.
     """
     from . import abgleich
     from . import imap as imapdienst
@@ -675,9 +761,15 @@ def _runde(nachholen: bool = False) -> dict[str, int]:
         )
         from . import anmeldewache
 
+        vorgemerkt: dict[str, Nachholen] = {}
         if nachholen:
-            konten = [k for k in konten if k.id in _unfertig]
-            _unfertig.intersection_update(k.id for k in konten)
+            jetzt = uhr()
+            with _unfertig_schloss:
+                # Wer nicht mehr aktiv ist, fällt heraus.
+                for weg in set(_unfertig) - {k.id for k in konten}:
+                    _unfertig.pop(weg)
+                vorgemerkt = {i: e for i, e in _unfertig.items() if e.nicht_vor <= jetzt}
+            konten = [k for k in konten if k.id in vorgemerkt]
         for konto in konten:
             if _halt.is_set():
                 break
@@ -686,6 +778,11 @@ def _runde(nachholen: bool = False) -> dict[str, int]:
             # Ein Server, der ein falsches Passwort alle zwei Minuten sieht,
             # sperrt den Absender.
             if not anmeldewache.von_selbst_faellig(konto):
+                if nachholen:
+                    # Der Server ruht: Nachholen hieße, jede Sekunde nachzusehen,
+                    # ob die Pause um ist. Der gewöhnliche Takt merkt es.
+                    with _unfertig_schloss:
+                        _unfertig.pop(konto.id, None)
                 continue
             stand["postfaecher"] += 1
             # ⚠️ **Die Adresse VOR der Arbeit merken.** Wird das Postfach
@@ -700,36 +797,45 @@ def _runde(nachholen: bool = False) -> dict[str, int]:
             try:
                 blick = nachholen or time.monotonic() >= _ordnerblick_faellig.get(konto.id, 0.0)
                 if blick:
+                    vorher = vorgemerkt.get(konto.id)
                     runden = abgleich.konto_abgleichen(
                         db,
                         konto,
                         nur_geaenderte=True,
                         bis=time.monotonic() + abgleich.HINTERGRUND_RUNDE_SEKUNDEN,
+                        ab=vorher.weiter_bei if vorher else None,
                     )
                     unfertig = any(r.unfertig for r in runden.values())
                     _ordnerblick_faellig[konto.id] = (
                         0.0 if unfertig else time.monotonic() + ORDNER_BLICK_SEKUNDEN
                     )
-                    if unfertig:
-                        _unfertig.add(konto.id)
-                    else:
-                        _unfertig.discard(konto.id)
+                    _nachholen_merken(konto.id, runden, vorher)
                 else:
                     runden = abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
                 stand["neu"] += sum(r.neu for r in runden.values())
             except abgleich.WartenFehler:
                 # Das Schloss hielt jemand anderes länger als die Frist; wer,
                 # steht schon in der Zeile von ``Kontoschloss``. Nächste Runde.
-                # Beim Nachholen bleibt das Postfach unfertig: Es ist im
-                # nächsten Durchgang wieder dran.
+                # Beim Nachholen bleibt das Postfach unfertig, aber erst nach
+                # einer Ruhe wieder dran, und nur ein paar Mal in Folge: Ein
+                # Import hält das Schloss Minuten.
                 stand["gescheitert"] += 1
                 db.rollback()
                 logger.info("Background sync skipped %s: the mailbox stayed busy.", kurz(adresse))
+                if nachholen:
+                    with _unfertig_schloss:
+                        eintrag = _unfertig.get(konto.id)
+                        if eintrag is not None:
+                            eintrag.besetzt += 1
+                            eintrag.nicht_vor = uhr() + NACHHOLEN_RUHE_SEKUNDEN
+                            if eintrag.besetzt >= NACHHOLEN_BESETZT_HOECHSTENS:
+                                _unfertig.pop(konto.id)
             except Exception as fehler:  # noqa: BLE001
                 stand["gescheitert"] += 1
                 # ⚠️ Ein Postfach, das scheitert, fällt aus dem Nachholen bis
                 # zum nächsten Takt: Sonst bestürmte nexmail den Server jede Sekunde.
-                _unfertig.discard(konto.id)
+                with _unfertig_schloss:
+                    _unfertig.pop(konto.id, None)
                 # Erst zurueckrollen, dann berichten: Sonst laeuft schon die
                 # naechste Abfrage in dieselbe gesperrte Sitzung.
                 db.rollback()
@@ -772,7 +878,7 @@ __all__ = [
     "starten",
     "versandplan_starten",
     "wache_runde",
-    "wecken",
+    "nachholen_vormerken",
     "wiedervorlage_starten",
     "zustand",
 ]
