@@ -185,7 +185,9 @@ def test_eine_lange_mail_wird_gekuerzt_und_das_gesagt(db, freigegeben):
     _, gekuerzt = fassen(db, freigegeben, server, text=lang)
 
     assert gekuerzt is True
-    inhalt = server.anfragen[0][2]["messages"][1]["content"]
+    from test_ki_fremde_mail import gerahmt
+
+    inhalt = gerahmt(server.anfragen[0][2]["messages"][1]["content"])[0]
     assert len(inhalt) < dienst.MAX_ZEICHEN + 200
 
 
