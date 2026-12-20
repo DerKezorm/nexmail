@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import base64
+import email.policy
 import json
 from email import message_from_bytes
 from email.message import EmailMessage
@@ -675,6 +676,34 @@ def test_blindkopie_mit_umlaut_vor_dem_at_bleibt_ganz():
     assert [p.adresse for p in zerlegt.blindkopie] == ["blind@example.com", "geheimé@example.net"]
     # Ohne Blindkopie bleiben die Bytes, wie sie waren.
     assert senden._mit_blindkopie(roh, entwurf.an + entwurf.kopie) == roh
+
+
+def test_eine_angehaengte_mail_mit_achtbit_koepfen_bleibt_lesbar():
+    """Weiterleiten als Anhang: Rohes UTF-8 im Kopf der angehängten Mail kam als ``=?unknown-8bit?…?=`` heraus, und
+    kein Leser wusste mehr, welche Zeichen das waren (20.12.2026). Jetzt als UTF-8 kodiert, der Rumpf unverändert."""
+    innen = (
+        "From: Jörg <joerg@example.org>\r\nTo: ich@example.org\r\nSubject: Grüße aus Köln\r\n"
+        "Received: from a.example.org\r\nReceived: from b.example.org\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nSchöne Grüße\r\n"
+    ).encode()
+    entwurf = verfassen.Entwurf(
+        von_name="Ich",
+        von_adresse="ich@example.org",
+        an=["kim@example.com"],
+        betreff="Fwd",
+        html="<p>x</p>",
+        text="x",
+        anlagen=[verfassen.Anlage(dateiname="alt.eml", mime_typ="message/rfc822", inhalt=innen)],
+    )
+    roh, _ = verfassen.bauen(entwurf)
+    assert b"unknown-8bit" not in roh
+    aussen = message_from_bytes(roh, policy=email.policy.default)
+    teil = next(t for t in aussen.walk() if t.get_content_type() == "message/rfc822")
+    angehaengt = teil.get_payload(0)
+    assert str(angehaengt["Subject"]) == "Grüße aus Köln"
+    assert str(angehaengt["From"]) == "Jörg <joerg@example.org>"
+    assert angehaengt.get_all("Received") == ["from a.example.org", "from b.example.org"]
+    assert angehaengt.get_content().strip() == "Schöne Grüße"
 
 def test_entwurfs_vorlage_behaelt_blindkopie_und_anhaenge(klient, db, postausgang):
     """⚠️ **Der wieder geöffnete Entwurf ist die ganze Nachricht.**

@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from email import message_from_bytes
-from email.message import EmailMessage
+from email.message import EmailMessage, Message
 from email.utils import formataddr, formatdate, getaddresses, make_msgid
 
 from .. import anfragesprache
@@ -236,7 +236,7 @@ def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
             # Kopfzeilen und Körper, wie sie sind; nur die Zeilenenden werden
             # auf die der umgebenden Mail vereinheitlicht.
             nachricht.add_attachment(
-                message_from_bytes(anlage.inhalt), filename=einzeilig(anlage.dateiname)
+                _achtbit_koepfe_lesbar(message_from_bytes(anlage.inhalt)), filename=einzeilig(anlage.dateiname)
             )
             continue
         nachricht.add_attachment(
@@ -247,6 +247,32 @@ def bauen(entwurf: Entwurf) -> tuple[bytes, str]:
         )
 
     return nachricht.as_bytes(), kennung
+
+
+def _achtbit_koepfe_lesbar(nachricht: Message) -> Message:
+    """Kopfzeilen mit rohen 8-Bit-Bytes als Text, damit sie beim Schreiben als UTF-8 kodiert werden.
+
+    ⚠️ **Sonst ``=?unknown-8bit?…?=``** (20.12.2026): ``compat32`` hebt jedes Byte außerhalb von ASCII als
+    Ersatzzeichen auf, und die Regel der umgebenden Mail kodiert so etwas als „unbekannter Zeichensatz“: Wer die
+    weitergeleitete Mail öffnete, sah Betreff und Absender als Zeichensalat. ``mime.achtbit_lesen`` liest sie wie
+    beim Öffnen (UTF-8, sonst windows-1252). Nur solche Zeilen werden angefasst, in ihrer Reihenfolge; alles
+    andere bleibt, wie es kam.
+    """
+    from .mime import achtbit_lesen
+
+    for teil in nachricht.walk():
+        zeilen = list(teil.raw_items())
+        if not any(_ROHE_BYTES.search(wert) for _, wert in zeilen if isinstance(wert, str)):
+            continue
+        for name in {n for n, _ in zeilen}:
+            del teil[name]
+        for name, wert in zeilen:
+            teil[name] = achtbit_lesen(wert) if isinstance(wert, str) and _ROHE_BYTES.search(wert) else wert
+    return nachricht
+
+
+#: Ein von ``surrogateescape`` aufgehobenes Byte außerhalb von ASCII.
+_ROHE_BYTES = re.compile("[\udc80-\udcff]")
 
 
 def _html_seite(rumpf: str) -> str:
