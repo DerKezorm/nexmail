@@ -538,9 +538,13 @@ def _ablauf(zustand: dict, kandidaten: list, liegen: list[str], schon_gesichert:
         if not offen:
             return []
 
-    # ⚠️ Vorher sagen, womit zu rechnen ist: sonst sieht ein langer Start wie ein Haenger aus.
+    # ⚠️ Vorher sagen, womit zu rechnen ist: sonst sieht ein langer Start wie ein Haenger aus. ``dauer`` ist die
+    # vorsichtige Schaetzung, nach der oben entschieden wurde (Annahme oder Stichprobe mal ``ZUSCHLAG``), und dient
+    # hier nur der Anzeige; sie bleibt vorsichtig, darum heisst sie Obergrenze (20.12.2026: unter 2 s gebraucht bei
+    # 52.000 Mails, angekuendigt 23 s).
     logger.info(
-        "Rebuilding %s tables so that no id is ever given out twice: %s rows, about %s s; do not stop nexmail now.",
+        "Rebuilding %s tables so that no id is ever given out twice: %s rows, at most about %s s; do not stop "
+        "nexmail now.",
         len(offen),
         f"{sum(zeilen[t.name] for t in offen):,}",
         max(1, round(dauer)),

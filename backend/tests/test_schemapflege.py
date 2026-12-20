@@ -14,6 +14,7 @@ Am 03.09.2026 belegt: ``models.py`` deklariert ``betreff_kern`` mit
 
 from __future__ import annotations
 
+import logging
 import warnings
 
 import shutil
@@ -455,6 +456,16 @@ def _gestoert(monkeypatch, wenn, fehler) -> None:
             self._v.close()
 
     monkeypatch.setattr(umbau, "_treiberverbindung", Gestoert)
+
+
+def test_die_angekuendigte_dauer_ist_eine_obergrenze(caplog):
+    """Die Zahl vor dem Umbau ist die vorsichtige Schaetzung, nach der entschieden wird (Annahme oder Stichprobe mal
+    ``ZUSCHLAG``): gemessen am 20.12.2026 unter 2 s bei 52.000 Mails, angekuendigt 23 s. Sie heisst darum, was sie ist."""
+    _bestand_von_0403()
+    caplog.set_level(logging.INFO, logger="nexmail")
+    init_db()
+    zeile = [r.getMessage() for r in caplog.records if "so that no id is ever given out twice" in r.getMessage()]
+    assert len(zeile) == 1 and ", at most about " in zeile[0], zeile
 
 
 def test_ein_zweiter_start_baut_nicht_noch_einmal_um():
