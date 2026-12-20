@@ -124,6 +124,47 @@ def test_wortanfang_genuegt(db, postfach):
     assert len(suche.suchen(db, person, "rech")) == 1
 
 
+@pytest.fixture
+def mit_eszett(db, person):
+    konto, ordner = _postfach(db, person)
+    _mail(db, person, konto, ordner, 1, "Neue Adresse: Hauptstraße 5")
+    _mail(db, person, konto, ordner, 2, "Termin in der Bahnhofstrasse")
+    _mail(db, person, konto, ordner, 3, "Grüße aus der Großstadt")
+    _mail(db, person, konto, ordner, 4, "Die Maße des Tischs")
+    return person
+
+
+@pytest.mark.parametrize(
+    "eingabe, betreffe",
+    [
+        ("Hauptstrasse", {"Neue Adresse: Hauptstraße 5"}),
+        ("HAUPTSTRASSE", {"Neue Adresse: Hauptstraße 5"}),
+        ("hauptstraße", {"Neue Adresse: Hauptstraße 5"}),
+        ("Bahnhofstraße", {"Termin in der Bahnhofstrasse"}),
+        ("BAHNHOFSTRAẞE", {"Termin in der Bahnhofstrasse"}),
+        ("grossstadt", {"Grüße aus der Großstadt"}),
+        ("Grüsse", {"Grüße aus der Großstadt"}),
+        ("grüße", {"Grüße aus der Großstadt"}),
+        ("Masse", {"Die Maße des Tischs"}),
+        ("masse des", {"Die Maße des Tischs"}),
+        # Der Wortanfang beim letzten Wort bleibt: „Hauptstr“ meint die Straße.
+        ("Adresse Hauptstr", {"Neue Adresse: Hauptstraße 5"}),
+        ("Strasse Termin", set()),
+    ],
+)
+def test_ss_und_eszett_finden_einander(db, mit_eszett, eingabe, betreffe):
+    """„Strasse“ findet „Straße“ und umgekehrt, in jeder Schreibung; ein ganzes Wort bleibt ein ganzes Wort
+    („Strasse“ allein ist nicht „Bahnhofstrasse“)."""
+    assert {n.betreff for n in suche.suchen(db, mit_eszett, eingabe)} == betreffe
+
+
+def test_die_varianten_bleiben_gedeckelt():
+    """Ein Wort mit vielen ``ss`` macht keine Anfrage mit Tausenden Varianten."""
+    begriff = suche.begriff_bauen("s" * 40)
+    assert begriff.count(" OR ") < 20
+    assert suche.begriff_bauen("Rechnung März") == '"Rechnung" "März"*'
+
+
 # --- Was nicht umfallen darf --------------------------------------------- #
 
 

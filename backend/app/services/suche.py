@@ -200,9 +200,51 @@ def begriff_bauen(eingabe: str) -> str:
     if not woerter:
         return ""
     *anfang, letztes = woerter
-    teile = [f'"{w}"' for w in anfang]
-    teile.append(f'"{letztes}"*')
-    return " ".join(teile)
+    teile = [_wort(w, "") for w in anfang]
+    teile.append(_wort(letztes, "*"))
+    # ⚠️ FTS5 nimmt das stille UND nur zwischen Phrasen, nicht neben einer Klammer: dann ausdrücklich.
+    return (" AND " if any(t.startswith("(") for t in teile) else " ").join(teile)
+
+
+#: Höchstens so viele Schreibweisen je Wort; darüber nur die beiden reinen (alles „ss“, alles „ß“).
+MAX_SCHREIBWEISEN = 8
+
+
+def schreibweisen(wort: str) -> list[str]:
+    """Ein Wort in seinen Schreibweisen mit „ss“ und „ß“, das getippte zuerst.
+
+    ⚠️ **Der Index faltet „ß“ nicht** (``unicode61`` kennt nur Akzente, 20.12.2026): „Strasse“ fand „Straße“ nicht und
+    umgekehrt, in der Schweiz und auf jeder Tastatur ohne „ß“ der Alltag. Statt den Index neu zu bauen, fragt die
+    Suche nach jeder Schreibweise. ``sss`` kann „ßs“ und „sß“ sein, deshalb jede Zerlegung, aber gedeckelt.
+    Groß- und Kleinschreibung faltet der Index selbst; „ẞ“ wird hier zu „ß“.
+    """
+    klein = wort.lower()
+    if "ß" not in klein and "ss" not in klein:
+        return [wort]
+    grund = klein.replace("ß", "ss")
+
+    raus: list[str] = []
+
+    def zerlegen(rest: str, bisher: str) -> None:
+        if len(raus) > MAX_SCHREIBWEISEN:
+            return
+        if not rest:
+            raus.append(bisher)
+            return
+        if rest.startswith("ss"):
+            zerlegen(rest[2:], bisher + "ß")
+        zerlegen(rest[1:], bisher + rest[0])
+
+    zerlegen(grund, "")
+    if len(raus) > MAX_SCHREIBWEISEN:
+        raus = [grund.replace("ss", "ß"), grund]
+    return [klein] + [w for w in dict.fromkeys(raus) if w != klein]
+
+
+def _wort(wort: str, stern: str) -> str:
+    """Ein Wort als FTS5-Ausdruck: allein, oder seine Schreibweisen mit ``OR`` in Klammern."""
+    varianten = [f'"{w}"{stern}' for w in schreibweisen(wort)]
+    return varianten[0] if len(varianten) == 1 else "(" + " OR ".join(varianten) + ")"
 
 
 def suchen(
