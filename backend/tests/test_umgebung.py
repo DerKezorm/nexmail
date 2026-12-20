@@ -231,3 +231,15 @@ def test_der_container_nimmt_die_herkuenfte_der_entwicklung_nicht_an(monkeypatch
     # Die Entwicklung (ohne die Variable) bleibt, wie sie ist.
     monkeypatch.delenv("NEXMAIL_CORS_ORIGINS")
     assert Settings().cors_origins == ["http://localhost:5175", "http://127.0.0.1:5175"]
+
+
+def test_ein_absturz_im_container_hinterlaesst_eine_rueckverfolgung():
+    """⚠️ Ein Prozess, der mit einem Signal stirbt (SIGSEGV, SIGABRT), schrieb bis zum 20.12.2026 nichts ins Protokoll.
+
+    Der Container startete neu, und im Protokoll stand nur die letzte gewöhnliche Zeile davor. Mit
+    ``PYTHONFAULTHANDLER`` schreibt Python die Rückverfolgung aller Fäden nach stderr, also ins Containerprotokoll.
+    """
+    umgebung = _laufzeit_umgebung()
+    assert umgebung.get("NEXMAIL_DATA_DIR") == "/data", "Die Laufzeitstufe des Dockerfiles wurde nicht gefunden."
+    # Python schaltet den faulthandler bei jedem nicht leeren Wert ein.
+    assert umgebung.get("PYTHONFAULTHANDLER"), "Das Abbild setzt PYTHONFAULTHANDLER nicht."

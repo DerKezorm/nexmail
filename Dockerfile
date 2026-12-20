@@ -33,6 +33,9 @@ FROM python:3.13-slim
 
 # PYTHONUNBUFFERED: Ausgaben landen sofort im Docker-Protokoll statt erst beim
 # Beenden. PYTHONDONTWRITEBYTECODE: keine .pyc-Dateien im Abbild.
+# PYTHONFAULTHANDLER (20.12.2026): Stuerzt der Prozess mit einem Signal ab
+# (SIGSEGV, SIGABRT), schreibt Python die Rueckverfolgung aller Faeden ins
+# Containerprotokoll. Bis dahin stand dort nur die letzte Zeile davor.
 #
 # ⚠️ NEXMAIL_CORS_ORIGINS=[] (20.12.2026): Die Vorgabe in config.py nennt den
 # Vite-Server der Entwicklung (localhost:5175). Im Container liefert nexmail die
@@ -43,6 +46,7 @@ FROM python:3.13-slim
 # Wert (docker run -e / compose environment gehen vor).
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONFAULTHANDLER=1 \
     NEXMAIL_DATA_DIR=/data \
     NEXMAIL_STATIC_DIR=/app/static \
     NEXMAIL_CORS_ORIGINS=[]
