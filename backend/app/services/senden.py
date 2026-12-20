@@ -27,6 +27,7 @@ import re
 import smtplib
 import ssl
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from email import message_from_bytes
 from email.header import decode_header, make_header
@@ -39,7 +40,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Ausgang, Konto, neue_id, utcnow
-from . import abgleich, aliase as aliasdienst, imap as imapdienst, konten as kontendienst
+from . import abgleich, aliase as aliasdienst, imap as imapdienst, konten as kontendienst, postfachnetz
 from .mime import LESEREGEL
 from .verfassen import Entwurf, bauen
 from email.utils import formatdate
@@ -180,6 +181,32 @@ def _antwort_fuers_protokoll(code: int, antwort: bytes | str) -> str:
     from .protokoll import adresse_kuerzen
 
     return _ADRESSE_IN_ANTWORT.sub(lambda t: adresse_kuerzen(t.group(0)), _antwort_text(code, antwort))
+
+
+def _warten(sekunden: float) -> None:
+    """Eigene Stelle, damit die Tests die Wartezeit sehen, ohne sie abzusitzen."""
+    time.sleep(sekunden)
+
+
+def _im_eigenen_netz_verbergen(db: Session, konto: Konto, fehler: Exception) -> bool:
+    """Muss der Grund vor dem Besitzer verborgen bleiben (``postfachnetz.verbergen``)?
+
+    ⚠️ **Der Postausgang ist auch eine Tür** (20.12.2026): Wer die Adresse des Postausgangs auf ein Gerät im eigenen
+    Netz stellt und sendet, las sonst an ``letzter_fehler`` ab, was dort lauscht (Port zu, TLS, ein Zertifikat, etwas,
+    das kein SMTP spricht). Genau bleiben, wie an den anderen Türen, die abgewiesene Anmeldung und was ein
+    angemeldeter Mailserver zur Mail sagt (Empfänger, Absender, Inhalt), denn dann steht dort einer. Ein
+    ``Verbindungsfehler`` kommt hier nur vom Anmeldedienst des Anbieters, nicht vom Server des Postfachs.
+    """
+    if isinstance(
+        fehler,
+        (imapdienst.Verbindungsfehler, smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused, smtplib.SMTPDataError),
+    ):
+        return False
+    from ..models import Benutzer
+
+    art = imapdienst.Fehlerart.ANMELDUNG if isinstance(fehler, smtplib.SMTPAuthenticationError) else ""
+    besitzer = db.get(Benutzer, konto.benutzer_id)
+    return postfachnetz.verbergen(bool(besitzer and besitzer.ist_betreiber), art, konto.smtp_server)
 
 
 def _ablehnung(
@@ -349,8 +376,12 @@ def _in_gesendet_ablegen(db: Session, konto: Konto, roh: bytes) -> bool:
     return True
 
 
-def versenden(db: Session, zeile: Ausgang) -> None:
-    """Einen Eintrag der Warteschlange tatsächlich hinausschicken."""
+def versenden(db: Session, zeile: Ausgang, nachfrist: bool = True) -> None:
+    """Einen Eintrag der Warteschlange tatsächlich hinausschicken.
+
+    ``nachfrist``: Wartet jemand auf die Antwort (eine Route), kommt ein verborgener Fehlschlag im eigenen Netz erst
+    nach der vollen Frist (``postfachnetz.nachfrist``); die Läufe im Hintergrund warten nicht.
+    """
     datei = _datei(zeile.id)
     if not datei.is_file():
         zeile.stand = "gescheitert"
@@ -390,6 +421,7 @@ def versenden(db: Session, zeile: Ausgang) -> None:
     # Dieselben Bytes gehen hinaus und in „Gesendet".
     roh = mit_versanddatum(roh)
 
+    beginn = time.monotonic()
     try:
         # ⚠️ **Mit Zustimmung das Token, wie beim Empfangen.** Bis 0.23.2 ging
         # hier immer das Passwort hinaus (Issue #8); Google und Microsoft
@@ -411,6 +443,13 @@ def versenden(db: Session, zeile: Ausgang) -> None:
 
             anmeldewache.fehler_melden(db, konto, fehler, anmeldewache.SMTP)
         ablehnung = _ablehnung(fehler, oauth=bool(konto.oauth_zugang_id), server=konto.smtp_server)
+        verborgen = _im_eigenen_netz_verbergen(db, konto, fehler)
+        if verborgen:
+            ablehnung = (
+                postfachnetz.EINHEITSSATZ,
+                {"server": konto.smtp_server, "port": str(konto.smtp_port)},
+                False,
+            )
         endgueltig = ablehnung is not None and ablehnung[2]
         zeile.stand = "gescheitert" if endgueltig or zeile.versuche >= MAX_VERSUCHE else "wartet"
         zeile.letzter_fehler = (
@@ -435,7 +474,13 @@ def versenden(db: Session, zeile: Ausgang) -> None:
             )
         else:
             logger.warning("Sending failed (attempt %s): %s", zeile.versuche, fehler)
-        raise SendeFehler(str(fehler)) from fehler
+        if not verborgen:
+            raise SendeFehler(str(fehler)) from fehler
+        sendefehler = SendeFehler(fehler_lesen(zeile.letzter_fehler)[0])
+        sendefehler.verborgen_seit = beginn
+        if nachfrist:
+            postfachnetz.nachfrist(sendefehler, _warten)
+        raise sendefehler from fehler
 
     # Ab hier ist die Mail draußen. Alles Weitere darf sie nicht mehr
     # zurückholen - deshalb wird der Stand **zuerst** gesetzt.
@@ -693,7 +738,7 @@ def warteschlange_abarbeiten(db: Session) -> dict[str, int]:
     for zeile in offen:
         ergebnis["versucht"] += 1
         try:
-            versenden(db, zeile)
+            versenden(db, zeile, nachfrist=False)
             ergebnis["gesendet"] += 1
         except SendeFehler:
             # Der erwartete Fall: Der Mailserver nimmt sie gerade nicht.
@@ -738,7 +783,7 @@ def faellige_geplante(db: Session) -> int:
     raus = 0
     for zeile in faellige:
         try:
-            versenden(db, zeile)
+            versenden(db, zeile, nachfrist=False)
             raus += 1
         except SendeFehler:
             # Steht schon in der Zeile - und der Eintrag bleibt sichtbar

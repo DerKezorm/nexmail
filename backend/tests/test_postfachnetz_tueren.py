@@ -4,11 +4,13 @@ Seit 20.12.2026. Der Verbindungstest und der manuelle Abgleich sagten es schon (
 Handlungen am Postfach gaben den genauen Grund weiter: Ordner anlegen, markieren, eine Mail öffnen, der Postausgang. Je
 Tür hier zwei Ursachen (Port zu, ein Zertifikat, dem niemand traut), die ein gewöhnlicher Benutzer nicht unterscheiden
 kann, während der Betreiber und jeder mit einem Ziel im Internet den genauen Satz liest. Verbindungen gehen keine
-hinaus: IMAP ersetzt ``leitung`` (``imap.verbinden``).
+hinaus: IMAP ersetzt ``leitung`` (``imap.verbinden``), SMTP ein Ersatz für ``senden._smtp_senden``.
 """
 
 from __future__ import annotations
 
+import smtplib
+import ssl
 from datetime import datetime, timezone
 
 import pytest
@@ -18,9 +20,10 @@ from app.models import Benutzer, Nachricht, Ordner
 from app.routers import konten as kontenrouter
 from app.routers import nachrichten as nachrichtenrouter
 from app.services import imap as imapdienst
-from app.services import konten, postfachnetz
+from app.services import konten, postfachnetz, senden
 from app.services.konten import Zugangsdaten
 from test_postfachnetz import _mit, benutzer, leitung, namen  # noqa: F401 - Fixtures
+from test_verfassen import _entwurf
 
 #: Zwei Ursachen, die im eigenen Netz gleich aussehen müssen.
 URSACHEN = [
@@ -40,6 +43,7 @@ def gewartet(monkeypatch):
     monkeypatch.setattr(kontenrouter, "_warten", lambda s: zeiten.append(("konten", s)))
     monkeypatch.setattr(nachrichtenrouter, "_warten", lambda s: zeiten.append(("nachrichten", s)))
     monkeypatch.setattr(hauptmodul, "_verborgen_warten", im_haupt)
+    monkeypatch.setattr(senden, "_warten", lambda s: zeiten.append(("senden", s)))
     return zeiten
 
 
@@ -144,3 +148,78 @@ def test_der_takt_legt_denselben_fehler_ab_ohne_zu_warten(benutzer, leitung, nam
                                                            postfachnetz.EINHEITSSATZ)
     assert "zertifikat_ungueltig" not in gefangen.value.text and gewartet == []
 
+
+# --- Der Postausgang ------------------------------------------------------------------------------------------------ #
+
+
+@pytest.fixture
+def smtp(monkeypatch):
+    """Statt eines Mailservers: ``ausnahme`` fliegt beim Senden."""
+
+    class Leitung:
+        ausnahme: Exception = ConnectionRefusedError(111, "Connection refused")
+
+        def senden(self, *_a, **_k):
+            raise self.ausnahme
+
+    leitung_ = Leitung()
+    monkeypatch.setattr(senden, "_smtp_senden", leitung_.senden)
+    return leitung_
+
+
+SMTP_URSACHEN = {
+    "port_zu": lambda: ConnectionRefusedError(111, "Connection refused"),
+    "zertifikat": lambda: ssl.SSLCertVerificationError(1, "certificate verify failed: self-signed certificate"),
+}
+
+
+def _senden(db, benutzername: str, server: str, mit_frist: bool = True):
+    person = db.query(Benutzer).filter_by(benutzername=benutzername).one()
+    adresse = f"probe-{server.split('.')[0]}@example.com"
+    zugang = {**_mit(server, 587), "anzeigename": "Probe", "adresse": adresse}
+    konto = konten.anlegen(db, person, Zugangsdaten(**zugang))
+    zeile = senden.einreihen(db, konto, _entwurf(von_adresse=konto.adresse))
+    with pytest.raises(senden.SendeFehler) as gefangen:
+        senden.versenden(db, zeile, nachfrist=mit_frist)
+    db.refresh(zeile)
+    text, art, _ = senden.fehler_lesen(zeile.letzter_fehler)
+    return str(gefangen.value), text, art, zeile.letzter_fehler
+
+
+@pytest.mark.parametrize("ursache", sorted(SMTP_URSACHEN))
+def test_der_postausgang_verraet_im_eigenen_netz_nichts(benutzer, namen, db, smtp, gewartet, ursache):
+    smtp.ausnahme = SMTP_URSACHEN[ursache]()
+
+    meldung, text, art, roh = _senden(db, "zweiter", "drinnen.example")
+
+    assert art == postfachnetz.EINHEITSSATZ
+    assert meldung == text
+    assert "refused" not in roh and "certificate" not in roh and "zertifikat" not in roh
+    assert len(gewartet) == 1 and gewartet[0][0] == "senden"
+
+
+@pytest.mark.parametrize("ursache", sorted(SMTP_URSACHEN))
+def test_der_betreiber_liest_im_postausgang_den_grund(klient, benutzer, namen, db, smtp, gewartet, ursache):
+    smtp.ausnahme = SMTP_URSACHEN[ursache]()
+
+    _, _, art, roh = _senden(db, "betreiber", "drinnen.example")
+
+    assert art != postfachnetz.EINHEITSSATZ
+    assert ("zertifikat_ungueltig" == art) if ursache == "zertifikat" else ("refused" in roh)
+    assert gewartet == []
+
+
+def test_der_postausgang_im_internet_und_die_abgewiesene_anmeldung_bleiben_genau(benutzer, namen, db, smtp, gewartet):
+    smtp.ausnahme = SMTP_URSACHEN["zertifikat"]()
+    assert _senden(db, "zweiter", "draussen.example")[2] == "zertifikat_ungueltig"
+
+    smtp.ausnahme = smtplib.SMTPAuthenticationError(535, b"5.7.8 Authentication failed")
+    assert _senden(db, "zweiter", "drinnen.example")[2] == "anmeldung_abgewiesen"
+    assert gewartet == []
+
+
+def test_der_versandplan_wartet_nicht(benutzer, namen, db, smtp, gewartet):
+    """Im Hintergrund wartet niemand auf die Antwort: gleicher Satz, keine Frist."""
+    _, _, art, _ = _senden(db, "zweiter", "drinnen.example", mit_frist=False)
+
+    assert art == postfachnetz.EINHEITSSATZ and gewartet == []
