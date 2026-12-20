@@ -696,13 +696,16 @@ def _schleife(takt: int) -> None:
             break
         if uhr() < faellig:
             continue
-        faellig = uhr() + takt
         try:
             einmal()
         except Exception as fehler:  # noqa: BLE001
             # Der Faden darf nie sterben - sonst hört nexmail still auf,
             # nach Post zu sehen, und niemand merkt es.
             logger.warning("A background sync round failed: %s", fehler)
+        # ⚠️ **Der Takt zählt ab dem Ende der Runde**, wie bis 0.40.3: Nach
+        # einer langen Runde (ein Import hält ein Schloss, ein Server
+        # schweigt, viele Postfächer) kommt die nächste nicht ohne Pause.
+        faellig = uhr() + takt
         # Auch nach einer gescheiterten Runde: Der Faden lebt, nur die Runde
         # ging schief. Steht er, kommt diese Zeile nie (Issue #30).
         _leben()

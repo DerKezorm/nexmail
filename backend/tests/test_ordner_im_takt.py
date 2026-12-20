@@ -537,6 +537,28 @@ def test_der_gewoehnliche_takt_kommt_auch_beim_nachholen_dran(db, konto, monkeyp
     assert "nachholen" in [a for a, _ in zeiten]
 
 
+def test_nach_einer_langen_runde_ruht_der_takt_trotzdem(db, konto, monkeypatch, nachholen_frei):
+    """Eine Runde länger als der Takt: Die nächste beginnt erst einen Takt nach ihrem Ende."""
+    zeiten: list[tuple[float, float]] = []
+
+    def einmal(nachholen=False):
+        beginn = time.monotonic()
+        time.sleep(0.4)
+        zeiten.append((beginn, time.monotonic()))
+        return {}
+
+    monkeypatch.setattr(takt, "einmal", einmal)
+    faden = threading.Thread(target=takt._schleife, args=(0.25,), daemon=True)  # noqa: SLF001
+    faden.start()
+    time.sleep(2.0)
+    takt._halt.set()  # noqa: SLF001
+    takt._wecken.set()  # noqa: SLF001
+    faden.join(5)
+    assert len(zeiten) >= 2, zeiten
+    pausen = [b[0] - a[1] for a, b in zip(zeiten, zeiten[1:])]
+    assert min(pausen) >= 0.2, pausen
+
+
 def test_ein_scheiterndes_postfach_haelt_das_nachholen_der_anderen_nicht_auf(
     db, konto, monkeypatch, nachholen_frei
 ):
