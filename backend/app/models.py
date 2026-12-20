@@ -51,7 +51,7 @@ class Base(DeclarativeBase):
     worauf eine andere Zeile ohne ``ON DELETE`` zeigt.
 
     Gesetzt wird es hier fuer jede Tabelle, nicht je Tabelle: Eine neue kann es
-    so nicht vergessen. Bestehende Datenbanken baut ``db._kennungen_nachruesten``
+    so nicht vergessen. Bestehende Datenbanken baut ``umbau.nachruesten``
     einmal um. ``tests/test_kennungen.py`` prueft das Ergebnis in SQLite selbst.
     """
 

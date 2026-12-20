@@ -91,6 +91,14 @@ class Settings(BaseSettings):
     # die Untergrenze.
     takt_sekunden: int = 120
 
+    # --- Umbau beim Update -----------------------------------------------------
+
+    # ⚠️ **Der bewusste Weg, den Umbau fuer eindeutige Kennungen doch anzustossen** (``app/umbau.py``, 20.12.2026).
+    # Beim Start laesst nexmail ihn aus, wenn er gescheitert ist, zweimal nicht fertig wurde oder laenger als das
+    # Startfenster dauerte. Einmal gesetzt, versucht dieser Start es trotzdem (nie aber bei zu wenig Platz); danach
+    # wieder entfernen.
+    kennungen_umbauen: bool = False
+
     # --- Protokoll -----------------------------------------------------------
 
     # Stufe: leise | normal | ausfuehrlich | alles.
@@ -195,7 +203,7 @@ class Settings(BaseSettings):
             return 0
         return max(30, wert)
 
-    @field_validator("zwei_faktor_aus", "second_factor_off", mode="before")
+    @field_validator("zwei_faktor_aus", "second_factor_off", "kennungen_umbauen", mode="before")
     @classmethod
     def _leer_heisst_nein(cls, wert: object) -> object:
         """Eine leere Umgebungsvariable heisst "nicht gesetzt", nicht "kaputt".

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import warnings
 
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -247,7 +248,7 @@ def test_der_ruecksetzpunkt_ist_keine_dateikopie(monkeypatch):
 # ⚠️ Seit 20.12.2026 traegt jede ganzzahlige Kennung ``AUTOINCREMENT``
 # (``models.Base``). Ohne das gab SQLite nach dem Loeschen der hoechsten Zeile
 # deren Kennung an die naechste neue. Eine bestehende Datenbank wird beim Start
-# einmal umgebaut (``db._kennungen_nachruesten``).
+# einmal umgebaut (``umbau.nachruesten``).
 
 #: ``sqlite_master`` einer frischen 0.40.3, also genau das, was beim Update vorliegt.
 SCHEMA_0403 = Path(__file__).parent / "daten" / "schema-0.40.3.sql"
@@ -399,42 +400,51 @@ def test_nach_dem_umbau_ist_jede_neue_kennung_hoeher_als_jede_je_vergebene():
         assert (mail.id, ordner.id, kontakt.id) == (10, 4, 5)
 
 
-def test_ein_zweiter_start_baut_nicht_noch_einmal_um():
-    from app import db as datenbank
-
-    _bestand_von_0403()
-    init_db()
+def _sicherungen() -> set:
     ordner = _einstellungen.data_dir / "sicherungen"
-    vorher = set(ordner.glob("*.db"))
-    assert len(vorher) == 1, "Vor dem Umbau gehoert genau ein Ruecksetzpunkt."
-    anlage = _anlage("nachricht")
-
-    init_db()
-
-    assert datenbank._ohne_autoincrement() == []
-    assert set(ordner.glob("*.db")) == vorher
-    assert _anlage("nachricht") == anlage
+    return set(ordner.glob("*.db")) if ordner.is_dir() else set()
 
 
-def test_ein_abgebrochener_umbau_laesst_die_alte_tabelle_heil(monkeypatch, caplog):
-    """⚠️ **Der schlimmste Augenblick: die alte Tabelle ist schon weg, die neue heisst noch anders.** Dort meldet
-    SQLite hier „Platte voll“. Der Start geht weiter, alles steht wie vorher, und der naechste Start baut um."""
-    from app import db as datenbank
+def _alte_anlage(tabelle: str) -> str:
+    """Das ``CREATE TABLE`` einer Tabelle, wie 0.40.3 es schrieb."""
+    for anweisung in SCHEMA_0403.read_text(encoding="utf-8").split(";\n"):
+        if anweisung.strip().startswith(f"CREATE TABLE {tabelle} ("):
+            return anweisung.strip()
+    raise AssertionError(tabelle)
 
-    _bestand_von_0403()
-    vorher = _stand()
-    echte = datenbank._treiberverbindung
 
-    class Voll:
+def _allein_alt(tabelle: str, anlage: str, zeilen: list[str]) -> None:
+    """Eine frische Datenbank, nur diese eine Tabelle in alter Gestalt: Was jetzt gesichert wird, gilt ihr."""
+    engine.dispose()
+    roh = sqlite3.connect(_einstellungen.db_path)
+    try:
+        roh.execute(f'DROP TABLE "{tabelle}"')
+        roh.execute(anlage)
+        for zeile in zeilen:
+            roh.execute(zeile)
+        roh.commit()
+    finally:
+        roh.close()
+    assert _ohne_autoincrement_in_sqlite() == [tabelle]
+
+
+class _Abbruch(BaseException):
+    """Wie ``docker kill``: nichts faengt es, der Prozess ist weg."""
+
+
+def _gestoert(monkeypatch, wenn, fehler) -> None:
+    """Die Verbindung des Umbaus, die beim Umbenennen der neuen Tabelle ``fehler`` wirft (``wenn`` nennt sie)."""
+    from app import umbau
+
+    echte = umbau._treiberverbindung
+
+    class Gestoert:
         def __init__(self) -> None:
             self._v = echte()
 
         def execute(self, sql, *argumente):
-            if sql.startswith("ALTER TABLE") and '"nachricht__neu"' in sql:
-                assert "nachricht" not in {
-                    n for (n,) in self._v.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-                }
-                raise sqlite3.OperationalError("database or disk is full")
+            if sql.startswith("ALTER TABLE") and f'"{wenn}__neu"' in sql:
+                raise fehler
             return self._v.execute(sql, *argumente)
 
         @property
@@ -444,10 +454,37 @@ def test_ein_abgebrochener_umbau_laesst_die_alte_tabelle_heil(monkeypatch, caplo
         def close(self) -> None:
             self._v.close()
 
-    monkeypatch.setattr(datenbank, "_treiberverbindung", Voll)
+    monkeypatch.setattr(umbau, "_treiberverbindung", Gestoert)
+
+
+def test_ein_zweiter_start_baut_nicht_noch_einmal_um():
+    from app import umbau
+
+    _bestand_von_0403()
+    init_db()
+    vorher = _sicherungen()
+    assert len(vorher) == 1, "Vor dem Umbau gehoert genau ein Ruecksetzpunkt."
+    anlage = _anlage("nachricht")
+
     init_db()
 
-    assert "nachricht" in {t.name for t in datenbank._ohne_autoincrement()}
+    assert umbau.ohne_autoincrement() == []
+    assert _sicherungen() == vorher
+    assert _anlage("nachricht") == anlage
+
+
+def test_ein_abgebrochener_umbau_laesst_die_alte_tabelle_heil(monkeypatch, caplog):
+    """⚠️ **Der schlimmste Augenblick: die alte Tabelle ist schon weg, die neue heisst noch anders.** Dort meldet
+    SQLite hier „Platte voll“. Der Start geht weiter, alles steht wie vorher."""
+    from app import umbau
+
+    _bestand_von_0403()
+    vorher = _stand()
+    _gestoert(monkeypatch, "nachricht", sqlite3.OperationalError("database or disk is full"))
+
+    init_db()
+
+    assert "nachricht" in {t.name for t in umbau.ohne_autoincrement()}
     nachher = _stand()
     assert nachher["suche"] == vorher["suche"]
     assert nachher["ausloeser"] == vorher["ausloeser"]
@@ -455,22 +492,142 @@ def test_ein_abgebrochener_umbau_laesst_die_alte_tabelle_heil(monkeypatch, caplo
     assert nachher["zeilen:anhang"] == vorher["zeilen:anhang"]
     assert "Rebuilding table nachricht failed" in caplog.text
 
-    monkeypatch.setattr(datenbank, "_treiberverbindung", echte)
+
+def test_ein_umbau_der_jedes_mal_scheitert_sichert_einmal_und_versucht_es_nicht_bei_jedem_start(monkeypatch, caplog):
+    """⚠️ Sonst kopiert jeder Start minutenlang, um an derselben Stelle zu scheitern, und jede Sicherung verdraengt
+    einen Ruecksetzpunkt des Betreibers. Erst die naechste Fassung oder die Variable versucht es wieder."""
+    from app import umbau
+
+    _bestand_von_0403()
+    _gestoert(monkeypatch, "nachricht", sqlite3.OperationalError("database or disk is full"))
+    init_db()
+    assert len(_sicherungen()) == 1
+    caplog.clear()
+
+    init_db()
+    init_db()
+
+    assert len(_sicherungen()) == 1
+    assert "Rebuilding table nachricht" not in caplog.text
+    assert caplog.text.count("left out of the rebuild") == 2, "Je Start genau eine Zeile."
+    assert "NEXMAIL_KENNUNGEN_UMBAUEN=true" in caplog.text
+    assert [t.name for t in umbau.ohne_autoincrement()] == ["nachricht"]
+
+    monkeypatch.undo()
+    monkeypatch.setattr(umbau.get_settings(), "kennungen_umbauen", True)
+    init_db()
+    assert _ohne_autoincrement_in_sqlite() == []
+    assert len(_sicherungen()) == 1, "Fuer dieselbe Fassung gibt es den Ruecksetzpunkt schon."
+
+
+def test_zwei_unfertige_versuche_dann_startet_nexmail_mit_der_alten_tabelle(monkeypatch, caplog):
+    """⚠️ **Kein Start in der Schleife.** Wird der Container mitten im Umbau neu gestartet (Unraid, TrueNAS, autoheal,
+    ein ungeduldiger Mensch), faengt der Umbau sonst jedes Mal von vorn an, und nexmail kommt nie an."""
+    from app import umbau
+
+    _bestand_von_0403()
+    vorher = _stand()
+    _gestoert(monkeypatch, "nachricht", _Abbruch())
+    for _ in range(2):
+        with pytest.raises(_Abbruch):
+            init_db()
+    assert len(_sicherungen()) == 1
+    caplog.clear()
+
+    init_db()
+
+    assert "Rebuilding table nachricht" not in caplog.text
+    assert "nachricht (2 attempts did not finish)" in caplog.text
+    assert caplog.text.count("left out of the rebuild") == 1
+    assert [t.name for t in umbau.ohne_autoincrement()] == ["nachricht"]
+    assert len(_sicherungen()) == 1
+    assert _stand()["zeilen:nachricht"] == vorher["zeilen:nachricht"]
+
+    monkeypatch.undo()
+    monkeypatch.setattr(umbau.get_settings(), "kennungen_umbauen", True)
     init_db()
     assert _ohne_autoincrement_in_sqlite() == []
     assert _stand()["zeilen:nachricht"] == vorher["zeilen:nachricht"]
 
 
-def test_eine_spalte_die_das_modell_nicht_kennt_haelt_den_umbau_auf(caplog):
-    """Sie fiele beim Umkopieren weg. Das entscheidet keine Automatik; die Tabelle bleibt, wie sie ist."""
+def test_ein_unfertiger_versuch_darf_einmal_wiederholt_werden(monkeypatch):
     _bestand_von_0403()
-    with engine.begin() as verbindung:
-        verbindung.execute(text("ALTER TABLE signatur ADD COLUMN von_hand TEXT DEFAULT 'bleibt'"))
+    _gestoert(monkeypatch, "nachricht", _Abbruch())
+    with pytest.raises(_Abbruch):
+        init_db()
+    monkeypatch.undo()
 
     init_db()
 
+    assert _ohne_autoincrement_in_sqlite() == []
+    assert len(_sicherungen()) == 1
+
+
+def test_bei_zu_wenig_platz_wird_nichts_angefangen(monkeypatch, caplog):
+    """⚠️ **Nie die Platte volllaufen lassen.** Keine Sicherung, kein Umbau, eine Zeile mit den Zahlen, normaler
+    Start; ist wieder Platz, baut der naechste Start um."""
+    import collections
+
+    from app import umbau
+
+    _bestand_von_0403()
+    vorher = _stand()
+    echte = shutil.disk_usage
+    Belegung = collections.namedtuple("Belegung", "total used free")
+    monkeypatch.setattr(umbau.shutil, "disk_usage", lambda _pfad: Belegung(10 * 2**30, 10 * 2**30 - 2**20, 2**20))
+
+    init_db()
+
+    assert _sicherungen() == set()
+    assert len(_ohne_autoincrement_in_sqlite()) > 20
+    assert _stand()["zeilen:nachricht"] == vorher["zeilen:nachricht"]
+    assert "Not enough free space" in caplog.text and "1 MB free" in caplog.text
+
+    monkeypatch.setattr(umbau.shutil, "disk_usage", echte)
+    init_db()
+    assert _ohne_autoincrement_in_sqlite() == []
+
+
+def test_ein_umbau_laenger_als_das_startfenster_wartet_auf_die_variable(monkeypatch, caplog):
+    """⚠️ Ein sehr grosser Bestand auf langsamer Platte: geschaetzt wird mit der Annahme, und sprengt die das Budget,
+    mit einer Messung. Bleibt es zu lang, startet nexmail normal und sagt, wie man den Umbau anstoesst."""
+    from app import umbau
+
+    _bestand_von_0403()
+    gemessen = []
+    monkeypatch.setattr(umbau, "ANNAHME_BYTES_JE_SEKUNDE", 1)
+
+    def langsam() -> float:
+        gemessen.append(True)
+        return 10.0
+
+    monkeypatch.setattr(umbau, "_schreibtempo_messen", langsam)
+
+    init_db()
+
+    assert gemessen == [True]
+    assert _sicherungen() == set()
+    assert len(_ohne_autoincrement_in_sqlite()) > 20
+    assert "would take about" in caplog.text and "NEXMAIL_KENNUNGEN_UMBAUEN=true" in caplog.text
+
+    monkeypatch.setattr(umbau.get_settings(), "kennungen_umbauen", True)
+    init_db()
+    assert _ohne_autoincrement_in_sqlite() == []
+
+
+def test_eine_spalte_die_das_modell_nicht_kennt_haelt_den_umbau_auf_und_sichert_nie(caplog):
+    """Sie fiele beim Umkopieren weg. Das entscheidet keine Automatik; die Tabelle bleibt, wie sie ist, und fuer sie
+    entsteht weder beim ersten noch bei einem weiteren Start eine Sicherung."""
+    _allein_alt("signatur", _alte_anlage("signatur"), [
+        "ALTER TABLE signatur ADD COLUMN von_hand TEXT DEFAULT 'bleibt'",
+    ])
+
+    init_db()
+    init_db()
+
+    assert _sicherungen() == set()
     assert _ohne_autoincrement_in_sqlite() == ["signatur"]
-    assert "columns the model does not know: von_hand" in caplog.text
+    assert "signatur (columns the model does not know: von_hand)" in caplog.text
 
 
 def test_eine_aeltere_fassung_mit_der_alten_kontakttabelle_kommt_in_einem_start_auf_den_stand():

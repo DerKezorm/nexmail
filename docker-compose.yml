@@ -103,6 +103,13 @@ services:
       # would be impolite towards the provider.
       NEXMAIL_TAKT_SEKUNDEN: ${NEXMAIL_TAKT_SEKUNDEN:-120}
 
+      # One-time rebuild of the tables so that no id is ever given out twice.
+      # The first start after an update does it by itself; it leaves it out and
+      # says so in the log when it failed, did not finish twice or would take
+      # longer than a start should. Set true for one start to rebuild anyway
+      # (never with too little disk space), then remove it again.
+      NEXMAIL_KENNUNGEN_UMBAUEN: ${NEXMAIL_KENNUNGEN_UMBAUEN:-}
+
       # Display time zone, e.g. Europe/Berlin.
       # ⚠️ **A container runs in UTC**, you do not. Without this the interface
       # uses the browser's zone — on your phone abroad, the wrong one. It can
