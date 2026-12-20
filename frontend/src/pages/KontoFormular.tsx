@@ -195,6 +195,14 @@ export function KontoFormular({
   // Passt sie nicht mehr zum Feld, wird sie weggeworfen.
   const laeuftFuer = useRef('')
 
+  /* ⚠️ **Beim Bearbeiten erst suchen, wenn die Adresse geändert wird.** Sie ist
+     beim Öffnen vorbelegt, und bis 20.12.2026 lief die Suche deshalb sofort:
+     Die Mailadresse ging an den Webserver ihrer Domäne, und ein Fund
+     überschrieb die von Hand eingetragenen Serverdaten, ohne dass jemand die
+     Adresse angefasst hatte. Ist sie einmal geändert, gilt dasselbe wie beim
+     neuen Postfach, auch wenn man zur alten zurückkehrt. */
+  const adresseBeimOeffnen = useRef<string | null>(bestehend ? bestehend.adresse.trim() : null)
+
   function setzen(teil: Partial<Felder>) {
     setFelder((alt) => ({ ...alt, ...teil }))
     // Jede Änderung entwertet den letzten Test. Sonst legt man ein Postfach
@@ -207,6 +215,11 @@ export function KontoFormular({
   useEffect(() => {
     const adresse = felder.adresse.trim()
     window.clearTimeout(uhr.current)
+
+    if (adresseBeimOeffnen.current !== null) {
+      if (adresse === adresseBeimOeffnen.current) return
+      adresseBeimOeffnen.current = null
+    }
 
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(adresse)) {
       setVorschlag(null)
