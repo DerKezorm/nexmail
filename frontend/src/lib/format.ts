@@ -160,6 +160,13 @@ export function anzeigename(p: Person): string {
   return p.name || p.adresse
 }
 
+/** Die Empfänger als eine Zeile, ohne leere Einträge. ⚠️ **Eine Gruppe ohne Mitglieder ist kein Empfänger**
+ *  (20.12.2026): `To: undisclosed-recipients:;` kommt aus dem Umschlag des Servers als Einträge ohne Name und Adresse,
+ *  und im Lesebereich stand „An: ,“. Leer heißt: keine Zeile. */
+export function empfaengerZeile(personen: Person[] | undefined): string {
+  return (personen ?? []).map(anzeigename).filter((name) => name.trim() !== '').join(', ')
+}
+
 /** Zwei Buchstaben fuer den Kreis vor der Nachricht. */
 export function initialen(p: Person): string {
   /* ⚠️ **Nach Zeichen zählen, nicht nach UTF-16-Einheiten, und nur Teile, die

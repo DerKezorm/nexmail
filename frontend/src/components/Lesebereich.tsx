@@ -53,7 +53,7 @@ import { KiKarte } from './KiKarte'
 import type { KiArt } from './KiKarte'
 import { Einladungskarte } from './Einladungskarte'
 import { TermineAusMail } from './TerminAusMail'
-import { anzeigename, groesse, langesDatum } from '../lib/format'
+import { anzeigename, empfaengerZeile, groesse, langesDatum } from '../lib/format'
 import { Schlagwortmarke } from './Schlagwortmarke'
 import { Button, EmptyState, IconButton } from '../ds'
 import { Kontextmenue } from './Kontextmenue'
@@ -403,6 +403,8 @@ export function Lesebereich({
   }
 
   const anhaenge = nachricht.echteAnhaenge ?? []
+  const an = empfaengerZeile(nachricht.an)
+  const kopie = empfaengerZeile(nachricht.kopie)
 
   return (
     <article className="flex h-full min-h-0 flex-col bg-canvas">
@@ -680,14 +682,18 @@ export function Lesebereich({
                   </span>
                 )}
               </div>
-              {nachricht.an.length > 0 && (
+              {(an || kopie) && (
                 <div className="mt-0.5 text-[12px] text-fg-3">
-                  <span className="text-fg-4">{t('lesen.an')}: </span>
-                  {nachricht.an.map(anzeigename).join(', ')}
-                  {nachricht.kopie && nachricht.kopie.length > 0 && (
+                  {an && (
                     <>
-                      <span className="text-fg-4"> · {t('lesen.kopie')}: </span>
-                      {nachricht.kopie.map(anzeigename).join(', ')}
+                      <span className="text-fg-4">{t('lesen.an')}: </span>
+                      {an}
+                    </>
+                  )}
+                  {kopie && (
+                    <>
+                      <span className="text-fg-4">{an ? ' · ' : ''}{t('lesen.kopie')}: </span>
+                      {kopie}
                     </>
                   )}
                 </div>
