@@ -111,7 +111,38 @@ def _until_anpassen(rrule: str, zone: str) -> str:
         )
         return t.group(1) + _in_zone(wann, zone).strftime("%Y%m%dT%H%M%S")
 
-    return _UNTIL.sub(um, rrule)
+    # ⚠️ **Ein ``UNTIL`` als Datum schliesst den ganzen Tag ein** (ganztaegige
+    # Reihen schreiben es so, RFC 5545 3.3.10). dateutil liest es als
+    # Mitternacht; ein ganztaegiger Termin, der in der Zone des Termins um
+    # 01:00 beginnt, fiele am letzten Tag heraus.
+    return _UNTIL_TAG.sub(lambda t: f"{t.group(1)}{t.group(2)}T235959", _UNTIL.sub(um, rrule))
+
+
+_UNTIL_TAG = re.compile(r"(UNTIL=)(\d{8})(?![\dT])", re.IGNORECASE)
+
+
+def vorkommen_vor(beginn: datetime, rrule: str, zone: str, schnitt: datetime) -> int:
+    """Wie viele Vorkommen die Regel VOR ``schnitt`` erzeugt — ``EXDATE`` nicht
+    abgezogen, denn so zaehlt ``COUNT`` (RFC 5545 3.8.5.3: die Ausnahmen
+    fallen erst nach dem Ausrechnen heraus).
+
+    Fuer „dieser und folgende": Beide Haelften zusammen muessen so viele
+    Termine haben wie die Reihe vorher.
+    """
+    naiv = _in_zone(beginn, zone)
+    try:
+        reihe = dr.rrulestr(f"RRULE:{_until_anpassen(rrule.strip(), zone)}", dtstart=naiv)
+    except Exception:  # noqa: BLE001
+        return 0
+    grenze = _in_zone(schnitt, zone)
+    zahl = 0
+    for treffer in reihe:
+        if treffer >= grenze:
+            break
+        zahl += 1
+        if zahl > MAX_VORKOMMEN * 100:
+            break
+    return zahl
 
 
 def ausrechnen(

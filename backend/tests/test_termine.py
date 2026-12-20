@@ -598,3 +598,137 @@ def test_ein_enddatum_schliesst_seinen_tag_ein(db, welt):
     )
     tage = sorted({s.beginn.date().isoformat() for s in fenster})
     assert tage[-1] == "2026-09-10", f"Der letzte Tag fehlt: {tage}"
+
+
+# --- „Dieser und folgende": beide Hälften zusammen wie vorher ------------- #
+#
+# ⚠️ Bis zum 20.12.2026 nahm die neue Reihe das volle ``COUNT`` mit: Sechs
+# Termine, vom dritten an geteilt, wurden 2 + 6. Abgesagte und geänderte
+# Einzeltermine hinter dem Schnitt blieben an der alten Reihe hängen.
+
+
+def _alle_tage(db, person, bis_monat: int = 12) -> list[str]:
+    von = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    bis = datetime(2026, bis_monat, 28, tzinfo=timezone.utc)
+    return [s.beginn.astimezone(BERLIN).date().isoformat() for s in termine.fenster(db, person, von, bis)]
+
+
+def test_geteilt_hat_eine_reihe_mit_count_so_viele_wie_vorher(db, welt):
+    person, kalender = welt
+    t = termine.anlegen(
+        db, person, kalender.id, titel="Sechs Mal", beginn=_berlin(7),
+        rrule="FREQ=WEEKLY;BYDAY=MO;COUNT=6", zeitzone="Europe/Berlin",
+    )
+    vorher = _alle_tage(db, person)
+    assert len(vorher) == 6
+
+    neu = termine.aendern(db, person, t.id, umfang="folgende", vorkommen=_berlin(21), titel="Ab hier")
+
+    assert _alle_tage(db, person) == vorher
+    assert "COUNT=4" in neu.rrule
+    titel = [s.termin.titel for s in termine.fenster(
+        db, person, datetime(2026, 9, 1, tzinfo=timezone.utc), datetime(2026, 12, 1, tzinfo=timezone.utc))]
+    assert titel == ["Sechs Mal"] * 2 + ["Ab hier"] * 4
+
+
+def test_ein_abgesagter_tag_zaehlt_beim_count_mit(db, welt):
+    """``COUNT`` zählt die Vorkommen der Regel; ein ``EXDATE`` fällt erst
+    danach heraus (RFC 5545). Abgesagt vor dem Schnitt: die neue Reihe hat
+    trotzdem nur den Rest."""
+    person, kalender = welt
+    t = termine.anlegen(
+        db, person, kalender.id, titel="Sechs Mal", beginn=_berlin(7),
+        rrule="FREQ=WEEKLY;BYDAY=MO;COUNT=6", zeitzone="Europe/Berlin",
+    )
+    termine.entfernen(db, person, t.id, umfang="dieser", vorkommen=_berlin(14))
+    termine.entfernen(db, person, t.id, umfang="dieser", vorkommen=_berlin(28))
+    vorher = _alle_tage(db, person)
+    assert len(vorher) == 4
+
+    neu = termine.aendern(db, person, t.id, umfang="folgende", vorkommen=_berlin(21), titel="Ab hier")
+
+    assert _alle_tage(db, person) == vorher
+    db.refresh(t)
+    assert "2026-09-28" not in t.exdate and "2026-09-14" in t.exdate
+    assert "2026-09-28" in neu.exdate
+
+
+def test_ein_verschobener_rest_nimmt_seine_abgesagten_tage_mit(db, welt):
+    person, kalender = welt
+    t = termine.anlegen(
+        db, person, kalender.id, titel="Lauf", beginn=_berlin(7),
+        rrule="FREQ=WEEKLY;BYDAY=MO;UNTIL=20261012", zeitzone="Europe/Berlin",
+    )
+    termine.entfernen(db, person, t.id, umfang="dieser", vorkommen=_berlin(28))
+
+    termine.aendern(
+        db, person, t.id, umfang="folgende", vorkommen=_berlin(21),
+        beginn=_berlin(21, 11), ende=_berlin(21, 12),
+    )
+
+    zeiten = [
+        s.beginn.astimezone(BERLIN).strftime("%m-%d %H")
+        for s in termine.fenster(db, person, _berlin(1, 0), _berlin(30, 0) + timedelta(days=30))
+    ]
+    # UNTIL bleibt: der 12.10. ist der letzte; der abgesagte 28.09. bleibt abgesagt.
+    assert zeiten == ["09-07 09", "09-14 09", "09-21 11", "10-05 11", "10-12 11"]
+
+
+def test_ein_geaenderter_einzeltermin_hinter_dem_schnitt_geht_mit(db, welt):
+    person, kalender = welt
+    t = termine.anlegen(
+        db, person, kalender.id, titel="Lauf", beginn=_berlin(7),
+        rrule="FREQ=WEEKLY;BYDAY=MO;COUNT=5", zeitzone="Europe/Berlin",
+    )
+    vorn = termine.aendern(db, person, t.id, umfang="dieser", vorkommen=_berlin(14), titel="Vorn anders")
+    hinten = termine.aendern(db, person, t.id, umfang="dieser", vorkommen=_berlin(28), titel="Hinten anders")
+
+    neu = termine.aendern(db, person, t.id, umfang="folgende", vorkommen=_berlin(21), titel="Ab hier")
+
+    db.refresh(vorn)
+    db.refresh(hinten)
+    assert vorn.uid == t.uid
+    assert hinten.uid == neu.uid
+    nach_tag = {
+        s.beginn.astimezone(BERLIN).date().isoformat(): s.termin.titel
+        for s in termine.fenster(db, person, _berlin(1, 0), _berlin(1, 0) + timedelta(days=60))
+    }
+    assert nach_tag == {
+        "2026-09-07": "Lauf", "2026-09-14": "Vorn anders", "2026-09-21": "Ab hier",
+        "2026-09-28": "Hinten anders", "2026-10-05": "Ab hier",
+    }
+
+
+def test_eine_ganztaegige_reihe_teilt_sich_am_richtigen_tag(db, welt):
+    """⚠️ Das ``UNTIL`` einer ganztägigen Reihe ist ein Datum, eingeschlossen."""
+    person, kalender = welt
+    tag = datetime(2026, 9, 7, tzinfo=timezone.utc)
+    t = termine.anlegen(
+        db, person, kalender.id, titel="Urlaubstag", beginn=tag, ganztaegig=True,
+        rrule="FREQ=DAILY;COUNT=5", zeitzone="Europe/Berlin",
+    )
+    neu = termine.aendern(
+        db, person, t.id, umfang="folgende", vorkommen=tag + timedelta(days=2), titel="Rest"
+    )
+    db.refresh(t)
+    assert t.rrule.endswith("UNTIL=20260908")
+    assert "COUNT=3" in neu.rrule
+    raus = termine.fenster(db, person, tag - timedelta(days=1), tag + timedelta(days=10))
+    assert [(s.beginn.date().isoformat(), s.termin.titel) for s in raus] == [
+        ("2026-09-07", "Urlaubstag"), ("2026-09-08", "Urlaubstag"),
+        ("2026-09-09", "Rest"), ("2026-09-10", "Rest"), ("2026-09-11", "Rest"),
+    ]
+
+
+def test_folgende_loeschen_nimmt_die_einzeltermine_dahinter_mit(db, welt):
+    person, kalender = welt
+    t = termine.anlegen(
+        db, person, kalender.id, titel="Lauf", beginn=_berlin(7),
+        rrule="FREQ=WEEKLY;BYDAY=MO;COUNT=5", zeitzone="Europe/Berlin",
+    )
+    termine.aendern(db, person, t.id, umfang="dieser", vorkommen=_berlin(28), titel="Hinten anders")
+
+    termine.entfernen(db, person, t.id, umfang="folgende", vorkommen=_berlin(21))
+
+    assert _alle_tage(db, person) == ["2026-09-07", "2026-09-14"]
+    assert db.query(Termin).count() == 1

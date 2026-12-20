@@ -517,14 +517,70 @@ def _reihe_kappen(termin: Termin, ab: datetime) -> None:
     ⚠️ ``COUNT`` und ``UNTIL`` schliessen sich nach RFC 5545 aus. Wer nur
     ``UNTIL`` anhaengt und ein ``COUNT`` stehen laesst, baut eine Regel, die
     manche Clients gar nicht lesen.
+
+    ⚠️ **Bei einer ganztaegigen Reihe ist ``UNTIL`` ein Datum** (RFC 5545
+    3.3.10: derselbe Wertetyp wie ``DTSTART``): der Tag davor, eingeschlossen.
     """
     teile = [
         p
         for p in termin.rrule.split(";")
         if p and not p.upper().startswith(("UNTIL=", "COUNT="))
     ]
-    teile.append(f"UNTIL={_kurz_davor(ab)}")
+    if termin.ganztaegig:
+        teile.append(f"UNTIL={(ab.astimezone(timezone.utc) - timedelta(days=1)):%Y%m%d}")
+    else:
+        teile.append(f"UNTIL={_kurz_davor(ab)}")
     termin.rrule = ";".join(teile)
+
+
+def _count_von(rrule: str) -> int | None:
+    for p in rrule.split(";"):
+        if p.upper().startswith("COUNT="):
+            try:
+                return int(p[6:])
+            except ValueError:
+                return None
+    return None
+
+
+def _ausnahmen_ab(db: Session, termin: Termin, ab: datetime) -> list[Termin]:
+    """Die ueberschriebenen Einzeltermine der Reihe ab ``ab`` (ihr Platz in der
+    Reihe, nicht ihre verschobene Zeit)."""
+    raus = []
+    for zeile in db.scalars(
+        select(Termin).where(
+            Termin.kalender_id == termin.kalender_id,
+            Termin.uid == termin.uid,
+            Termin.recurrence_id != "",
+        )
+    ):
+        try:
+            platz = datetime.fromisoformat(zeile.recurrence_id)
+        except ValueError:
+            continue
+        if platz >= ab:
+            raus.append(zeile)
+    return raus
+
+
+def _exdate_teilen(exdate: str, ab: datetime, versatz: timedelta) -> tuple[str, str]:
+    """Die abgesagten Tage vor und ab dem Schnitt; die hinteren rücken mit
+    der neuen Reihe, wenn ihr Beginn verschoben wurde."""
+    vorn: list[str] = []
+    hinten: list[str] = []
+    for teil in [t for t in exdate.split(",") if t]:
+        try:
+            wann = datetime.fromisoformat(teil)
+        except ValueError:
+            vorn.append(teil)
+            continue
+        if wann.tzinfo is None:
+            wann = wann.replace(tzinfo=timezone.utc)
+        if wann >= ab:
+            hinten.append((wann + versatz).astimezone(timezone.utc).isoformat())
+        else:
+            vorn.append(teil)
+    return ",".join(vorn), ",".join(hinten)
 
 
 def aendern(
@@ -610,6 +666,8 @@ def aendern(
         return neu
 
     # „Dieser und folgende": alte Reihe kappen, neue Reihe ab hier.
+    from . import vevent
+
     neu = Termin(
         kalender_id=termin.kalender_id,
         benutzer_id=benutzer.id,
@@ -624,9 +682,35 @@ def aendern(
         ganztaegig=termin.ganztaegig,
         zeitzone=termin.zeitzone,
         rrule=termin.rrule,
+        # Was zur Reihe gehoert, gehoert auch zu ihrer zweiten Haelfte.
+        erinnerung=termin.erinnerung,
+        organisator=termin.organisator,
+        teilnehmer=termin.teilnehmer,
+        aus_einladung=termin.aus_einladung,
         schmutzig=bool(kalender.art),
     )
+    # ⚠️ **Beide Haelften zusammen so viele Termine wie vorher** (20.12.2026).
+    # Bis dahin nahm die neue Reihe das volle ``COUNT`` mit: aus sechs Terminen
+    # wurden, vom dritten an geteilt, 2 + 6. ``COUNT`` zaehlt die Vorkommen der
+    # Regel, abgesagte eingeschlossen; abgezogen werden also alle davor.
+    gesamt = _count_von(termin.rrule)
+    if gesamt is not None:
+        rest = max(1, gesamt - wiederholung.vorkommen_vor(
+            termin.beginn, termin.rrule, termin.zeitzone, vorkommen
+        ))
+        neu.rrule = ";".join(
+            f"COUNT={rest}" if p.upper().startswith("COUNT=") else p
+            for p in termin.rrule.split(";") if p
+        )
     _felder_setzen(neu, felder)
+    # ⚠️ **Abgesagte und geaenderte Einzeltermine hinter dem Schnitt gehen mit
+    # der neuen Reihe.** Sonst stuenden sie an einer Reihe, die dort nicht
+    # mehr laeuft, und in der neuen kaemen die abgesagten Tage zurueck.
+    versatz = neu.beginn - vorkommen
+    termin.exdate, neu.exdate = _exdate_teilen(termin.exdate, vorkommen, versatz)
+    mitnehmen = _ausnahmen_ab(db, termin, vorkommen)
+    for zeile in mitnehmen:
+        termin.roh = vevent.block_entfernen(termin.roh, zeile.uid, zeile.recurrence_id)
     _reihe_kappen(termin, vorkommen)
     termin.schmutzig = bool(kalender.art)
     termin.geaendert = utcnow()
@@ -634,6 +718,14 @@ def aendern(
     db.flush()
     _hinaus(db, termin)
     _hinaus(db, neu)
+    for zeile in mitnehmen:
+        platz = datetime.fromisoformat(zeile.recurrence_id) + versatz
+        zeile.uid = neu.uid
+        zeile.recurrence_id = platz.astimezone(timezone.utc).isoformat()
+        zeile.href, zeile.etag, zeile.roh = neu.href, neu.etag, neu.roh
+        zeile.schmutzig = bool(kalender.art)
+        db.flush()
+        _hinaus(db, zeile)
     db.commit()
     logger.info("A series was split.")
     return neu
@@ -766,6 +858,14 @@ def entfernen(
         vorhandene.append(vorkommen.astimezone(timezone.utc).isoformat())
         termin.exdate = ",".join(vorhandene)
     else:
+        # ⚠️ Die geaenderten Einzeltermine dahinter gehen mit; sonst blieben
+        # sie ohne ihre Reihe stehen (20.12.2026).
+        from . import vevent
+
+        for zeile in _ausnahmen_ab(db, termin, vorkommen):
+            termin.roh = vevent.block_entfernen(termin.roh, zeile.uid, zeile.recurrence_id)
+            db.delete(zeile)
+        termin.exdate, _ = _exdate_teilen(termin.exdate, vorkommen, timedelta(0))
         _reihe_kappen(termin, vorkommen)
     termin.schmutzig = bool(kalender.art)
     termin.geaendert = utcnow()

@@ -986,3 +986,27 @@ def test_das_konfliktfenster_zeigt_beide_fassungen_und_jede_wahl_wirkt(db, klien
     # Und danach geht ein Ändern ohne Konflikt durch.
     assert klient.patch(f"/api/kalender/termine/{zeile.id}", json={"titel": "Ruhe"}).status_code == 200
     assert "SUMMARY:Ruhe" in server.termine[href][1]
+
+
+def test_dieser_und_folgende_nimmt_die_ausnahme_in_die_neue_datei(db, welt):
+    """Beim Server: alte Datei ohne die Ausnahme dahinter und mit ``UNTIL``,
+    neue Datei mit der neuen Reihe samt Ausnahme, beide so, wie ein strenger
+    Server sie annimmt."""
+    person, kalender, server = welt
+    server.termine[REIHE_HREF] = ("e1", REIHE_ICS.replace("RRULE:FREQ=WEEKLY", "RRULE:FREQ=WEEKLY;COUNT=4"))
+    kalenderabgleich.abgleichen(db, kalender)
+    reihe = db.query(Termin).filter(Termin.recurrence_id == "").one()
+
+    neu = termine.aendern(
+        db, person, reihe.id, umfang="folgende",
+        vorkommen=datetime(2026, 9, 14, 7, tzinfo=timezone.utc), titel="Ab hier",
+    )
+
+    alt = _beim_server(server, REIHE_HREF)
+    assert rfc5545_verstoesse(alt) == []
+    assert len(_bloecke(alt)) == 1 and "UNTIL=20260914T065959Z" in alt and "COUNT" not in alt
+    neue_datei = server.termine[neu.href.replace("https://caldav.example.com", "")][1]
+    assert rfc5545_verstoesse(neue_datei) == []
+    erster, zweiter = _bloecke(neue_datei)
+    assert "COUNT=3" in erster and "SUMMARY:Ab hier" in erster
+    assert "SUMMARY:Ausnahme" in zweiter and "RECURRENCE-ID:20260914T070000Z" in zweiter
