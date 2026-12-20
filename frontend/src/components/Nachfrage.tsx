@@ -84,7 +84,6 @@ export function useNachfrage() {
     <Dialog
       open={frage !== null}
       title={frage?.titel}
-      description={frage?.text}
       width={460}
       // ⚠️ Abbrechen ist hier der **einzige** stille Ausgang: Wer das Fenster
       // schließt, hat nicht zugestimmt.
@@ -113,6 +112,18 @@ export function useNachfrage() {
         </>
       }
     >
+      {/* Der Satz steht im Rumpf wie in der Rückfrage der Schwester-Apps (`ConfirmDialog` aus nexui): Titel oben,
+          darunter was geschieht, dann die Knöpfe. Als `description` im Kopf blieb der Rumpf leer stehen. */}
+      {frage?.text && (
+        <p
+          className={`text-[13px] text-fg-2 ${
+            frage.auswahl || frage.liste || frage.haken || frage.weitereHaken?.length || frage.eingabe ? 'mb-3' : 'mb-0'
+          }`}
+        >
+          {frage.text}
+        </p>
+      )}
+
       {frage?.auswahl && (
         <Select
           label={frage.auswahl.beschriftung}

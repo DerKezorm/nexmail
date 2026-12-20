@@ -8,7 +8,7 @@
  * Diese Regel steht so in beiden Design-Systemen und wurde in Nexview schon
  * einmal verletzt; hier erzwingt sie der Code statt der guten Absicht.
  */
-import { useEffect, useRef } from 'react'
+import { Children, useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { IconButton } from './Button'
@@ -85,7 +85,10 @@ export function Dialog({
             {kreuzZeigen && <IconButton icon={<X />} label={closeLabel} size="sm" onClick={onClose} />}
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-auto px-5 py-4">{children}</div>
+        {/* Ohne Inhalt kein Rumpf: sonst steht zwischen Kopf und Knöpfen ein leeres Band. */}
+        {Children.toArray(children).length > 0 && (
+          <div className="min-h-0 flex-1 overflow-auto px-5 py-4">{children}</div>
+        )}
         {footer && (
           <div className="flex items-center justify-end gap-2 border-t border-line-subtle px-5 py-3">{footer}</div>
         )}
