@@ -425,19 +425,30 @@ def _dek_pruefen(db_datei: Path, schluessel: str | None) -> None:
 
 
 def _manifest_lesen(daten: bytes, passwort: str) -> dict:
-    """Was das Archiv über sich selbst sagt — ohne etwas anzufassen."""
+    """Was das Archiv über sich selbst sagt — ohne etwas anzufassen.
+
+    ⚠️ **Dieselben Ablehnungen wie ``wiederherstellen``** (20.12.2026): Bis dahin gab jede unlesbare Datei ``{}``
+    zurück, und die Prüfung meldete 200 mit leeren Feldern für etwas, das das Einspielen danach als ``archiv_unlesbar``
+    ablehnte. Ein Archiv ohne Manifest (aus der Zeit davor) bleibt erlaubt, eines ohne Datenbank nicht. Die Datenbank
+    selbst wird hier nicht entpackt; ein falscher Schlüssel fällt erst beim Einspielen auf.
+    """
     try:
         with pyzipper.AESZipFile(io.BytesIO(daten)) as zip_datei:
             zip_datei.setpassword(passwort.encode("utf-8"))
-            if MANIFEST_IM_ARCHIV not in set(zip_datei.namelist()):
+            namen = set(zip_datei.namelist())
+            if DATENBANK_IM_ARCHIV not in namen:
+                raise SicherungFehler("archiv_ohne_datenbank")
+            # Das Passwort zeigt sich erst beim Lesen eines Teils; ohne Manifest an der Datenbank selbst.
+            zip_datei.open(DATENBANK_IM_ARCHIV).read(1)
+            if MANIFEST_IM_ARCHIV not in namen:
                 return {}
             return json.loads(teil_lesen(zip_datei, MANIFEST_IM_ARCHIV).decode("utf-8"))
     except SicherungFehler:
         raise
     except RuntimeError as fehler:
         raise SicherungFehler("archiv_passwort_falsch") from fehler
-    except Exception:
-        return {}
+    except Exception as fehler:
+        raise SicherungFehler("archiv_unlesbar") from fehler
 
 
 def pruefen(daten: bytes, passwort: str, jetzige_adresse: str) -> dict:

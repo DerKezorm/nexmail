@@ -218,6 +218,45 @@ def test_pruefen_fasst_nichts_an(klient, welt):
     )
 
 
+
+def _zip_ohne_datenbank() -> bytes:
+    import io
+    import zipfile
+
+    puffer = io.BytesIO()
+    with zipfile.ZipFile(puffer, "w") as z:
+        z.writestr("notiz.txt", "keine Sicherung")
+    return puffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "art, erwartet",
+    [
+        ("kein_zip", "archiv_unlesbar"),
+        ("abgeschnitten", "archiv_unlesbar"),
+        ("ohne_datenbank", "archiv_ohne_datenbank"),
+    ],
+)
+def test_pruefen_sagt_dasselbe_wie_einspielen(klient, welt, art, erwartet):
+    """Prüfen meldete für Müll 200 mit leeren Feldern, und erst das Einspielen sagte „unlesbar“: Der Betreiber sah
+    einen Bericht zu einer Datei, die nie einzuspielen war. Jetzt lehnt schon die Prüfung ab, mit derselben Kennung."""
+    archiv = _archiv(klient)
+    daten = {
+        "kein_zip": b"Das ist keine Sicherung.\n" * 50,
+        "abgeschnitten": archiv[: len(archiv) // 2],
+        "ohne_datenbank": _zip_ohne_datenbank(),
+    }[art]
+    datei = {"datei": ("s.zip", daten, "application/zip")}
+
+    geprueft = klient.post("/api/sicherung/pruefen", files=datei, data={"passwort": ARCHIVPASSWORT})
+    assert (geprueft.status_code, geprueft.json()["detail"]) == (400, erwartet)
+
+    from app.services import sicherung
+
+    with pytest.raises(sicherung.SicherungFehler) as eingespielt:
+        sicherung.wiederherstellen(daten, ARCHIVPASSWORT)
+    assert eingespielt.value.kennung == erwartet
+
 def test_eine_abweichende_adresse_wird_gemeldet(klient, welt, hinter_proxy):
     """Das Archiv kommt von woanders — genau der Fall, der sonst still bleibt."""
     klient.put("/api/einstellungen", json={"oeffentliche_adresse": "https://woanders.example"})
