@@ -268,6 +268,9 @@ def ziel_nachziehen(konto_id: str, ordner_id: int, db: Session | None = None) ->
         if konto is None or ordner is None:
             return
         with abgleich.HALTER.schloss(konto.id):
+            # Beim Warten entfernt: nichts mehr nachzuziehen (20.12.2026).
+            if not abgleich.ordner_noch_da(sitzung, ordner):
+                return
             klient = imapdienst.fuer_konto(sitzung, konto)
             try:
                 abgleich.ordner_abgleichen(klient, sitzung, konto, ordner)
@@ -620,8 +623,14 @@ def ordner_leeren(db: Session, ordner: Ordner) -> int:
 
     konto = db.get(Konto, ordner.konto_id)
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
+    ordner_id = inspect(ordner).identity[0]
 
     with abgleich.HALTER.schloss(konto.id):
+        # ⚠️ Beim Warten entfernt (Abgleich der Ordnerliste, „Ordner
+        # entfernen“): 404 statt ``StaleDataError`` beim Festschreiben, und
+        # der Server bekommt keinen Befehl (20.12.2026).
+        if not abgleich.ordner_noch_da(db, ordner):
+            raise abgleich.OrdnerWeg(ordner_id)
         klient = imapdienst.fuer_konto(db, konto)
         try:
             klient.select_folder(ordner.pfad, readonly=False)
@@ -778,6 +787,9 @@ def alte_entfernen(db: Session, ordner: Ordner, stichtag) -> int:
     imap_pw, _ = kontendienst.passwoerter_lesen(konto)
 
     with abgleich.HALTER.schloss(konto.id):
+        # Beim Warten entfernt: nichts mehr aufzuräumen (20.12.2026).
+        if not abgleich.ordner_noch_da(db, ordner):
+            return 0
         klient = imapdienst.fuer_konto(db, konto)
         try:
             klient.select_folder(ordner.pfad, readonly=False)

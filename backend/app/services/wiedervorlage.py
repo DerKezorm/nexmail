@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import or_, select
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 
 from ..db import SessionLocal
@@ -370,6 +371,15 @@ def _aufwecken(db: Session, eintrag: Wiedervorlage) -> bool:
 
     gefunden: list[int] = []
     with abgleich.HALTER.schloss(konto.id):
+        # ⚠️ **Was beim Warten geschah, gilt** (20.12.2026). Hat der Benutzer
+        # den Merker derweil entfernt, bleibt die Mail, wo sie liegt
+        # (``entfernen``); hat er sie neu weggelegt, ist sie noch nicht dran.
+        # Vorher wurde trotzdem zurückgelegt, und das Wegräumen des fehlenden
+        # Eintrags scheiterte mit ``StaleDataError``.
+        if not _eintrag_noch_faellig(db, eintrag):
+            return False
+        if wv_ordner is not None and not abgleich.ordner_noch_da(db, wv_ordner):
+            wv_ordner = None
         klient = imapdienst.fuer_konto(db, konto)
         try:
             # ⚠️ **Kein breiter except um SELECT und SEARCH.** Hier stand
@@ -393,6 +403,8 @@ def _aufwecken(db: Session, eintrag: Wiedervorlage) -> bool:
                         "The snooze return folder is gone; the message goes to the inbox instead."
                     )
                 ziel = next((o for o in konto.ordner if o.pfad == zurueck_pfad), None)
+                if ziel is not None and not abgleich.ordner_noch_da(db, ziel):
+                    ziel = None
                 # ⚠️ **Ungelesen VOR dem Verschieben.** Flags reisen mit der
                 # Mail; nach dem Zug kennen wir ihre neue UID nicht mehr
                 # (ohne UIDPLUS nennt der Server sie nie). So faellt sie im
@@ -417,6 +429,18 @@ def _aufwecken(db: Session, eintrag: Wiedervorlage) -> bool:
     db.delete(eintrag)
     db.commit()
     return bool(gefunden)
+
+
+def _eintrag_noch_faellig(db: Session, eintrag: Wiedervorlage) -> bool:
+    """Den Eintrag frisch lesen: Gibt es ihn noch, und ist er noch fällig?"""
+    try:
+        db.refresh(eintrag)
+    except InvalidRequestError:
+        logger.info("A snooze entry was removed while waiting; the message stays.")
+        return False
+    if eintrag.aufwachen > utcnow():
+        return False
+    return True
 
 
 def _mail_suchen(klient, message_id: str) -> list[int]:

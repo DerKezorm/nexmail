@@ -116,6 +116,28 @@ class NachrichtWeg(Exception):
     """
 
 
+class OrdnerWeg(NachrichtWeg):
+    """Der Ordner ist fort, während auf das Schloss gewartet wurde (20.12.2026).
+
+    Der Abgleich der Ordnerliste oder „Ordner entfernen“ kam dazwischen. Das
+    Festschreiben der Zähler scheiterte danach mit ``StaleDataError`` (500);
+    für den, der fragt, gibt es den Ordner nicht mehr: dieselbe Antwort wie
+    bei ``NachrichtWeg`` (404).
+    """
+
+
+def ordner_noch_da(db: Session, ordner: Ordner) -> bool:
+    """Die Zeile des Ordners frisch lesen. Falsch: Sie ist inzwischen weg.
+
+    ⚠️ Unter dem Schloss rufen, bevor der Server einen Befehl bekommt.
+    """
+    try:
+        db.refresh(ordner)
+    except InvalidRequestError:
+        return False
+    return True
+
+
 def _merkmal(nachricht: Nachricht) -> tuple | None:
     """Ordner, UID und Message-ID, wie die Sitzung sie geladen hat; ``None``, wenn nicht geladen.
 
@@ -1354,6 +1376,8 @@ def ordner_nachziehen(konto_id: str, ordner_id: int) -> bool:
                     if konto is None or ordner is None or not konto.aktiv:
                         return
                     with HALTER.schloss(konto.id):
+                        if not ordner_noch_da(db, ordner):
+                            return
                         klient = imapdienst.fuer_konto(db, konto)
                         try:
                             runde = ordner_abgleichen(

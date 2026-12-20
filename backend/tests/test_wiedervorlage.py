@@ -479,3 +479,93 @@ def test_ohne_message_id_gibt_es_eine_kennung(db, welt):
     with pytest.raises(dienst.WiedervorlageFehler, match="wiedervorlage_ohne_kennung"):
         dienst.weglegen(db, person, mail.id, utcnow() + timedelta(hours=1))
     assert db.query(Wiedervorlage).count() == 0
+
+
+# --- Was beim Warten auf das Postfach geschah, gilt (20.12.2026) ------------ #
+
+
+def _beim_warten(monkeypatch, tun) -> None:
+    """``tun`` läuft in eigener Sitzung, bevor das Aufwecken das Schloss bekommt."""
+    from app.db import SessionLocal
+
+    echt = abgleich.HALTER.schloss
+    offen = [tun]
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            if offen:
+                with SessionLocal() as andere:
+                    offen.pop()(andere)
+                    andere.commit()
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+
+
+def test_beim_warten_entfernter_merker_laesst_die_mail_liegen(db, welt, monkeypatch, caplog):
+    """„Merker entfernen“ heißt: Die Mail bleibt, wo sie liegt. Auch mitten in der Runde."""
+    server, konto, posteingang = welt  # noqa: F811
+    eintrag = dienst.weglegen(db, _person(db), _mail(db, "Erste").id, utcnow() - timedelta(minutes=1))
+    kennung = eintrag.id
+    _beim_warten(monkeypatch, lambda andere: andere.delete(andere.get(Wiedervorlage, kennung)))
+
+    with caplog.at_level("INFO"):
+        assert dienst.runde() == 0
+
+    assert len(server.ordner[dienst.ORDNER_NAME]["nachrichten"]) == 1
+    assert len(server.ordner["INBOX"]["nachrichten"]) == 1
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+def test_beim_warten_neu_weggelegt_ist_noch_nicht_dran(db, welt, monkeypatch):
+    server, konto, posteingang = welt  # noqa: F811
+    eintrag = dienst.weglegen(db, _person(db), _mail(db, "Erste").id, utcnow() - timedelta(minutes=1))
+    kennung = eintrag.id
+
+    def spaeter(andere):
+        andere.get(Wiedervorlage, kennung).aufwachen = utcnow() + timedelta(days=1)
+
+    _beim_warten(monkeypatch, spaeter)
+
+    assert dienst.runde() == 0
+
+    assert len(server.ordner[dienst.ORDNER_NAME]["nachrichten"]) == 1
+    db.expire_all()
+    assert db.query(Wiedervorlage).count() == 1
+
+
+def test_beim_warten_entfernter_rueckweg_bricht_das_aufwecken_nicht(db, welt, monkeypatch, caplog):
+    """Der Zielordner fiel beim Warten aus der Ordnerliste; die Mail kommt trotzdem zurück."""
+    from sqlalchemy import delete
+
+    server, konto, posteingang = welt  # noqa: F811
+    server.anlegen("Archiv")
+    archiv = Ordner(konto_id=konto.id, pfad="Archiv", name="Archiv", rolle="archiv")
+    db.add(archiv)
+    db.commit()
+    db.refresh(konto)
+    nachricht = _mail(db, "Erste")
+    dienst.weglegen(db, _person(db), nachricht.id, utcnow() - timedelta(minutes=1))
+    eintrag = db.query(Wiedervorlage).one()
+    eintrag.zurueck_pfad = "Archiv"
+    db.commit()
+    db.refresh(konto)
+    archiv_id = archiv.id
+
+    def weg(andere):
+        andere.execute(delete(Nachricht).where(Nachricht.ordner_id == archiv_id))
+        andere.execute(delete(Ordner).where(Ordner.id == archiv_id))
+
+    _beim_warten(monkeypatch, weg)
+
+    with caplog.at_level("INFO"):
+        assert dienst.runde() == 1
+
+    assert len(server.ordner["Archiv"]["nachrichten"]) == 1
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]

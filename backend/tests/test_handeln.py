@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.models import Nachricht, Ordner
+from app.models import Nachricht, Ordner, utcnow
 from app.services import abgleich, handeln
 from test_abgleich import FalscherServer, konto  # noqa: F401 - Fixture
 
@@ -858,3 +858,86 @@ def test_verschieben_nach_neuer_uidvalidity_bewegt_nichts(klient, db, welt):
 
     assert antwort.status_code == 400, antwort.text
     assert not [z for z in server.protokoll if z.startswith(("MOVE", "COPY"))]
+
+
+# --- Der Ordner verschwindet, während auf das Schloss gewartet wird (20.12.2026) --- #
+
+
+@pytest.fixture
+def ordner_weg_beim_warten(monkeypatch):
+    """Wer das Schloss nimmt, findet die genannten Ordner samt Mails entfernt vor, wie nach dem Abgleich der Ordnerliste."""
+    from sqlalchemy import delete
+
+    from app.db import SessionLocal
+
+    echt = abgleich.HALTER.schloss
+    kennungen: list[int] = []
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            if kennungen:
+                with SessionLocal() as andere:
+                    andere.execute(delete(Nachricht).where(Nachricht.ordner_id.in_(kennungen)))
+                    andere.execute(delete(Ordner).where(Ordner.id.in_(kennungen)))
+                    andere.commit()
+                kennungen.clear()
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+    return kennungen
+
+
+def test_leeren_eines_ordners_der_beim_warten_verschwand_ist_404(
+    klient, db, welt, ordner_weg_beim_warten
+):
+    """Bisher ``StaleDataError`` beim Festschreiben der Zähler, also 500."""
+    server, konto, _ = welt
+    handeln.in_rolle(db, [_mail(db, "Erste")], "papierkorb")
+    papierkorb = next(o for o in konto.ordner if o.rolle == "papierkorb")
+    ordner_weg_beim_warten.append(papierkorb.id)
+    server.protokoll.clear()
+
+    antwort = klient.post(f"/api/nachrichten/ordner/{papierkorb.id}/leeren")
+
+    assert antwort.status_code == 404, antwort.text
+    assert not [z for z in server.protokoll if z.startswith(("STORE", "UID EXPUNGE", "EXPUNGE"))]
+
+
+def test_gelesen_in_einem_ordner_der_beim_warten_verschwand_ist_404(
+    klient, db, welt, ordner_weg_beim_warten
+):
+    server, _, posteingang = welt
+    ordner_weg_beim_warten.append(posteingang.id)
+    server.protokoll.clear()
+
+    antwort = klient.post(f"/api/nachrichten/ordner/{posteingang.id}/gelesen")
+
+    assert antwort.status_code in (200, 404), antwort.text
+    assert not [z for z in server.protokoll if z.startswith("STORE")]
+
+
+def test_nachziehen_eines_ordners_der_beim_warten_verschwand_bleibt_still(
+    db, welt, ordner_weg_beim_warten
+):
+    """Der Zielordner nach einem Zug: fort heißt nichts mehr nachzuziehen, kein Fehler."""
+    server, konto, _ = welt
+    archiv = next(o for o in konto.ordner if o.rolle == "archiv")
+    ordner_weg_beim_warten.append(archiv.id)
+
+    handeln.ziel_nachziehen(konto.id, archiv.id, db=db)
+
+
+def test_aufraeumen_eines_ordners_der_beim_warten_verschwand_bleibt_still(
+    db, welt, ordner_weg_beim_warten
+):
+    server, konto, _ = welt
+    papierkorb = next(o for o in konto.ordner if o.rolle == "papierkorb")
+    ordner_weg_beim_warten.append(papierkorb.id)
+
+    assert handeln.alte_entfernen(db, papierkorb, utcnow()) == 0
