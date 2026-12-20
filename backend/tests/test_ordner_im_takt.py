@@ -861,6 +861,57 @@ def test_die_zeile_ueber_ein_besetztes_schloss_nennt_konto_abgleichen(db, konto,
     assert " konto_abgleichen " in zeilen[0], zeilen[0]
 
 
+def test_die_schleife_dreht_nach_weckrufen_und_bei_ruhendem_eintrag_nicht_leer(monkeypatch, nachholen_frei):
+    """Zählt, wie oft die Schleife nachsieht: fünf Weckrufe und ein Eintrag, der noch ruht."""
+    runden: list[bool] = []
+    monkeypatch.setattr(takt, "einmal", lambda nachholen=False: runden.append(nachholen) or {})
+    gezaehlt = {"n": 0}
+    echt = takt._naechstes_nachholen  # noqa: SLF001
+
+    def zaehlen():
+        gezaehlt["n"] += 1
+        return echt()
+
+    monkeypatch.setattr(takt, "_naechstes_nachholen", zaehlen)
+    takt._unfertig["ruht"] = takt.Nachholen(nicht_vor=takt.uhr() + 1000)  # noqa: SLF001
+    faden = threading.Thread(target=takt._schleife, args=(1000,), daemon=True)  # noqa: SLF001
+    faden.start()
+    for _ in range(5):
+        time.sleep(0.05)
+        takt._wecken.set()  # noqa: SLF001
+    time.sleep(0.35)
+    takt._halt.set()  # noqa: SLF001
+    takt._wecken.set()  # noqa: SLF001
+    faden.join(5)
+    assert runden == []
+    assert gezaehlt["n"] <= 8, gezaehlt["n"]
+
+
+def test_nach_einem_gescheiterten_nehmen_gilt_wieder_die_frist_des_aufrufers():
+    """Die kurze Frist gilt nur fürs Nehmen, auch wenn es scheitert."""
+    k = "postfach-besetzt"
+    haelt, los = threading.Event(), threading.Event()
+
+    def fremd():
+        with abgleich.HALTER.schloss(k):
+            haelt.set()
+            los.wait(5)
+
+    faden = threading.Thread(target=fremd, daemon=True)
+    faden.start()
+    assert haelt.wait(5)
+    aussen = abgleich.SCHLOSS_FRIST.set(30.0)
+    try:
+        with pytest.raises(abgleich.WartenFehler):
+            with abgleich._schloss_nehmen(k, 0.05):  # noqa: SLF001
+                pass
+        assert abgleich.SCHLOSS_FRIST.get() == 30.0
+    finally:
+        abgleich.SCHLOSS_FRIST.reset(aussen)
+        los.set()
+        faden.join(5)
+
+
 def test_ein_weckruf_vor_der_zeit_dreht_keine_gewoehnliche_runde(db, konto, monkeypatch, nachholen_frei):
     """Ohne Unfertiges weckt ``_wecken`` die Schleife, aber über alle Postfächer geht es erst zum Takt."""
     runden = []
