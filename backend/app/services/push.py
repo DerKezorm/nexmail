@@ -310,7 +310,9 @@ def zustellen(db: Session, anmeldung: PushAnmeldung, meldung: Meldung) -> None:
         raise Zustellfehler(str(absage)) from absage
 
     try:
-        with httpx.Client(timeout=10.0, follow_redirects=False, trust_env=False) as klient:
+        # ``follow_redirects=False`` ausdrücklich: Eine Weiterleitung käme am Riegel oben vorbei. Die Umgebung
+        # (ausgehender Proxy über ``HTTPS_PROXY``) gilt weiter wie bei jedem anderen Abruf von nexmail.
+        with httpx.Client(timeout=10.0, follow_redirects=False) as klient:
             antwort = klient.post(anmeldung.endpunkt, content=verschluesselt, headers=kopf)
     except httpx.HTTPError as fehler:
         raise Zustellfehler(str(fehler)) from fehler
