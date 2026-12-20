@@ -24,6 +24,7 @@ import re
 from collections import Counter, defaultdict
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from ..models import Benutzer, Konto, Nachricht, Ordner, Schlagwort
@@ -256,20 +257,32 @@ def definitionen_sicherstellen(db: Session, benutzer_id: str, atome) -> int:
         if atom.lower() in bekannt:
             continue
         name = THUNDERBIRD_NAMEN.get(atom.lower(), atom)
-        db.add(
-            Schlagwort(
+        # ⚠️ **Ein zweiter Faden kann dieselbe Zeile gerade angelegt haben**
+        # (20.12.2026): Zwei Postfaecher desselben Benutzers gleichen zugleich
+        # ab und bringen dasselbe fremde Atom mit. Zwischen dem Nachsehen oben
+        # und diesem Anlegen schrieb der andere seine Zeile fest, und
+        # ``UNIQUE constraint failed`` riss den ganzen Block mit: die eben
+        # gelesene Post und den Fortschritt des Ordners. ``ON CONFLICT DO
+        # NOTHING`` nimmt dann einfach die Zeile des anderen; die Sitzung
+        # bleibt heil, kein Zuruecksetzen noetig.
+        #
+        # Sofort ausgefuehrt (kein ``db.add``), damit die Farbvergabe die eben
+        # angelegte Zeile schon sieht: sonst bekaemen drei fremde Atome in
+        # einem Lauf dreimal Farbe 1.
+        ergebnis = db.execute(
+            sqlite_insert(Schlagwort)
+            .values(
                 benutzer_id=benutzer_id,
                 name=name,
                 atom=atom,
                 farbe=naechste_farbe(db, benutzer_id),
             )
+            .on_conflict_do_nothing()
         )
-        # Flush, damit die Farbvergabe die eben angelegte Zeile schon sieht —
-        # sonst bekaemen drei fremde Atome in einem Lauf dreimal Farbe 1.
-        db.flush()
         bekannt.add(atom.lower())
-        neu += 1
-        logger.info("Created a tag definition for the foreign keyword '%s'.", atom)
+        if ergebnis.rowcount:
+            neu += 1
+            logger.info("Created a tag definition for the foreign keyword '%s'.", atom)
     return neu
 
 

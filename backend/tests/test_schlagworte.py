@@ -147,6 +147,60 @@ def test_fremdes_atom_legt_selbst_eine_definition_an(db, konto):  # noqa: F811
     assert zeile.benutzer_id == konto.benutzer_id
 
 
+def test_ein_zweiter_faden_legt_dasselbe_atom_zugleich_an(db, konto, monkeypatch):  # noqa: F811
+    """⚠️ Zwei Postfächer desselben Benutzers gleichen zugleich ab, beide
+    bringen dasselbe fremde Atom mit. Zwischen Nachsehen und Anlegen legt der
+    andere Faden die Definition an (hier aus einer zweiten Sitzung
+    eingeschoben). Früher riss ``UNIQUE constraint failed`` den Block mit: Die
+    eben gelesene Post fehlte, der Ordner blieb in dieser Runde stehen.
+
+    Ein anderer Benutzer mit demselben Atom stört nicht: Jeder hat seins."""
+    from app.db import SessionLocal
+    from app.models import Benutzer
+
+    with SessionLocal() as andere:
+        fremd = Benutzer(benutzername="zweiter", passwort_hash="x")
+        andere.add(fremd)
+        andere.flush()
+        andere.add(Schlagwort(benutzer_id=fremd.id, name="Steuern2026", atom="Steuern2026", farbe=1))
+        andere.commit()
+        fremd_id = fremd.id
+
+    server = Server()
+    server.anlegen("INBOX")
+    server.einwerfen("INBOX", 1, "Von drüben", schlagworte=["Steuern2026"])
+    server.einwerfen("INBOX", 2, "Auch von drüben", schlagworte=["Steuern2026"])
+
+    echte_farbe = dienst.naechste_farbe
+    eingeschoben = []
+
+    def farbe_mit_nachbar(sitzung, benutzer_id):
+        if not eingeschoben:
+            with SessionLocal() as andere:
+                andere.add(Schlagwort(
+                    benutzer_id=benutzer_id, name="Steuern2026", atom="Steuern2026", farbe=3,
+                ))
+                andere.commit()
+            eingeschoben.append(True)
+        return echte_farbe(sitzung, benutzer_id)
+
+    monkeypatch.setattr(dienst, "naechste_farbe", farbe_mit_nachbar)
+
+    posteingang = next(o for o in konto.ordner if o.rolle == "posteingang")
+    abgleich.ordner_abgleichen(server, db, konto, posteingang)
+
+    assert eingeschoben, "Der Nachbar wurde nicht eingeschoben: Der Test prüft nichts."
+    db.expire_all()
+    zeilen = db.query(Schlagwort).filter(Schlagwort.benutzer_id == konto.benutzer_id).all()
+    # Die Zeile des anderen Fadens gilt, keine zweite daneben.
+    assert [(z.atom, z.farbe) for z in zeilen] == [("Steuern2026", 3)]
+    # Die gelesene Post ist da, der Ordner ist weitergekommen.
+    assert {n.betreff for n in db.query(Nachricht).all()} == {"Von drüben", "Auch von drüben"}
+    assert db.get(Ordner, posteingang.id).hoechste_uid == 2
+    # Der andere Benutzer behält seine eigene Definition.
+    assert db.query(Schlagwort).filter(Schlagwort.benutzer_id == fremd_id).count() == 1
+
+
 def test_thunderbird_marken_bekommen_ihre_namen(db, konto):  # noqa: F811
     """$label1..$label5 heißen Important, Work, Personal, To Do, Later."""
     server = Server()
