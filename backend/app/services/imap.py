@@ -643,11 +643,25 @@ __all__ = [
 #: sie ewig offen.
 WARM_HALTEN: ContextVar[bool] = ContextVar("imap_warm_halten", default=False)
 
-#: So lange darf die Probe einer geparkten Verbindung höchstens warten.
-#: ⚠️ Kurz, weil hinter ihr ein Mensch wartet: Ist die Leitung still weg (Netz,
-#: Router), wartete er sonst die volle ``ZEITGRENZE``. Scheitert sie, wird neu
-#: aufgebaut, mit der gewöhnlichen Frist.
+#: So lange darf das ``NOOP`` als Probe einer geparkten Verbindung höchstens
+#: warten. ⚠️ Kurz, weil hinter ihr ein Mensch wartet: Ist die Leitung still weg
+#: (Netz, Router), wartete er sonst die volle ``ZEITGRENZE``. Scheitert sie, wird
+#: neu aufgebaut, mit der gewöhnlichen Frist.
+#:
+#: ⚠️ **Nur für das ``NOOP``, nie für einen echten Befehl.** Ein ``SELECT`` auf
+#: einen großen Ordner darf länger schweigen, ohne dass die Leitung tot ist;
+#: mit dieser Frist wurde sie weggeworfen, und warm war langsamer als kalt.
+#: Eine still gestorbene Leitung erkennt beim Parken der Kern
+#: (``_lebenszeichen_an``), der erste Befehl läuft mit der gewöhnlichen Frist.
 PROBE_FRIST = 5.0
+
+#: TCP-Keepalive einer geparkten Leitung: nach so vielen Sekunden Stille die
+#: erste Probe des Kerns, dann im Abstand ``KEEPALIVE_ABSTAND``, und nach
+#: ``KEEPALIVE_ANZAHL`` Proben ohne Antwort gilt sie als tot. Auf der Leitung
+#: ist das ``_etwas_angekommen`` (ein Fehler ist lesbar), ohne Umlauf beim Leihen.
+KEEPALIVE_NACH = 5
+KEEPALIVE_ABSTAND = 2
+KEEPALIVE_ANZAHL = 2
 
 #: Ab so langer Parkzeit geht vor einem Befehl, der nicht wiederholbar ist,
 #: ein ``NOOP`` als Probe hinaus.
@@ -678,6 +692,10 @@ WIEDERHOLBAR = frozenset(
 #: Was IMAPClient aus seinem Zwischenspeicher beantwortet (die Fähigkeiten
 #: kamen mit der Anmeldung): kein Befehl, also auch keine Probe.
 OHNE_LEITUNG = frozenset({"has_capability"})
+
+#: Befehle, die eine neue Verbindung nicht braucht: Sie hat nichts gewählt.
+#: Reißt die geparkte Leitung dabei, ist nach dem Neuaufbau alles getan.
+NACH_NEUAUFBAU_ERLEDIGT = frozenset({"unselect_folder"})
 
 
 def warm_sekunden() -> int:
@@ -768,8 +786,42 @@ def _leitung_heil_nach(fehler: BaseException) -> bool:
     Nur bei einer Absage des Servers (``NO``/``BAD``, ``imaplib.IMAP4.error``
     ohne ``abort``): Dann kam die Antwort vollständig. Alles andere (Abriss,
     Frist, Fehler beim Lesen) kann Reste in der Leitung lassen.
+
+    ⚠️ **``IMAP4.readonly`` erbt von ``abort`` und ist doch keiner.** imaplib
+    wirft es nach einem vollständigen ``SELECT`` auf einen Ordner, der nur
+    lesbar ist, oder vor dem Senden; die Leitung ist heil.
     """
+    if isinstance(fehler, imaplib.IMAP4.readonly):
+        return True
     return isinstance(fehler, imaplib.IMAP4.error) and not isinstance(fehler, imaplib.IMAP4.abort)
+
+
+def _lebenszeichen_an(klient) -> None:
+    """TCP-Keepalive für eine geparkte Leitung (``KEEPALIVE_NACH``).
+
+    Stirbt sie still (Router, NAT), merkt es der Kern während des Parkens, und
+    ``_etwas_angekommen`` sieht den Fehler vor dem ersten Befehl. Wo es die
+    Optionen nicht gibt, bleibt es beim Versuch.
+    """
+    try:
+        sock = klient.socket()
+    except Exception:  # noqa: BLE001
+        return
+    if not isinstance(sock, socket.socket):
+        return
+    for ebene, name, wert in (
+        (socket.SOL_SOCKET, "SO_KEEPALIVE", 1),
+        (socket.IPPROTO_TCP, "TCP_KEEPIDLE", KEEPALIVE_NACH),
+        (socket.IPPROTO_TCP, "TCP_KEEPINTVL", KEEPALIVE_ABSTAND),
+        (socket.IPPROTO_TCP, "TCP_KEEPCNT", KEEPALIVE_ANZAHL),
+    ):
+        option = getattr(socket, name, None)
+        if option is None:
+            continue
+        try:
+            sock.setsockopt(ebene, option, wert)
+        except OSError:
+            return
 
 
 def _ohne_offene_befehle(klient) -> bool:
@@ -788,10 +840,11 @@ class GelieheneVerbindung:
     Reicht jeden Befehl an den rohen Klienten durch. Was sie dabei ändert:
 
     * **Erster Befehl auf einer geparkten Verbindung:** Ist er wiederholbar
-      (``WIEDERHOLBAR``), ist er selbst die Probe, mit kurzer Frist; reißt die
-      Leitung, wird einmal neu aufgebaut und wiederholt. Sonst geht nach mehr
-      als ``PROBE_AB_SEKUNDEN`` Parkzeit ein ``NOOP`` voraus. Lag schon etwas
-      auf der Leitung (``BYE``), immer erst die Probe.
+      (``WIEDERHOLBAR``), ist er selbst die Probe, mit der gewöhnlichen
+      Frist; reißt die Leitung, wird einmal neu aufgebaut und wiederholt.
+      Sonst geht nach mehr als ``PROBE_AB_SEKUNDEN`` Parkzeit ein ``NOOP``
+      mit ``PROBE_FRIST`` voraus. Lag schon etwas auf der Leitung (``BYE``,
+      ein Fehler aus dem Keepalive), immer erst die Probe.
     * **Ein Abriss unterwegs** (alles außer einer Absage des Servers) merkt
       sich die Verbindung als kaputt; sie wird danach nicht geparkt.
     * ``logout()``: parkt, wenn der Block ohne Ausnahme endet, dieser Faden das
@@ -885,20 +938,21 @@ class GelieheneVerbindung:
 
         klient = self._leih_klient
         angekommen = _etwas_angekommen(klient)
-        if name in WIEDERHOLBAR and not angekommen:
-            alt = _frist_setzen(klient, PROBE_FRIST)
+        if (name in WIEDERHOLBAR or name in NACH_NEUAUFBAU_ERLEDIGT) and not angekommen:
+            # Selbst die Probe, mit der gewöhnlichen Frist (nicht ``PROBE_FRIST``).
             try:
                 return getattr(klient, name)(*args, **kwargs)
+            except imaplib.IMAP4.readonly:
+                raise
             except (imaplib.IMAP4.abort, OSError) as fehler:
                 self._leih_ersetzen(fehler)
+                if name in NACH_NEUAUFBAU_ERLEDIGT:
+                    return None
                 return self._leih_durch(name, args, kwargs)
             except BaseException as fehler:
                 if not _leitung_heil_nach(fehler):
                     self._leih_kaputt = True
                 raise
-            finally:
-                if self._leih_klient is klient and alt is not None:
-                    _frist_setzen(klient, alt)
         gelegen = abgleich.HALTER.uhr() - self._leih_seit
         if angekommen or gelegen > PROBE_AB_SEKUNDEN:
             alt = _frist_setzen(klient, PROBE_FRIST)
@@ -906,6 +960,8 @@ class GelieheneVerbindung:
                 klient.noop()
             except Exception as fehler:  # noqa: BLE001 - jede Absage heißt: diese Leitung ist hin
                 self._leih_ersetzen(fehler)
+                if name in NACH_NEUAUFBAU_ERLEDIGT:
+                    return None
             else:
                 if alt is not None:
                     _frist_setzen(klient, alt)
@@ -961,6 +1017,7 @@ class GelieheneVerbindung:
                 merker.remove(klient)
             except ValueError:
                 pass
+        _lebenszeichen_an(klient)
         halter.parken(
             self._leih_konto,
             abgleich.Geparkt(

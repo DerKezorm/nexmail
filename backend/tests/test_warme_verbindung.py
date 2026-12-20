@@ -129,6 +129,11 @@ class Leitung:
     def delete_folder(self, pfad):  # noqa: ARG002
         self._befehl("DELETE")
 
+    def nur_lesbar(self, pfad="INBOX", readonly=False):  # noqa: ARG002
+        """``SELECT`` schreibend auf einen Ordner, der nur lesbar ist: imaplib wirft ``readonly``."""
+        self._befehl("SELECT")
+        raise imaplib.IMAP4.readonly("INBOX is not writable")
+
     def nein(self):
         """Eine Absage des Servers: Die Antwort kam vollständig, die Leitung ist heil."""
         self._befehl("NEIN")
@@ -430,6 +435,36 @@ def test_eine_absage_des_servers_laesst_die_verbindung_heil(db, konto, warm, zae
     assert konto.id in abgleich.HALTER.geparkt()
 
 
+def test_nur_lesbar_ist_keine_tote_leitung(db, konto, warm, zaehler, mensch, uhr, monkeypatch):
+    handlung(db, konto)
+    uhr.weiter(10)
+    monkeypatch.setattr(Leitung, "select_folder", Leitung.nur_lesbar)
+    with abgleich.HALTER.schloss(konto.id):
+        klient = imapdienst.fuer_konto(db, konto)
+        try:
+            with pytest.raises(imaplib.IMAP4.readonly):
+                klient.select_folder("INBOX", readonly=False)
+        finally:
+            klient.logout()
+    assert len(zaehler.aufbauten) == 1
+    assert abgleich.HALTER.geparkt()[konto.id].klient is zaehler.aufbauten[0]
+
+
+def test_nur_lesbar_mitten_in_der_handlung_laesst_die_leitung_heil(db, konto, warm, zaehler, mensch, uhr, monkeypatch):
+    handlung(db, konto)
+    uhr.weiter(0.2)
+    with abgleich.HALTER.schloss(konto.id):
+        klient = imapdienst.fuer_konto(db, konto)
+        try:
+            klient.select_folder("Sent", readonly=True)
+            monkeypatch.setattr(Leitung, "select_folder", Leitung.nur_lesbar)
+            with pytest.raises(imaplib.IMAP4.readonly):
+                klient.select_folder("INBOX", readonly=False)
+        finally:
+            klient.logout()
+    assert abgleich.HALTER.geparkt()[konto.id].klient is zaehler.aufbauten[0]
+
+
 def test_geaenderte_zugangsdaten_nehmen_die_alte_nicht(db, konto, warm, zaehler, mensch, uhr):
     handlung(db, konto)
     # Am Speicher vorbei geändert: Das Merkmal fängt es beim nächsten Leihen.
@@ -650,6 +685,8 @@ class ImapDoppel:
         self.befehle: list[str] = []
         self.offen: list[socket.socket] = []
         self.schweigen_fuer: set[int] = set()
+        #: So lange überlegt der Server vor der Antwort auf ``SELECT`` (großer Ordner).
+        self.select_dauer = 0.0
         self.halt = threading.Event()
         threading.Thread(target=self._annehmen, daemon=True).start()
 
@@ -689,6 +726,7 @@ class ImapDoppel:
                     elif befehl == "LOGIN":
                         self.anmeldungen += 1
                     elif befehl == "SELECT":
+                        time.sleep(self.select_dauer)
                         senden("* 3 EXISTS")
                         senden("* OK [UIDVALIDITY 7] UIDs valid")
                         senden(f"{marke} OK [READ-WRITE] SELECT completed")
@@ -769,8 +807,11 @@ def test_echter_klient_nach_neustart_des_mailservers(db, konto, warm, doppel, me
     assert doppel.anmeldungen == 2
 
 
-def test_echter_klient_haengt_nicht_an_einer_stillen_leitung(db, konto, warm, doppel, mensch, uhr, monkeypatch):
-    monkeypatch.setattr(imapdienst, "PROBE_FRIST", 0.5)
+def test_echter_klient_ersetzt_eine_stille_leitung_nach_der_gewoehnlichen_frist(
+    db, konto, warm, doppel, mensch, uhr, monkeypatch
+):
+    """Der Server schweigt auf der alten Leitung: nach ``ZEITGRENZE`` still eine neue."""
+    monkeypatch.setattr(imapdienst, "ZEITGRENZE", 1)
     _echte_handlung(db, konto)
     doppel.schweigen()
     uhr.weiter(5)
@@ -778,6 +819,26 @@ def test_echter_klient_haengt_nicht_an_einer_stillen_leitung(db, konto, warm, do
     _echte_handlung(db, konto)
     assert time.monotonic() - beginn < 3.0
     assert doppel.anmeldungen == 2
+
+
+def test_echter_klient_ein_traeges_select_ist_keine_tote_leitung(db, konto, warm, doppel, mensch, uhr, monkeypatch):
+    """Die kurze Frist der Probe gilt nur für das ``NOOP``, nicht für den ersten echten Befehl."""
+    monkeypatch.setattr(imapdienst, "PROBE_FRIST", 0.2)
+    _echte_handlung(db, konto)
+    doppel.select_dauer = 0.6
+    uhr.weiter(5)
+    _echte_handlung(db, konto)
+    assert doppel.anmeldungen == 1
+    assert doppel.befehle.count("SELECT") == 2
+
+
+def test_echter_klient_geparkt_mit_keepalive(db, konto, warm, doppel, mensch, uhr):
+    """Stirbt die Leitung still beim Parken, merkt es der Kern, nicht erst der Mensch."""
+    _echte_handlung(db, konto)
+    sock = abgleich.HALTER.geparkt()[konto.id].klient.socket()
+    assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 1
+    if hasattr(socket, "TCP_KEEPIDLE"):
+        assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE) == imapdienst.KEEPALIVE_NACH
 
 
 def test_echter_klient_abmelden_durch_den_aufraeumer(db, konto, warm, doppel, mensch, uhr):
@@ -838,3 +899,33 @@ def test_den_gewaehlten_ordner_loeschen_waehlt_ihn_erst_ab(db, konto, warm, zaeh
         finally:
             klient.logout()
     assert [b for _, b in zaehler.befehle] == ["SELECT", "UNSELECT", "DELETE", "DELETE"]
+
+
+@pytest.mark.parametrize("wie", ["aufgelegt", "stumm"])
+def test_abwaehlen_auf_einer_toten_leitung_braucht_nach_dem_neuaufbau_nichts(
+    db, konto, warm, zaehler, mensch, uhr, wie
+):
+    """Die neue Verbindung hat nichts gewählt: kein ``UNSELECT`` auf ihr, das der Server mit BAD beantwortete.
+
+    Aufgelegt sieht die Hülle vorher auf der Leitung (dann das ``NOOP``), stumm erst am ``UNSELECT`` selbst.
+    """
+    with abgleich.HALTER.schloss(konto.id):
+        klient = imapdienst.fuer_konto(db, konto)
+        try:
+            klient.select_folder("Alt", readonly=False)
+        finally:
+            klient.logout()
+    if wie == "aufgelegt":
+        zaehler.aufbauten[0].auflegen()
+        uhr.weiter(5)
+    else:
+        zaehler.aufbauten[0].stumm_einmal = True
+        uhr.weiter(0.3)
+    with abgleich.HALTER.schloss(konto.id):
+        klient = imapdienst.fuer_konto(db, konto)
+        try:
+            klient.delete_folder("Alt")
+        finally:
+            klient.logout()
+    assert len(zaehler.aufbauten) == 2
+    assert [b for n, b in zaehler.befehle if n == 2] == ["DELETE"]
