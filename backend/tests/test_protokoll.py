@@ -171,6 +171,8 @@ def test_login_verliert_den_ganzen_wert(zeile):
         "a1 login anna@example.org correct",
         'a001 Login "anna b" "correct horse battery"',
         "7 login anna correct",
+        # Die Zahl als Marke gilt am Anfang jeder Zeile einer Meldung, nicht nur der ersten.
+        "IMAP conversation follows\n7 login anna correct",
         "C: A1 login anna correct",
     ],
 )
