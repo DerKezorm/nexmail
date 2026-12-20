@@ -923,6 +923,18 @@ the operator switches it on the About page, where *Check now* works either way.
 Members see their version and nothing of the check. `NEXMAIL_UPDATE_URL` points
 the question elsewhere.
 
+**And one goes out when you type a mail address.** To fill in the server
+settings of a mailbox, nexmail's server looks them up the way Thunderbird does,
+in this order and stopping at the first answer: `autoconfig.<domain>` and
+`<domain>/.well-known/autoconfig/`, both asked with the **whole mail address**
+(`?emailaddress=`), then Mozilla's directory at `autoconfig.thunderbird.net`
+with the domain alone. No password goes with it. It runs half a second after a
+complete address stands in the form for a new mailbox, and when you edit a
+mailbox only once you change its address; testing the connection and saving
+ask nothing more. Where nothing answers, a small built-in table (iCloud, Gmail,
+GMX, WEB.DE, mailbox.org) or your own entries fill the fields. There is no
+switch for the lookup.
+
 ## Development
 
 ```bash
