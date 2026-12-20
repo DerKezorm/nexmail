@@ -19,6 +19,8 @@ data-dev2/
 test-results/
 playwright-report/
 frontend/tests/.sitzung.json
+.pytest_cache/
+.ruff_cache/
 
 # Der lokale Entwicklungs-Aufsatz: baut aus dem Quelltext statt vom Abbild.
 docker-compose.override.yml
