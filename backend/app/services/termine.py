@@ -459,6 +459,11 @@ def anlegen(
     #: Angaben, die ihn zur Einladung machen.
     organisator: str = "",
     teilnehmer: str = "",
+    #: Die Kennung, die der Termin schon hat (aus einer Einladung). ⚠️ Sie muss
+    #: VOR dem Schreiben feststehen: Danach steht beim Server eine Datei mit
+    #: der erfundenen, und der naechste Abgleich haelt beide fuer verschiedene
+    #: Termine.
+    uid: str = "",
 ) -> Termin:
     kalender = _meiner(db, benutzer, kalender_id)
     _schreibbar(kalender)
@@ -478,7 +483,7 @@ def anlegen(
         # ⚠️ Die UID gehoert dem Termin, nicht der Zeile. Jeder andere Client
         # erkennt ihn daran wieder — auch nach einem Umzug in einen anderen
         # Kalender.
-        uid=f"{uuid.uuid4()}@nexmail",
+        uid=uid.strip()[:255] or f"{uuid.uuid4()}@nexmail",
         titel=titel.strip(),
         ort=ort.strip(),
         beschreibung=beschreibung,

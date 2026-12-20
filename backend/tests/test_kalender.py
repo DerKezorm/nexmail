@@ -481,3 +481,34 @@ def test_nach_dem_alarm_wird_weitergelesen():
     assert termin is not None
     assert termin.ort == "Halle 3"
     assert [t.adresse for t in termin.teilnehmer] == ["jan@example.com"]
+
+
+def test_zweimal_in_den_kalender_wirkt_wie_einmal(klient, ohne_netz):
+    """⚠️ Ein Doppelklick legte bis zum 20.12.2026 eine zweite Kopie an und
+    antwortete mit 500. Beim zweiten Mal: dieselbe Antwort, kein zweiter Termin,
+    und der Termin trägt von Anfang an die Kennung der Einladung."""
+    from conftest import einrichten
+    from app.db import SessionLocal
+    from app.models import Termin
+
+    einrichten(klient)
+    kalender = klient.post("/api/kalender", json={"name": "Privat"}).json()
+    kennung = _mail_mit_einladung(
+        klient,
+        _ics("UID:doppelt@example.org", "SUMMARY:Quartalsrunde",
+             "DTSTART:20260910T080000Z", "DTEND:20260910T093000Z",
+             "ORGANIZER;CN=Chefin:mailto:chefin@example.org"),
+    )
+    erst = klient.post(f"/api/termine/{kennung}/uebernehmen", json={"kalender_id": kalender["id"]})
+    zweit = klient.post(f"/api/termine/{kennung}/uebernehmen", json={"kalender_id": kalender["id"]})
+    dritt = klient.post(f"/api/termine/{kennung}/uebernehmen", json={})
+    # Auch nicht in einem zweiten Kalender: Die Karte sagt schon „im Kalender".
+    anderer = klient.post("/api/kalender", json={"name": "Arbeit"}).json()
+    viert = klient.post(f"/api/termine/{kennung}/uebernehmen", json={"kalender_id": anderer["id"]})
+
+    assert [erst.status_code, zweit.status_code, dritt.status_code, viert.status_code] == [200] * 4
+    assert erst.json() == zweit.json() == dritt.json() == viert.json()
+    assert zweit.json()["im_kalender"] is True
+    with SessionLocal() as db:
+        termine = db.query(Termin).all()
+    assert [t.uid for t in termine] == ["doppelt@example.org"]

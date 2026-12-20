@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from ..config import get_settings
 from ..db import einstellung_lesen
@@ -227,6 +228,14 @@ def _lokal_uebernehmen(db, person, termin: kalender.Termin, kalender_id: str) ->
     """
     from ..services import termine as kalenderdienst
 
+    # ⚠️ **Zweimal übernehmen wirkt wie einmal.** Ein Doppelklick oder ein
+    # zweiter Aufruf legte bis zum 20.12.2026 eine zweite Kopie an (mit
+    # erfundener Kennung, weil die echte erst nach dem Schreiben gesetzt
+    # wurde) und antwortete dann mit 500 an der Eindeutigkeit von
+    # Kalender, UID und Vorkommen. Liegt er schon in einem Kalender, bleibt es
+    # dabei; geprüft wird vor dem Schreiben, nicht durch das Schema.
+    if _liegt_im_kalender(db, person, termin.uid):
+        return
     if not kalender_id:
         # Der erste beschreibbare Kalender. ⚠️ Ein Abo kann nichts aufnehmen.
         offene = [k for k in kalenderdienst.liste(db, person) if not k.nur_lesen]
@@ -236,7 +245,7 @@ def _lokal_uebernehmen(db, person, termin: kalender.Termin, kalender_id: str) ->
             )
         kalender_id = offene[0].id
     try:
-        neu = kalenderdienst.anlegen(
+        kalenderdienst.anlegen(
             db, person, kalender_id,
             titel=termin.titel or "",
             beginn=_als_zeit(termin.beginn, termin.ganztaegig),
@@ -265,12 +274,19 @@ def _lokal_uebernehmen(db, person, termin: kalender.Termin, kalender_id: str) ->
                 if termin.teilnehmer
                 else ""
             ),
+            # ⚠️ Die UID der Einladung uebernehmen, nicht eine neue erfinden —
+            # und zwar beim Anlegen, nicht danach: Ein verbundener Kalender
+            # bekaeme sonst die erfundene geschrieben.
+            uid=termin.uid or "",
         )
-        # ⚠️ Die UID der Einladung uebernehmen, nicht eine neue erfinden.
-        neu.uid = termin.uid or neu.uid
-        db.commit()
     except kalenderdienst.TerminFehler as f:
         raise MeldungHttp.aus(f, status.HTTP_400_BAD_REQUEST) from f
+    except IntegrityError:
+        # Zwei Aufrufe zugleich: Der andere war schneller, und das ist dieselbe
+        # Wirkung.
+        db.rollback()
+        if not _liegt_im_kalender(db, person, termin.uid):
+            raise
 
 
 @router.post("/{nachricht_id}/uebernehmen", response_model=Einladung)
