@@ -166,3 +166,57 @@ def test_ein_programm_ueber_mcp_markiert_ueber_die_alte_kennung_nichts(mcp, db):
     db.expire_all()
     assert neu.id > alte_kennung
     assert db.get(Nachricht, neu.id).gelesen is False, antwort
+
+
+# --- Der Wächter: was SQLite wirklich anlegt -------------------------------------------------------------------------
+
+#: Tabellen mit ganzzahliger Kennung, die ohne ``AUTOINCREMENT`` bleiben dürfen, je mit Begründung. Ein Name mit
+#: ``*`` am Ende gilt als Anfang.
+OHNE_AUTOINCREMENT: dict[str, str] = {
+    "nachricht_fts_*": "Schattentabellen von FTS5: SQLite verwaltet sie selbst, ihre Nummern verlassen sie nie.",
+}
+
+
+def _ausgenommen(name: str) -> bool:
+    return any(
+        name.startswith(muster[:-1]) if muster.endswith("*") else name == muster for muster in OHNE_AUTOINCREMENT
+    )
+
+
+def _tabellen_mit_ganzzahliger_kennung() -> dict[str, str]:
+    from sqlalchemy import text
+
+    from app.db import engine
+
+    heraus: dict[str, str] = {}
+    with engine.connect() as verbindung:
+        for name, anlage in verbindung.execute(
+            text("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        ).all():
+            if anlage.upper().startswith("CREATE VIRTUAL TABLE"):
+                continue
+            schluessel = [z for z in verbindung.execute(text(f'PRAGMA table_info("{name}")')).all() if z[5]]
+            if len(schluessel) == 1 and schluessel[0][2].upper() == "INTEGER":
+                heraus[name] = anlage
+    return heraus
+
+
+def test_jede_tabelle_mit_ganzzahliger_kennung_vergibt_sie_nur_einmal():
+    """⚠️ **Geprüft an SQLite, nicht am Modell.** Auch eine Tabelle aus rohem SQL oder aus einem Baustein zählt."""
+    tabellen = _tabellen_mit_ganzzahliger_kennung()
+    assert "nachricht" in tabellen and "ordner" in tabellen
+    fehlend = sorted(
+        name for name, anlage in tabellen.items() if "AUTOINCREMENT" not in anlage.upper() and not _ausgenommen(name)
+    )
+    assert not fehlend, (
+        "Ohne AUTOINCREMENT vergibt SQLite die höchste Kennung nach dem Löschen wieder: " + ", ".join(fehlend)
+    )
+
+
+def test_jede_ausnahme_trifft_noch_eine_tabelle():
+    """Eine Ausnahme, die nichts mehr trifft, verdeckt beim nächsten Namen etwas, das niemand gemeint hat."""
+    tabellen = _tabellen_mit_ganzzahliger_kennung()
+    for muster in OHNE_AUTOINCREMENT:
+        assert any(
+            name.startswith(muster[:-1]) if muster.endswith("*") else name == muster for name in tabellen
+        ), muster
