@@ -22,7 +22,7 @@ import logging
 import threading
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, inspect, select
+from sqlalchemy import func, inspect
 from sqlalchemy.orm import Session
 
 from ..models import Konto, Nachricht, Ordner, utcnow
@@ -95,26 +95,10 @@ def _ziel_finden(db: Session, konto: Konto, rolle: str) -> Ordner:
 
 
 def _noch_da(db: Session, nachrichten: list[Nachricht]) -> list[Nachricht]:
-    """Was beim Warten auf das Schloss verschwand, fällt heraus (B-002).
-
-    ⚠️ **Unter dem Schloss rufen, vor dem ersten Befehl an den Server.** Der
-    Abgleich, der vor uns dran war, kann Zeilen entfernt haben, und nach einer
-    neuen ``UIDVALIDITY`` meint ihre alte UID beim Server eine andere Mail. Ein
-    ``MOVE`` oder ``EXPUNGE`` damit träfe die falsche. Ist keine mehr da, gibt
-    es die Auswahl nicht mehr (404).
-    """
-    # Die Kennung aus der Sitzung, nicht vom Attribut: Nach einem ``rollback``
-    # lüde ``n.id`` die Zeile neu und würfe, wenn sie fort ist.
-    kennungen = [inspect(n).identity[0] for n in nachrichten]
-    da: set[int] = set()
-    for i in range(0, len(kennungen), 500):
-        block = kennungen[i : i + 500]
-        da.update(db.scalars(select(Nachricht.id).where(Nachricht.id.in_(block))))
-    bleiben = [n for n, kennung in zip(nachrichten, kennungen) if kennung in da]
+    """``abgleich.noch_vorhanden``; ist keine mehr da, gibt es die Auswahl nicht mehr (404)."""
+    bleiben = abgleich.noch_vorhanden(db, nachrichten)
     if not bleiben:
-        raise abgleich.NachrichtWeg(kennungen[0])
-    if len(bleiben) < len(nachrichten):
-        logger.info("%s selected message(s) were gone after waiting.", len(nachrichten) - len(bleiben))
+        raise abgleich.NachrichtWeg(inspect(nachrichten[0]).identity[0])
     return bleiben
 
 

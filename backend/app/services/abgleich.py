@@ -30,7 +30,7 @@ import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.exc import InvalidRequestError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -123,6 +123,28 @@ def noch_da(db: Session, nachricht: Nachricht) -> bool:
     except InvalidRequestError:
         return False
     return True
+
+
+def noch_vorhanden(db: Session, nachrichten: list[Nachricht]) -> list[Nachricht]:
+    """Die Mails der Auswahl, deren Zeile es noch gibt. Eine Abfrage je 500.
+
+    ⚠️ **Unter dem Schloss rufen, vor dem ersten Befehl an den Server** (B-002).
+    Der Abgleich, der vor uns dran war, kann Zeilen entfernt haben, und nach
+    einer neuen ``UIDVALIDITY`` meint ihre alte UID beim Server eine andere
+    Mail. Ein ``MOVE``, ``STORE`` oder ``EXPUNGE`` damit träfe die falsche, und
+    das Festschreiben danach scheiterte an der fehlenden Zeile.
+    """
+    # Die Kennung aus der Sitzung, nicht vom Attribut: Nach einem ``rollback``
+    # lüde ``n.id`` die Zeile neu und würfe, wenn sie fort ist.
+    kennungen = [inspect(n).identity[0] for n in nachrichten]
+    da: set[int] = set()
+    for i in range(0, len(kennungen), 500):
+        block = kennungen[i : i + 500]
+        da.update(db.scalars(select(Nachricht.id).where(Nachricht.id.in_(block))))
+    bleiben = [n for n, kennung in zip(nachrichten, kennungen) if kennung in da]
+    if len(bleiben) < len(nachrichten):
+        logger.info("%s selected message(s) were gone after waiting.", len(nachrichten) - len(bleiben))
+    return bleiben
 
 
 class Verbindungshalter:

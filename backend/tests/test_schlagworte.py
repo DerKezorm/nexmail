@@ -848,3 +848,47 @@ def test_die_zahl_zaehlt_ohne_gross_und_klein(klient, db, welt):
     assert liste[0]["anzahl"] == 1
     # Und die Rückfrage beim Löschen kommt auf dieselbe Zahl.
     assert dienst.betroffene_zaehlen(db, nachricht.benutzer_id, "Wichtig") == 1
+
+
+# --- B-002: Die Zeile verschwindet, während auf das Schloss gewartet wird --- #
+
+
+def test_eine_mail_die_beim_warten_verschwand_haelt_die_anderen_nicht_auf(
+    klient, db, welt, monkeypatch
+):
+    """Kein 502 „abgelehnt", und die übrige Auswahl ist auch lokal nachgezogen."""
+    from sqlalchemy import delete
+
+    from app.db import SessionLocal
+
+    server, _, _ = welt
+    _definition_anlegen(klient)
+    erste, dritte = _mail(db, "Erste"), _mail(db, "Dritte")
+    echt = abgleich.HALTER.schloss
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            with SessionLocal() as andere:
+                andere.execute(delete(Nachricht).where(Nachricht.id == dritte.id))
+                andere.commit()
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+
+    antwort = klient.post(
+        "/api/nachrichten/schlagworte/Wichtig", json={"ids": [erste.id, dritte.id]}
+    )
+
+    assert antwort.status_code == 200, antwort.text
+    assert antwort.json()["beruehrt"] == 1
+    assert [z for z in server.protokoll if z.startswith("STORE +")] == [
+        f"STORE +['Wichtig'] [{erste.uid}]"
+    ]
+    db.expire_all()
+    assert json.loads(_mail(db, "Erste").schlagworte) == ["Wichtig"]

@@ -486,6 +486,10 @@ def zuweisen(
             klient = imapdienst.fuer_konto(db, konto)
             try:
                 for _ordner_id, zeilen in je_ordner.items():
+                    # ⚠️ Was beim Warten auf das Schloss verschwand, bleibt draußen (B-002).
+                    zeilen = abgleich.noch_vorhanden(db, zeilen)
+                    if not zeilen:
+                        continue
                     pfad = zeilen[0].ordner.pfad
                     zustand = klient.select_folder(pfad, readonly=False)
                     _uidvaliditaet_pruefen(zustand, zeilen[0].ordner)
