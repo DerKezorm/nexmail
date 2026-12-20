@@ -408,10 +408,11 @@ The full compose file with every option and the reasoning behind each one is
 The first start after this update rebuilds the database once, so that a new
 message, folder or contact never gets the id of a deleted one. Every row,
 index and the search index stay as they are. How long it takes depends on the
-size: about 5 seconds for 50,000 messages, about a minute for 500,000 on a
-fast disk. It needs free space of about two and a half times the database
-next to it, and the file stays about the size of the message table larger,
-space nexmail reuses for new mail. An automatic backup is taken first; taking
+size and the disk: about 5 seconds for 50,000 messages, about a minute for
+500,000 on a fast disk and about eight minutes on one that writes 20 MB/s. It
+needs free space of about three times the database next to it for the backup,
+the copy and SQLite's journal; afterwards the file stays about the size of the
+message table larger, space nexmail reuses for new mail. An automatic backup is taken first; taking
 a restore point of your own before the update is still a good idea.
 
 With too little free space, or when the rebuild would take longer than five
