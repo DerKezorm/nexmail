@@ -616,3 +616,58 @@ def test_ohne_gegenstelle_gibt_es_keine_fremde_fassung(klient, welt):
 
     assert antwort.status_code == 200
     assert antwort.json()["vorhanden"] is False
+
+
+# --- Die Zone einer neuen Reihe ------------------------------------------- #
+#
+# ⚠️ Mit leerer Zeitzone (ab Werk) rechnete der Server bis zum 20.12.2026 jede
+# Reihe in UTC: „jeden Montag um 9" in Berlin stand nach dem 25.10. um 8.
+
+
+def _montage_um(klient, welt, **wunsch) -> list[str]:
+    from zoneinfo import ZoneInfo
+
+    berlin = ZoneInfo("Europe/Berlin")
+    neu = klient.post("/api/kalender/termine", json={
+        "kalender_id": welt["id"], "titel": "Jour fixe",
+        "beginn": datetime(2026, 10, 5, 9, tzinfo=berlin).isoformat(),
+        "rrule": "FREQ=WEEKLY;BYDAY=MO;COUNT=6", **wunsch,
+    })
+    assert neu.status_code == 201, neu.text
+    zeilen = klient.get("/api/kalender/termine", params={
+        "von": "2026-10-01T00:00:00+00:00", "bis": "2026-11-30T00:00:00+00:00",
+    }).json()
+    return [datetime.fromisoformat(z["beginn"]).astimezone(berlin).strftime("%H:%M") for z in zeilen]
+
+
+@pytest.mark.parametrize("rechner", ["UTC", "America/New_York"])
+def test_eine_reihe_bleibt_ueber_die_zeitumstellung_in_der_zone_der_oberflaeche(
+    klient, welt, monkeypatch, rechner
+):
+    """Gegenprobe unabhängig von der Zone des Rechners."""
+    monkeypatch.setenv("TZ", rechner)
+    assert _montage_um(klient, welt, zeitzone="Europe/Berlin") == ["09:00"] * 6
+
+
+def test_ohne_mitgeschickte_zone_gilt_die_eingestellte(klient, welt, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    assert klient.put("/api/einstellungen", json={"zeitzone": "Europe/Berlin"}).status_code == 200
+    assert _montage_um(klient, welt) == ["09:00"] * 6
+
+
+def test_ohne_jede_angabe_gilt_die_zone_des_rechners(klient, welt, monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    assert _montage_um(klient, welt, zeitzone="Mars/Olympus") == ["09:00"] * 6
+
+
+def test_erst_ganz_zuletzt_utc(klient, welt, monkeypatch, db):
+    """Ohne Zone von Oberfläche, Einstellung und Rechner: UTC, aber als Name
+    gespeichert, nicht leer."""
+    from app.models import Termin
+    from app.services import zeit
+
+    monkeypatch.setenv("TZ", "UTC")
+    monkeypatch.setattr(zeit, "rechnerzone", lambda: "")
+    zeiten = _montage_um(klient, welt)
+    assert zeiten[0] == "09:00" and zeiten[-1] == "08:00"
+    assert db.query(Termin).one().zeitzone == "UTC"

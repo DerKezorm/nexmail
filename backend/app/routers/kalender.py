@@ -266,6 +266,10 @@ class TerminWunsch(BaseModel):
     #: Postfach; die Adresse wird gegen die Postfaecher geprueft, nicht
     #: uebernommen.
     absender: str = Field(default="", max_length=320)
+    #: Die Zone, in der die Oberflaeche die Zeit zeigt (eingestellt, sonst die
+    #: des Browsers). Leer oder unbekannt: die eingestellte, sonst die des
+    #: Rechners. ⚠️ Eine Reihe wird in dieser Zone gerechnet.
+    zeitzone: str = Field(default="", max_length=64)
 
 
 class TerminAenderung(BaseModel):
@@ -439,6 +443,7 @@ def termin_anlegen(
             erinnerung=wunsch.erinnerung,
             teilnehmer=_leute_json(wunsch.teilnehmer),
             organisator=_absender_json(db, person, wunsch.absender),
+            zeitzone=wunsch.zeitzone.strip(),
         )
     except dienst.TerminFehler as f:
         raise _fehler(f) from f

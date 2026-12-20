@@ -16,6 +16,8 @@ Uhrzeit um zwei Stunden danebenliegt.
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
 from datetime import timezone, tzinfo
 from zoneinfo import ZoneInfo
 
@@ -78,3 +80,46 @@ def zonenname_der_anwendung(db) -> str:
     from ..routers.einstellungen import SCHLUESSEL_ZEITZONE
 
     return einstellung_lesen(db, SCHLUESSEL_ZEITZONE) or get_settings().zeitzone
+
+
+def zone_bekannt(name: str) -> bool:
+    """Ob diese Zeitzonendatenbank den Namen kennt — ohne Warnung."""
+    if not name or len(name) > 64:
+        return False
+    try:
+        ZoneInfo(name)
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def rechnerzone() -> str:
+    """Der **Name** der Zone des Rechners (``TZ`` oder ``/etc/localtime``),
+    sonst leer. Ein Container ohne beides laeuft in UTC und sagt es nicht."""
+    name = (os.environ.get("TZ") or "").lstrip(":").strip()
+    if zone_bekannt(name):
+        return name
+    try:
+        ziel = str(Path("/etc/localtime").resolve())
+    except OSError:
+        return ""
+    if "zoneinfo/" in ziel:
+        name = ziel.split("zoneinfo/", 1)[1]
+        if zone_bekannt(name):
+            return name
+    return ""
+
+
+def zone_fuer_neuen_termin(db, gewuenscht: str = "") -> str:
+    """In welcher Zone ein neuer Termin gerechnet wird.
+
+    ⚠️ **Nie leer.** Ein leerer Name hiess bis zum 20.12.2026 UTC (``zone("")``),
+    und weil die Zeitzone ab Werk leer ist, rutschte jede Reihe, die jemand in
+    Berlin um 9 Uhr anlegte, nach der Zeitumstellung auf 8 Uhr. Die Reihenfolge
+    folgt dem, was die Oberflaeche zeigt: die Zone, die sie mitschickt (die
+    eingestellte, sonst die des Browsers), dann die eingestellte, dann die des
+    Rechners, erst zuletzt UTC.
+    """
+    if zone_bekannt(gewuenscht):
+        return gewuenscht
+    return zonenname_der_anwendung(db) or rechnerzone() or "UTC"

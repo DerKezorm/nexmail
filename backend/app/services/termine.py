@@ -470,7 +470,7 @@ def anlegen(
     if not titel.strip():
         raise TerminFehler("termin_ohne_titel")
 
-    zeitzone_wirklich = zeitzone or zeitdienst.zonenname_der_anwendung(db)
+    zeitzone_wirklich = zeitdienst.zone_fuer_neuen_termin(db, zeitzone)
     ende = ende or (beginn + timedelta(days=1) if ganztaegig else beginn + VORGABE_DAUER)
     if ganztaegig:
         beginn, ende = ganztags_gerade_ruecken(beginn, ende)

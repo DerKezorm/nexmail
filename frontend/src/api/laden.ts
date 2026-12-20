@@ -10,6 +10,7 @@ import i18next from 'i18next'
 import { api, ApiFehler } from './client'
 import { WIEDERVORLAGE_PFAD } from '../lib/ordnername'
 import type { Flagstand, Flagwunsch } from '../lib/flags'
+import { zeitzone } from '../lib/format'
 import type { Wiederholung } from '../components/Wiederholungsfeld'
 import type { KontoZeile, OrdnerZeile } from './client'
 import type {
@@ -1520,6 +1521,10 @@ export async function terminAnlegen(wunsch: Terminwunsch): Promise<TerminZeile> 
       erinnerung: wunsch.erinnerung ?? -1,
       teilnehmer: wunsch.teilnehmer ?? [],
       absender: wunsch.absender ?? '',
+      /* ⚠️ Die Zone, in der hier die Zeit steht. Ohne sie rechnete der Server
+         eine Reihe bei leerer Einstellung in UTC, und „jeden Montag um 9“
+         stand nach der Zeitumstellung um 8. */
+      zeitzone: zeitzone() || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
     }),
   )
 }
