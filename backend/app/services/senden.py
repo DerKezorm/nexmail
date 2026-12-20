@@ -242,7 +242,10 @@ def mit_versanddatum(roh: bytes) -> bytes:
 
 
 #: ``To:`` und ``Cc:`` samt Folgezeilen und Zeilenende, am Anfang einer Zeile.
-_SICHTBARE_EMPFAENGER = re.compile(rb"(?im)^(?:To|Cc):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*\r?\n")
+#: Die letzte Kopfzeile darf ohne Zeilenende dastehen (Nachricht ohne Rumpf).
+_SICHTBARE_EMPFAENGER = re.compile(
+    rb"(?im)^(?:To|Cc):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*(?:\r?\n|\Z)"
+)
 
 
 def _nur_an_die_abgelehnten(roh: bytes, abgelehnt: list[str]) -> bytes:
@@ -254,8 +257,11 @@ def _nur_an_die_abgelehnten(roh: bytes, abgelehnt: list[str]) -> bytes:
     kommt über ``_mit_blindkopie`` dorthin zurück. Ersetzt werden nur diese
     beiden Kopfzeilen, der Rest der Bytes bleibt, wie er war.
     """
-    trenner = re.search(rb"\r?\n\r?\n", roh)
-    kopf_ende = trenner.start() + 1 if trenner else len(roh)
+    # ⚠️ Der Kopf endet hinter dem Zeilenende seiner letzten Zeile, auch bei
+    # CRLF: Sonst bliebe ein ``To`` in der letzten Kopfzeile stehen, und die
+    # übrigen bekämen die Mail doch ein zweites Mal.
+    trenner = re.search(rb"(\r?\n)\r?\n", roh)
+    kopf_ende = trenner.end(1) if trenner else len(roh)
     kopf, rest = roh[:kopf_ende], roh[kopf_ende:]
     gelesen = message_from_bytes(kopf + b"\r\n")
     weg = {a.lower() for a in abgelehnt}
@@ -270,7 +276,10 @@ def _nur_an_die_abgelehnten(roh: bytes, abgelehnt: list[str]) -> bytes:
             neu += f"{feld}: {', '.join(adressen)}\r\n".encode("utf-8")
     if not neu.startswith(b"To:"):
         neu = b"To: \r\n" + neu
-    return neu + _SICHTBARE_EMPFAENGER.sub(b"", kopf) + rest
+    uebrig = _SICHTBARE_EMPFAENGER.sub(b"", kopf)
+    if uebrig and not uebrig.endswith(b"\n"):
+        uebrig += b"\r\n"
+    return neu + uebrig + rest
 
 
 

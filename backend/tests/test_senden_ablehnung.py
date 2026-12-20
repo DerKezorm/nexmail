@@ -435,6 +435,30 @@ def test_der_abbruch_legt_den_entwurf_nur_an_die_abgelehnten_ab(klient, db, mx, 
     assert not senden._datei(ergebnis["id"]).exists()
 
 
+@pytest.mark.parametrize(
+    "roh",
+    [
+        b"From: a@example.com\nTo: x@example.com, y@example.com\nCc: z@example.com\nSubject: s\n\nText\n",
+        b"From: a@example.com\r\nTo: x@example.com, y@example.com\r\nSubject: s\r\n\r\nText\r\n",
+        b"From: a@example.com\r\nSubject: s\r\nTo: x@example.com, y@example.com\r\n\r\nText\r\n",
+        b"From: a@example.com\nSubject: s\nCc: x@example.com, y@example.com\n\nText\n",
+        b"From: a@example.com\r\nSubject: s\r\nTo: x@example.com,\r\n y@example.com\r\n\r\nText\r\n",
+        b"From: a@example.com\r\nSubject: s\r\nTo: x@example.com, y@example.com",
+    ],
+    ids=["lf", "crlf", "crlf-an-zuletzt", "lf-kopie-zuletzt", "crlf-gefaltet-zuletzt", "ohne-rumpf"],
+)
+def test_der_entwurf_an_die_abgelehnten_kennt_jedes_zeilenende(roh):
+    """Auch mit CRLF und mit den Empfängern in der letzten Kopfzeile bleibt
+    keiner der übrigen stehen, und Betreff und Text bleiben, was sie waren."""
+    entwurf = message_from_bytes(senden._nur_an_die_abgelehnten(roh, ["y@example.com"]))
+
+    sichtbar = (entwurf.get_all("To") or []) + (entwurf.get_all("Cc") or [])
+    assert [a.strip() for a in sichtbar if a.strip()] == ["y@example.com"]
+    assert entwurf["Subject"] == "s"
+    assert entwurf["From"] == "a@example.com"
+    assert entwurf.get_payload().strip() == ("" if roh.endswith(b"y@example.com") else "Text")
+
+
 def test_ohne_ablehnung_bleibt_nichts_im_ausgang(klient, db, mx, ablage):
     """Kontrollfall: Mehrere Empfänger, keiner abgelehnt."""
     konto, server = ablage
