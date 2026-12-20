@@ -28,7 +28,8 @@ Umbau neu, darf ein zweiter Versuch folgen; nach ``VERSUCHE`` unfertigen startet
 
 ⚠️ **Nie die Platte volllaufen lassen, nie das Startfenster sprengen.** Vorher wird gemessen: freier Platz gegen
 Sicherung plus Kopie plus Journal, geschaetzte Dauer gegen ``BUDGET_SEKUNDEN`` (die Haelfte des Anlaufs im
-``Dockerfile``). Reicht eins davon nicht, startet nexmail normal und sagt, was zu tun ist.
+``Dockerfile``). Kleine Tabellen werden immer umgebaut, grosse, soweit sie hineinpassen; was liegen bleibt, nennt
+das Protokoll mit Grund, und nexmail startet normal. Der Ablauf steht in ``nachruesten``.
 """
 
 from __future__ import annotations

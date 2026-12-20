@@ -104,10 +104,12 @@ services:
       NEXMAIL_TAKT_SEKUNDEN: ${NEXMAIL_TAKT_SEKUNDEN:-120}
 
       # One-time rebuild of the tables so that no id is ever given out twice.
-      # The first start after an update does it by itself; it leaves it out and
-      # says so in the log when it failed, did not finish twice or would take
-      # longer than a start should. Set true for one start to rebuild anyway
-      # (never with too little disk space), then remove it again.
+      # The first start after an update does it by itself, taking at most five
+      # minutes: small tables always, large ones as far as they fit. It leaves
+      # a table out and says so in the log when it would take longer, failed,
+      # did not finish twice, or its backup failed twice. Set true for one
+      # start to rebuild everything anyway (never with too little disk space
+      # and never without a backup), then remove it again.
       NEXMAIL_KENNUNGEN_UMBAUEN: ${NEXMAIL_KENNUNGEN_UMBAUEN:-}
 
       # Display time zone, e.g. Europe/Berlin.

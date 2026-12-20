@@ -74,13 +74,16 @@ EXPOSE 8000
 # Anmeldung - er soll ja gerade dann antworten, wenn etwas nicht stimmt.
 #
 # ⚠️ **Zehn Minuten Anlauf, alle fuenf Sekunden gefragt** (20.12.2026). Ein
-# Update kann beim ersten Start Tabellen umbauen (``db._kennungen_nachruesten``),
-# und solange antwortet nexmail nicht. Gemessen: 1,6 s fuer 52.000 Mails mit
-# 70 MB auf SSD; mit vorgeladenen Texten und auf einer drehenden Platte koennen
-# es Minuten werden. Mit 20 s Anlauf hiesse das „unhealthy", und wer dann neu
-# startet (oder ein Werkzeug, das das von selbst tut), bricht den Umbau ab, der
-# beim naechsten Start von vorn beginnt. Ein gesunder Start ist trotzdem nach
-# fuenf Sekunden „healthy": Der erste erfolgreiche Ruf beendet den Anlauf.
+# Update kann beim ersten Start Tabellen umbauen (``umbau.nachruesten``), und
+# solange antwortet nexmail nicht. Von selbst nimmt sich der Umbau hoechstens
+# fuenf Minuten (``umbau.BUDGET_SEKUNDEN``); gemessen 1,5 s fuer 52.000 Mails,
+# eine Minute fuer 500.000 auf SSD, acht bei 20 MB/s. Mit 20 s Anlauf hiesse
+# das „unhealthy", und wer dann neu startet (oder ein Werkzeug, das das von
+# selbst tut), bricht den Umbau ab. Ein gesunder Start ist trotzdem nach fuenf
+# Sekunden „healthy": Der erste erfolgreiche Ruf beendet den Anlauf.
+# ⚠️ ``--start-interval`` wirkt erst ab Docker 25; aeltere fragen auch im Anlauf
+# alle 30 s. Und ein Container, der gar nicht hochkommt, gilt erst nach den zehn
+# Minuten Anlauf als „unhealthy“.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10m --start-interval=5s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${NEXMAIL_PORT:-8000}/api/health" || exit 1
 

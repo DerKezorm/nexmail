@@ -407,22 +407,25 @@ The full compose file with every option and the reasoning behind each one is
 
 The first start after this update rebuilds the database once, so that a new
 message, folder or contact never gets the id of a deleted one. Every row,
-index and the search index stay as they are. How long it takes depends on the
-size and the disk: about 5 seconds for 50,000 messages, about a minute for
-500,000 on a fast disk and about eight minutes on one that writes 20 MB/s. It
-needs free space of about three times the database next to it for the backup,
-the copy and SQLite's journal; afterwards the file stays about the size of the
-message table larger, space nexmail reuses for new mail. An automatic backup is taken first; taking
-a restore point of your own before the update is still a good idea.
+index and the search index stay as they are. An automatic backup is taken
+first, and nothing is rebuilt without it; a restore point of your own before
+the update is still a good idea. How long it takes depends on the size and the
+disk: about 5 seconds for 50,000 messages, about a minute for 500,000 on a fast
+disk and about eight minutes on one that writes 20 MB/s. It needs free space of
+about three times the database for the backup, the copy and SQLite's journal;
+afterwards the file stays about the size of the message table larger, space
+nexmail reuses for new mail.
 
-With too little free space, or when the rebuild would take longer than five
-minutes, nexmail starts as before and says so in its log with the numbers.
-To rebuild then, set `NEXMAIL_KENNUNGEN_UMBAUEN=true` for one start, give that
-start the time (past ten minutes Docker shows it as unhealthy until it is
-done, so pause anything that restarts unhealthy containers), and remove the
-variable again. If a rebuild is interrupted twice or fails, nexmail starts
-with the old tables and leaves the rebuild to the variable or the next
-version.
+A start gives the rebuild at most five minutes. The small tables are always
+rebuilt; a large one that would not fit, such as the messages of a big
+mailbox on a slow disk, waits, and so does everything that would not fit in the
+free space. nexmail starts normally and names each table left out in its log,
+once per start, without timing it again. To rebuild it, set
+`NEXMAIL_KENNUNGEN_UMBAUEN=true` for one start, give that start the time (past
+ten minutes Docker shows it as unhealthy until it is done, so pause anything
+that restarts unhealthy containers), and remove the variable again. The same
+goes for a table whose rebuild failed or was interrupted twice: nexmail never
+fails to start over it and leaves it to the variable or the next version.
 
 ### Your mailbox credentials
 
