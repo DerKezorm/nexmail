@@ -391,10 +391,15 @@ def _gelesen_setzen(db: Any, nachrichten: list[Nachricht], gelesen: bool) -> int
     je_ordner: dict[int, list[Nachricht]] = {}
     for n in zu_tun:
         je_ordner.setdefault(n.ordner_id, []).append(n)
+    geaendert = 0
     for liste in je_ordner.values():
         ordner = liste[0].ordner
         konto = db.get(Konto, liste[0].konto_id)
         with abgleich.HALTER.schloss(konto.id):
+            # Was beim Warten auf das Schloss verschwand, bleibt draussen (B-002).
+            liste = abgleich.noch_vorhanden(db, liste)
+            if not liste:
+                continue
             klient = imapdienst.fuer_konto(db, konto)
             try:
                 klient.select_folder(ordner.pfad, readonly=False)
@@ -415,7 +420,8 @@ def _gelesen_setzen(db: Any, nachrichten: list[Nachricht], gelesen: bool) -> int
             db.query(Nachricht).filter(Nachricht.ordner_id == ordner.id, Nachricht.gelesen.is_(False)).count()
         )
         db.commit()
-    return len(zu_tun)
+        geaendert += len(liste)
+    return geaendert
 
 
 def mark_read(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:

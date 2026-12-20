@@ -461,6 +461,46 @@ def test_gelesen_markieren_aendert_lokal_nichts_wenn_der_server_nein_sagt(app, m
         assert db.get(Nachricht, zweite).gelesen is False
 
 
+def test_gelesen_markieren_uebergeht_eine_mail_die_beim_warten_verschwand(app, monkeypatch):
+    """B-002: Der Abgleich vor uns hat sie entfernt; die andere wird trotzdem gelesen, am Server nur sie."""
+    from sqlalchemy import delete
+
+    from app.services import abgleich
+    from app.services import imap as imapdienst
+
+    protokoll: list = []
+    monkeypatch.setattr(imapdienst, "fuer_konto", lambda db, konto: _Klient(protokoll))
+    zweite = _zweite_mail(app)
+    with SessionLocal() as db:
+        db.get(Nachricht, app.mail["owner"]).gelesen = False
+        db.commit()
+        uid = db.get(Nachricht, app.mail["owner"]).uid
+    echt = abgleich.HALTER.schloss
+
+    class Schloss:
+        def __init__(self, konto_id):
+            self._echt = echt(konto_id)
+
+        def __enter__(self):
+            with SessionLocal() as andere:
+                andere.execute(delete(Nachricht).where(Nachricht.id == zweite))
+                andere.commit()
+            return self._echt.__enter__()
+
+        def __exit__(self, *a):
+            return self._echt.__exit__(*a)
+
+    monkeypatch.setattr(abgleich.HALTER, "schloss", Schloss)
+
+    antwort = call(app, _schluessel(app, "write"), "mark_read", {"message_ids": [app.mail["owner"], zweite]})
+
+    assert not antwort.get("isError"), antwort
+    assert antwort["structuredContent"]["changed"] == 1
+    assert [e[1] for e in protokoll if e[0] == "setzen"] == [[uid]]
+    with SessionLocal() as db:
+        assert db.get(Nachricht, app.mail["owner"]).gelesen is True
+
+
 def test_papierkorb_geht_ueber_den_dienst_der_oberflaeche_und_auf_wunsch_erst_gelesen(app, monkeypatch):
     from app.services import handeln
     from app.services import imap as imapdienst
