@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import Ausgang, Konto, neue_id, utcnow
 from . import abgleich, aliase as aliasdienst, imap as imapdienst, konten as kontendienst
+from .mime import LESEREGEL
 from .verfassen import Entwurf, bauen
 from email.utils import formatdate
 from ..meldung import Meldung
@@ -511,7 +512,10 @@ def _umschlagabsender(konto: Konto, roh: bytes) -> str:
     Fehler, denn eine eingereihte Mail darf nicht steckenbleiben.
     """
     try:
-        kopf = message_from_bytes(roh)["From"] or ""
+        # ⚠️ Mit der Leseregel: ``compat32`` gibt bei rohen 8-Bit-Bytes ein
+        # ``Header`` mit Ersatzzeichen zurück, und ein Alias mit Umlaut passte
+        # bis zum 20.12.2026 nie (Rückfall auf die Hauptadresse).
+        kopf = message_from_bytes(roh, policy=LESEREGEL)["From"] or ""
         adresse = parseaddr(str(kopf))[1].strip().lower()
     except Exception:  # noqa: BLE001
         return konto.adresse
@@ -679,7 +683,9 @@ def _mit_blindkopie(roh: bytes, empfaenger: list[str]) -> bytes:
     stillschweigend Empfaenger. Wer in der Empfaengerliste steht, aber in
     keiner Kopfzeile, war Blindkopie.
     """
-    nachricht = message_from_bytes(roh)
+    # ⚠️ Mit der Leseregel, sonst galt ein sichtbarer Empfänger mit rohem
+    # UTF-8 im Kopf als Blindkopie (``Header`` statt Text, bis 20.12.2026).
+    nachricht = message_from_bytes(roh, policy=LESEREGEL)
     sichtbar = {
         adresse.lower()
         for _, adresse in getaddresses(

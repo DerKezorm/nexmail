@@ -201,3 +201,18 @@ def test_eine_mail_ohne_absenderkopf_bleibt_bei_der_hauptadresse():
 
     konto = _konto()
     assert senden._umschlagabsender(konto, b"To: x@y.example\r\n\r\nText") == "anna@example.com"
+
+
+def test_ein_umschlag_mit_rohen_achtbit_bytes_im_kopf_traegt_den_alias():
+    """⚠️ **Rohes UTF-8 im ``From`` (RFC 6532) kam als ``Header`` heraus.**
+
+    ``compat32`` gibt bei 8-Bit-Bytes kein ``str`` zurück; aus der Adresse
+    wurden Ersatzzeichen, der Alias passte nicht mehr, und der Umschlag fiel
+    still auf die Hauptadresse zurück (20.12.2026). Gelesen wird deshalb mit
+    ``mime.LESEREGEL``, wie jede fremde Mail.
+    """
+    from app.services import senden
+
+    konto = _konto()
+    aliase.schreiben(konto, [Alias("zoë@example.com", "Zoë")])
+    assert senden._umschlagabsender(konto, _mail("Zoë <zoë@example.com>")) == "zoë@example.com"

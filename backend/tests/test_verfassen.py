@@ -943,3 +943,18 @@ def test_die_groesse_eines_bildes_im_text_geht_mit_hinaus():
     mail = message_from_bytes(roh)
     html = next(t.get_payload(decode=True).decode() for t in mail.walk() if t.get_content_type() == "text/html")
     assert 'width="320"' in html and 'height="240"' in html and 'src="cid:bild1"' in html
+
+
+def test_blindkopie_kennt_sichtbare_empfaenger_mit_rohen_achtbit_bytes():
+    """⚠️ **Rohes UTF-8 in ``To``/``Cc`` kam als ``Header`` heraus.**
+
+    ``compat32`` macht aus 8-Bit-Bytes ein ``Header``-Objekt, dessen Text
+    Ersatzzeichen trägt. Ein sichtbarer Empfänger galt dann als Blindkopie und
+    stand beim Abbrechen zusätzlich als ``Bcc`` im Entwurf (20.12.2026).
+    """
+    roh = (
+        "From: Anna <anna@example.org>\r\nTo: Zoë <zoë@example.org>\r\n"
+        "Cc: Jörg <jörg@example.org>\r\nSubject: x\r\n\r\nText\r\n"
+    ).encode()
+
+    assert senden._mit_blindkopie(roh, ["zoë@example.org", "jörg@example.org"]) == roh
