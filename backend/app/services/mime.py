@@ -229,6 +229,12 @@ def _dateiname(teil: Message, nummer: str) -> str:
     name = teil.get_filename()
     if name:
         return kopf_lesen(name)
+    # ⚠️ **Der Kalenderteil einer Einladung hat meist keinen Namen**, auch
+    # nexmails eigener nicht (``text/calendar`` neben dem Text). Bis zum
+    # 20.12.2026 hiess er „Anhang-2.calendar", eine Endung, die kein
+    # Programm oeffnet. Outlook und Google nennen ihn ``invite.ics``.
+    if teil.get_content_type() == "text/calendar":
+        return "invite.ics"
     endung = {"text/plain": ".txt", "text/html": ".html"}.get(teil.get_content_type(), "")
     unterart = teil.get_content_subtype() or "dat"
     return f"Anhang-{nummer}{endung or '.' + unterart}"

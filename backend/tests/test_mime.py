@@ -306,3 +306,20 @@ def test_ein_benannter_textanhang_bleibt_anhang():
     z = mime.zerlegen(_wie_linkedin(mit_anhang=True))
     assert "Ein echter Anhang" not in z.text
     assert [a.dateiname for a in z.anhaenge] == ["notiz.txt"]
+
+
+def test_der_kalenderteil_einer_einladung_heisst_invite_ics():
+    """Ohne Dateinamen hiess er „Anhang-2.calendar"; das öffnet kein Programm."""
+    from app.services import verfassen
+
+    roh = verfassen.bauen(
+        verfassen.Entwurf(
+            von_name="Bernd", von_adresse="bernd@example.org", an=["carla@example.net"],
+            betreff="Invitation: Probe", text="Probe\n",
+            kalender="BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:p@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            kalender_methode="REQUEST",
+        )
+    )
+    zerlegt = mime.zerlegen(roh[0])
+    (kalender,) = [a for a in zerlegt.anhaenge if a.mime == "text/calendar"]
+    assert kalender.dateiname == "invite.ics"
