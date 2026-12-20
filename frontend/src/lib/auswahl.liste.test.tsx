@@ -172,6 +172,18 @@ describe("Strg-Klick in der Liste (Issue #36)", () => {
     expect(siehtGewaehltAus()).toEqual(["b", "c", "d"]);
   });
 
+  it("Umschalt nach Strg-Klicks zählt ab dem letzten Klick, wie Outlook (20.12.2026)", () => {
+    klick("a");
+    klick("c", { ctrlKey: true });
+    klick("b", { shiftKey: true });
+    // Ab a wären es a, b; ab dem letzten Klick (c) sind es b, c.
+    expect(entfTrifft()).toEqual(["b", "c"]);
+    expect(siehtGewaehltAus()).toEqual(["b", "c"]);
+    // Ein zweiter Umschalt-Klick zählt vom selben Anker.
+    klick("e", { shiftKey: true });
+    expect(entfTrifft()).toEqual(["c", "d", "e"]);
+  });
+
   it("ein einfacher Klick danach fängt neu an", () => {
     klick("a");
     klick("b", { ctrlKey: true });

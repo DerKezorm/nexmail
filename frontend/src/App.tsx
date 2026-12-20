@@ -922,18 +922,22 @@ export default function App({ modus, aufModus, darstellung, aufDarstellung, ich,
 
   /* --- Auswahl --------------------------------------------------------- */
 
+  /** Wovon Umschalt-Klick zählt (`wahlNach`); kein Zustand, nichts wird davon gezeichnet. */
+  const ankerRef = useRef<string | null>(null)
+
   const waehlen = useCallback(
     (id: string | null, strg = false, umschalt = false) => {
       // Die Regel steht in `lib/auswahl.ts` (`wahlNach`). ⚠️ Mit Strg kommt
       // die offene Mail beim ersten Klick mit (Issue #36).
       const neu = wahlNach(
-        { gewaehlt, mehrfach },
+        { gewaehlt, mehrfach, anker: ankerRef.current },
         id,
         strg,
         umschalt,
         nachrichten.map((n) => n.id),
         auswahlmodus,
       )
+      ankerRef.current = neu.anker ?? null
       setGewaehlt(neu.gewaehlt)
       setMehrfach(neu.mehrfach)
     },

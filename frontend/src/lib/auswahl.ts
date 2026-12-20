@@ -120,10 +120,12 @@ export function zeilenart(istOffen: boolean, istMit: boolean, sammelt: boolean):
   return 'frei'
 }
 
-/** Gewählte (offene) Mail und Mehrfachauswahl der Liste. */
+/** Gewählte (offene) Mail und Mehrfachauswahl der Liste. `anker` ist die
+ *  zuletzt ohne Umschalt angeklickte Zeile, von der Umschalt-Klick zählt. */
 export interface Wahlstand {
   gewaehlt: string | null
   mehrfach: string[]
+  anker?: string | null
 }
 
 /** Was ein Klick in der Liste aus der Auswahl macht: einfach, mit Strg (Cmd)
@@ -138,21 +140,26 @@ export function wahlNach(
   reihe: readonly string[],
   auswahlmodus = false,
 ): Wahlstand {
-  if (id === null) return { gewaehlt: null, mehrfach: [] }
+  if (id === null) return { gewaehlt: null, mehrfach: [], anker: null }
   if (strg) {
     // Zur Auswahl hinzu oder heraus. Der Lesebereich bleibt, wo er ist: Wer
     // sammelt, will nicht bei jedem Klick eine andere Mail sehen.
     return {
       gewaehlt: stand.gewaehlt,
       mehrfach: mitStrgUmschalten(stand.mehrfach, stand.gewaehlt, id, auswahlmodus),
+      anker: id,
     }
   }
-  if (umschalt && stand.gewaehlt) {
-    const a = reihe.indexOf(stand.gewaehlt)
+  /* ⚠️ **Umschalt zählt ab dem letzten Klick, nicht ab der offenen Mail**
+     (20.12.2026). Nach Strg-Klicks auf 0, 2, 4 nahm Umschalt-Klick auf 8 alle
+     Zeilen ab 0; Outlook, Thunderbird und der Explorer nehmen 4 bis 8. */
+  const von = stand.anker ?? stand.gewaehlt
+  if (umschalt && von) {
+    const a = reihe.indexOf(von)
     const b = reihe.indexOf(id)
     if (a >= 0 && b >= 0) {
-      return { gewaehlt: stand.gewaehlt, mehrfach: reihe.slice(Math.min(a, b), Math.max(a, b) + 1) }
+      return { gewaehlt: stand.gewaehlt, mehrfach: reihe.slice(Math.min(a, b), Math.max(a, b) + 1), anker: von }
     }
   }
-  return { gewaehlt: id, mehrfach: [] }
+  return { gewaehlt: id, mehrfach: [], anker: id }
 }
