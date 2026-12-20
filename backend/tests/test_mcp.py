@@ -164,6 +164,36 @@ def test_ein_entwurf_landet_im_postfach_und_geht_nie_hinaus(app, monkeypatch):
     assert fremd["isError"] and _text(fremd) == "Not found."
 
 
+@pytest.mark.parametrize("feld, adressen", [
+    ("to", ["kein at"]),
+    ("to", ["kim@example.com", "nur-ein-name"]),
+    ("cc", ["@example.com"]),
+    ("to", ["Kim <kein-at>"]),
+    ("to", ["kim@example.com, zweite ohne at"]),
+])
+def test_ein_entwurf_ohne_gueltige_adresse_wird_abgelehnt(app, monkeypatch, feld, adressen):
+    """Wie die Oberfläche: Was keine Adresse ist, kommt nicht in einen Entwurf; die Absage nennt die Kennung."""
+    from app.services import entwuerfe
+
+    abgelegt: list[Any] = []
+    monkeypatch.setattr(entwuerfe, "ablegen", lambda db, konto, entwurf, ersetzt=None: abgelegt.append(entwurf) or 7)
+    geheim = _schluessel(app, "draft")
+    antwort = call(app, geheim, "create_draft", {"mailbox_id": app.postfach["owner"], feld: adressen, "subject": "Hallo"})
+    assert antwort["isError"] and "empfaenger_ungueltig" in _text(antwort)
+    assert abgelegt == []
+
+
+def test_ein_entwurf_nimmt_adressen_mit_namen(app, monkeypatch):
+    from app.services import entwuerfe
+
+    abgelegt: list[Any] = []
+    monkeypatch.setattr(entwuerfe, "ablegen", lambda db, konto, entwurf, ersetzt=None: abgelegt.append(entwurf) or 7)
+    geheim = _schluessel(app, "draft")
+    an = ["Kim Beispiel <kim@example.com>", "\"Muster, Max\" <max@example.org>"]
+    antwort = call(app, geheim, "create_draft", {"mailbox_id": app.postfach["owner"], "to": an, "cc": [""]})
+    assert antwort["structuredContent"]["stored"] is True
+    assert abgelegt[0].an == an
+
 def test_eine_antwort_als_entwurf_zitiert_und_haengt_an_die_kette(app, monkeypatch):
     from app.routers import verfassen as verfassen_router
     from app.services import entwuerfe

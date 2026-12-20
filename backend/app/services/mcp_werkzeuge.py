@@ -288,6 +288,10 @@ def create_draft(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     konto = konten.get(args["mailbox_id"])
     if konto is None:
         raise LookupError(args["mailbox_id"])
+    try:
+        verfassen.empfaenger_pruefen(list(args.get("to") or []), list(args.get("cc") or []))
+    except verfassen.EmpfaengerFehler as fehler:
+        raise _abgelehnt(fehler) from fehler
     absender = aliasdienst.absender_pruefen(konto, "")
     entwurf = verfassen.Entwurf(
         von_name=absender.name or kontendienst.absendername(konto),

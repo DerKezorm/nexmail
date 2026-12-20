@@ -1816,6 +1816,7 @@
     "elternordner_unbekannt": "That parent folder does not exist in this mailbox.",
     "empfaenger_abgelehnt": "The outgoing server refused the recipient {{an}}: {{grund}}",
     "empfaenger_fehlt": "A recipient is required.",
+    "empfaenger_ungueltig": "A recipient is not a valid email address.",
     "kopfzeile_mit_umbruch": "The field “{{feld}}” contains a line break. Only one line is allowed there.",
     "endgueltig_nicht_allein": "Other messages in this folder are marked as deleted too, and this server cannot remove only the selected ones. Nothing was deleted.",
     "erinnerung_unbekannt": "There is no such reminder.",

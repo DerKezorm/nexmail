@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from email import message_from_bytes
 from email.message import EmailMessage
-from email.utils import formataddr, formatdate, make_msgid
+from email.utils import formataddr, formatdate, getaddresses, make_msgid
 
 from .. import anfragesprache
 from ..meldung import Meldung
@@ -70,6 +70,26 @@ class Entwurf:
 
 def _adressen(roh: list[str]) -> list[str]:
     return [a.strip() for a in roh if a and a.strip()]
+
+
+class EmpfaengerFehler(Meldung, ValueError):
+    """Ein Empfänger, der keine Adresse ist (``empfaenger_ungueltig``)."""
+
+
+_EMPFAENGER = re.compile(r"^[^@\s]+@[^@\s.][^@\s]*$")
+
+
+def empfaenger_pruefen(*listen: list[str]) -> None:
+    """Jeder Eintrag ist eine Adresse, mit oder ohne Namen (``Kim <kim@example.com>``), auch mehrere mit Komma.
+
+    ⚠️ **Für Wege ohne Oberfläche davor** (MCP, 20.12.2026): Dort markiert keine rote Blase den Tippfehler, und ein
+    Entwurf an „kein at“ lag still in den Entwürfen. Leere Einträge zählen nicht, wie in ``_adressen``.
+    """
+    for liste in listen:
+        for eintrag in _adressen(liste):
+            gefunden = getaddresses([eintrag])
+            if not gefunden or any(not _EMPFAENGER.match(adresse) for _, adresse in gefunden):
+                raise EmpfaengerFehler("empfaenger_ungueltig")
 
 
 class KopfzeilenFehler(Meldung, ValueError):
