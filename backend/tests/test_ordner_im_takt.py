@@ -13,6 +13,7 @@ ganzen Bestand), und die Ungelesenen stimmen auch jenseits von
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -349,6 +350,237 @@ def test_ein_fremder_oder_unbekannter_ordner_ist_404(klient, db, konto, monkeypa
     _welt(db, konto, monkeypatch)
     assert klient.post(f"/api/konten/{konto.id}/ordner/99999/nachziehen").status_code == 404
     assert klient.post(f"/api/konten/gibtsnicht/ordner/1/nachziehen").status_code == 404
+
+
+# --- Post, die das Öffnen holt, ist dieselbe Post wie die des Takts --------- #
+#
+# ⚠️ **Von 0.39.1 bis 0.41.0 lief sie an allem vorbei, was der Abgleich nach
+# neuer Post tut** (21.12.2026): Regeln, Antworten auf eigene Einladungen,
+# Mitteilung. Der Takt holte es nie nach, für ihn war die Mail nicht mehr neu.
+# Wer den Posteingang kurz vor dem Takt öffnete, hatte die Mail unsortiert und
+# ohne Meldung.
+
+
+class Flaggenserver(StatusServer):
+    """Dazu ``STORE``: Was eine Regel setzt, steht danach auch am Server."""
+
+    def add_flags(self, uids, flags):
+        for uid in uids:
+            eintrag = self.ordner[self._aktuell]["nachrichten"][uid]
+            eintrag["gelesen"] = eintrag["gelesen"] or rb"\Seen" in flags
+            eintrag["markiert"] = eintrag["markiert"] or rb"\Flagged" in flags
+
+
+def _nach_dem_ersten_abgleich(db, konto, monkeypatch, *pfade: str) -> Flaggenserver:
+    """Ein Postfach, dessen erster Abgleich durch ist: In jedem Ordner liegt schon eine Mail."""
+    server = Flaggenserver()
+    for pfad in ("INBOX", *pfade):
+        server.anlegen(pfad)
+        server.einwerfen(pfad, 1, "Schon da", gelesen=True)
+        if pfad != "INBOX":
+            db.add(Ordner(konto_id=konto.id, pfad=pfad, name=pfad, rolle="eigen"))
+    db.commit()
+    monkeypatch.setattr(abgleich.imapdienst, "verbinden", lambda *a, **k: server)
+    abgleich.konto_abgleichen(db, konto, nur_geaenderte=True)
+    db.refresh(konto)
+    assert konto.erstabgleich_durch is True
+    return server
+
+
+def _mitschreiben(monkeypatch) -> list[tuple[str, list[str]]]:
+    """Was nach einer Runde geschieht, in der Reihenfolge, in der es geschieht."""
+    from app.services import push as pushdienst
+
+    ablauf: list[tuple[str, list[str]]] = []
+
+    def schreiber(was):
+        def schreiben(db, _konto, kennungen, *_rest):
+            if kennungen:
+                ablauf.append((was, [db.get(Nachricht, k).betreff for k in kennungen]))
+
+        return schreiben
+
+    monkeypatch.setattr(abgleich, "_regeln_laufen_lassen", schreiber("regeln"))
+    monkeypatch.setattr(abgleich, "_antworten_einsammeln", schreiber("antworten"))
+    monkeypatch.setattr(pushdienst, "neue_mail_melden", schreiber("meldung"))
+    monkeypatch.setattr(abgleich.ereignisse, "melden", lambda _wem: ablauf.append(("oberflaeche", [])))
+    return ablauf
+
+
+def _holen(weg: str, db, konto, pfad: str = "INBOX") -> None:
+    if weg == "takt":
+        abgleich.konto_abgleichen(db, konto, nur_geaenderte=True)
+    else:
+        assert abgleich.ordner_nachziehen(konto.id, _ordner(db, konto, pfad).id)
+
+
+@pytest.fixture
+def lesegeraet(db, konto, monkeypatch):
+    """Ein angemeldeter Browser wie in ``test_push``: liefert im Klartext, was als Mitteilung hinausginge."""
+    from app.models import Benutzer
+    from app.services import bildvermittler
+    from app.services import push as pushdienst
+    from test_push import Browser, Postbote
+
+    # Der Endpunkt des Browsers zeigt ins Internet; nexmail prüft das vor jedem Senden.
+    monkeypatch.setattr(
+        bildvermittler.socket, "getaddrinfo", lambda *_a, **_k: [(2, 1, 6, "", ("93.184.216.34", 443))]
+    )
+    bote = Postbote()
+    monkeypatch.setattr(pushdienst.httpx, "Client", bote)
+    browser = Browser()
+    browser.anmelden(db, db.get(Benutzer, konto.benutzer_id))
+    return lambda: [browser.lesen(rumpf) for _adresse, rumpf, _kopf in bote.sendungen]
+
+
+@pytest.mark.parametrize("weg", ["takt", "oeffnen"])
+def test_neue_post_wird_auf_beiden_wegen_gleich_behandelt(db, konto, monkeypatch, weg):
+    """Erst die Regeln, dann die Antworten auf Einladungen, dann die Meldung, zuletzt die Oberfläche: Sonst lädt ein
+    offenes Fenster eine Liste, aus der die Regel die Mail gleich wieder herausräumt."""
+    server = _nach_dem_ersten_abgleich(db, konto, monkeypatch)
+    ablauf = _mitschreiben(monkeypatch)
+    server.einwerfen("INBOX", 2, "Zwei")
+
+    _holen(weg, db, konto)
+
+    assert ablauf == [
+        ("regeln", ["Zwei"]),
+        ("antworten", ["Zwei"]),
+        ("meldung", ["Zwei"]),
+        ("oberflaeche", []),
+    ]
+
+
+def test_der_ganze_weg_die_regel_greift_und_gemeldet_wird_was_danach_ungelesen_ist(
+    klient, db, konto, monkeypatch, lesegeraet
+):
+    """Über die Route, mit einer echten Regel und einer echten Mitteilung. Die Regel liest den Rundbrief; liefe die
+    Meldung vor ihr, ginge eine Sammelmeldung über zwei Mails hinaus."""
+    from app.models import Benutzer
+    from test_regeln import _regel
+
+    server = _nach_dem_ersten_abgleich(db, konto, monkeypatch)
+    _regel(
+        db,
+        db.get(Benutzer, konto.benutzer_id),
+        [{"feld": "betreff", "vergleich": "enthaelt", "wert": "Rundbrief"}],
+        [{"art": "gelesen"}],
+    )
+    server.einwerfen("INBOX", 2, "Rundbrief im Dezember")
+    server.einwerfen("INBOX", 3, "Angebot")
+    posteingang = _ordner(db, konto, "INBOX")
+
+    antwort = klient.post(f"/api/konten/{konto.id}/ordner/{posteingang.id}/nachziehen")
+
+    assert antwort.json() == {"gestartet": True}
+    db.expire_all()
+    gelesen = {n.betreff: n.gelesen for n in db.query(Nachricht).filter(Nachricht.uid > 1)}
+    assert gelesen == {"Rundbrief im Dezember": True, "Angebot": False}
+    assert server.ordner["INBOX"]["nachrichten"][2]["gelesen"] is True
+    assert [meldung["text"] for meldung in lesegeraet()] == ["Angebot"]
+
+
+def test_was_das_oeffnen_behandelt_hat_behandelt_der_takt_nicht_noch_einmal(db, konto, monkeypatch):
+    server = _nach_dem_ersten_abgleich(db, konto, monkeypatch)
+    ablauf = _mitschreiben(monkeypatch)
+    server.einwerfen("INBOX", 2, "Zwei")
+
+    _holen("oeffnen", db, konto)
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    abgleich.konto_abgleichen(db, konto, nur_geaenderte=True)
+
+    assert [was for was, betreffs in ablauf if betreffs == ["Zwei"]] == ["regeln", "antworten", "meldung"]
+
+
+def test_das_oeffnen_behandelt_jede_runde_fuer_sich_und_jede_mail_einmal(db, konto, monkeypatch):
+    """Kommt viel auf einmal, holt das Öffnen in mehreren Runden; keine Mail fällt dazwischen durch."""
+    server = _nach_dem_ersten_abgleich(db, konto, monkeypatch)
+    ablauf = _mitschreiben(monkeypatch)
+    for uid in range(2, 7):
+        server.einwerfen("INBOX", uid, f"Neu {uid}")
+    monkeypatch.setattr(abgleich, "BLOCK", 2)
+    monkeypatch.setattr(abgleich, "HINTERGRUND_RUNDE_SEKUNDEN", -1.0)
+
+    _holen("oeffnen", db, konto)
+
+    runden = [["Neu 2", "Neu 3"], ["Neu 4", "Neu 5"], ["Neu 6"]]
+    assert [betreffs for was, betreffs in ablauf if was == "regeln"] == runden
+    assert [betreffs for was, betreffs in ablauf if was == "meldung"] == runden
+
+
+def test_im_eigenen_faden_wie_im_betrieb_und_erst_nach_dem_schloss(db, konto, monkeypatch):
+    """Im Betrieb läuft das Öffnen im eigenen Faden. Regeln und Meldung kommen dort nach dem Schloss dran, nicht
+    darunter: Eine Regel nimmt es selbst, und wer derweil klickt, soll nicht auf alle Regeln warten."""
+    server = _nach_dem_ersten_abgleich(db, konto, monkeypatch)
+    ablauf = _mitschreiben(monkeypatch)
+    schreiber = abgleich._regeln_laufen_lassen  # noqa: SLF001
+    unter_schloss = []
+
+    def regeln(sitzung, postfach, kennungen):
+        unter_schloss.append(abgleich.HALTER.haelt_hier(postfach.id))
+        schreiber(sitzung, postfach, kennungen)
+
+    monkeypatch.setattr(abgleich, "_regeln_laufen_lassen", regeln)
+    server.einwerfen("INBOX", 2, "Zwei")
+    monkeypatch.setattr(abgleich, "IM_FADEN", True)
+    faeden = []
+    echt_faden = threading.Thread
+
+    def faden(target, **k):
+        f = echt_faden(target=target, **k)
+        faeden.append(f)
+        return f
+
+    monkeypatch.setattr(abgleich.threading, "Thread", faden)
+
+    _holen("oeffnen", db, konto)
+    faeden[0].join(10)
+
+    assert not faeden[0].is_alive()
+    assert unter_schloss == [False]
+    assert [was for was, _betreffs in ablauf] == ["regeln", "antworten", "meldung", "oberflaeche"]
+
+
+def test_auch_beim_oeffnen_bleibt_die_wiedervorlage_in_ruhe(db, konto, monkeypatch):
+    """Was dort liegt, hat ein Mensch bewusst weggelegt, auch von einem anderen Gerät aus."""
+    from app.services import wiedervorlage
+
+    server = _nach_dem_ersten_abgleich(db, konto, monkeypatch, wiedervorlage.ORDNER_NAME, "Projekte")
+    ablauf = _mitschreiben(monkeypatch)
+    server.einwerfen(wiedervorlage.ORDNER_NAME, 2, "Weggelegt")
+    server.einwerfen("Projekte", 2, "Einsortiert")
+
+    _holen("oeffnen", db, konto, wiedervorlage.ORDNER_NAME)
+
+    # Geholt ist sie, und die Liste lädt nach; sonst geschieht nichts.
+    assert db.query(Nachricht).filter_by(betreff="Weggelegt").count() == 1
+    assert ablauf == [("oberflaeche", [])]
+    # Die Gegenprobe im gewöhnlichen Ordner daneben.
+    _holen("oeffnen", db, konto, "Projekte")
+    assert ("regeln", ["Einsortiert"]) in ablauf
+
+
+@pytest.mark.parametrize("geoeffnet", ["INBOX", "Projekte"])
+def test_ein_klick_vor_dem_ersten_abgleich_meldet_nichts_und_nimmt_ihm_die_marke_nicht(
+    db, konto, monkeypatch, lesegeraet, geoeffnet
+):
+    """⚠️ Der erste Abgleich eines Postfachs meldet nichts, und das entscheidet er selbst. Fiele die Marke schon beim
+    Klick in einen Unterordner, wäre der erste Abgleich danach eine Meldung über den ganzen Posteingang."""
+    server = _welt(db, konto, monkeypatch, "Projekte")
+    for uid in range(1, 4):
+        server.einwerfen("INBOX", uid, f"Bestand {uid}")
+    server.einwerfen("Projekte", 1, "Angebot")
+    assert konto.erstabgleich_durch is False
+
+    _holen("oeffnen", db, konto, geoeffnet)
+    abgleich.konto_abgleichen(db, konto, nur_geaenderte=True)
+
+    assert lesegeraet() == []
+    assert db.query(Nachricht).count() == 4
+    # Danach meldet neue Post wie immer.
+    server.einwerfen("INBOX", 4, "Danach")
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert [meldung["text"] for meldung in lesegeraet()] == ["Danach"]
 
 
 def test_ein_neues_postfach_wird_gleich_ganz_abgeglichen(monkeypatch):

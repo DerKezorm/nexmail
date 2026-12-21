@@ -1681,6 +1681,9 @@ def ordner_nachziehen(konto_id: str, ordner_id: int) -> bool:
     Schloss jedes Verschieben und Löschen auf; zwischen zwei Runden kommt eine
     wartende Handlung dran. Nach jeder Runde mit Bewegung lädt die Liste nach
     (``ereignisse``), so wächst sie, während geholt wird.
+
+    ⚠️ **Neue Post wird behandelt wie die des Takts** (``_neue_post_behandeln``):
+    Regeln, Antworten auf Einladungen, Mitteilung.
     """
     with _unterwegs_schloss:
         jetzt = time.monotonic()
@@ -1707,6 +1710,7 @@ def ordner_nachziehen(konto_id: str, ordner_id: int) -> bool:
                     ordner = db.get(Ordner, ordner_id)
                     if konto is None or ordner is None or not konto.aktiv:
                         return
+                    pfad = ordner.pfad
                     with HALTER.schloss(konto.id):
                         if not ordner_noch_da(db, ordner):
                             return
@@ -1725,8 +1729,11 @@ def ordner_nachziehen(konto_id: str, ordner_id: int) -> bool:
                             except Exception:  # noqa: BLE001
                                 pass
                     db.commit()
-                    if runde.neu or runde.nachgeholt or runde.entfernt or runde.geaendert:
-                        ereignisse.melden(konto.benutzer_id)
+                    # ⚠️ **Nach jeder Runde, und erst nach dem Schloss** (21.12.2026):
+                    # Was hier neu ankam, ist für den Takt danach nicht mehr neu.
+                    # Regeln, Antworten auf Einladungen und Mitteilung laufen
+                    # also hier oder nie; die Oberfläche erfährt es danach.
+                    _neue_post_behandeln(db, konto, {pfad: runde}, ganzes_postfach=False)
                 if not runde.unfertig:
                     return
                 time.sleep(1.0 if IM_FADEN else 0)
@@ -2209,6 +2216,34 @@ def konto_abgleichen(
                 except Exception:  # noqa: BLE001
                     pass
 
+    _neue_post_behandeln(db, konto, ergebnis)
+
+    # ⚠️ **Nach allem anderen, im eigenen Faden** (15.12.2026): Die Texte der
+    # neuesten Mails holen, damit sie sich sofort öffnen. Wer „Aktualisieren"
+    # klickt, wartet nicht darauf.
+    from . import vorladen  # kreisfrei erst hier
+
+    vorladen.anstossen(konto.id)
+    return ergebnis
+
+
+def _neue_post_behandeln(
+    db: Session, konto: Konto, ergebnis: dict[str, Runde], *, ganzes_postfach: bool = True
+) -> None:
+    """Was nach einer Runde mit neuer Post geschieht, gleich auf welchem Weg sie kam.
+
+    ⚠️ **Eine Stelle für den Abgleich des Postfachs und für das Öffnen eines
+    Ordners** (21.12.2026). Von 0.39.1 bis 0.41.0 tat das nur
+    ``konto_abgleichen``: Post, die ``ordner_nachziehen`` holte, lief an
+    Regeln, Antworten auf Einladungen und Mitteilung vorbei, und der Takt holte
+    es nie nach, weil die Mail für ihn nicht mehr neu war.
+
+    ``ganzes_postfach`` falsch (das Öffnen eines Ordners): Der erste Abgleich
+    eines Postfachs meldet nichts, und ob er durch ist, entscheidet nur der
+    Abgleich des ganzen Postfachs. Fiele die Marke schon beim Klick in einen
+    Unterordner, wäre der erste Abgleich danach eine Meldung über den ganzen
+    Posteingang.
+    """
     # ⚠️ **Regeln laufen hier, nach dem Abgleich — und nur auf Neues.**
     # Innerhalb des Schlosses ginge es nicht: Eine Regel, die verschiebt,
     # braucht selbst eine IMAP-Verbindung, und die bekäme sie nicht (eine je
@@ -2233,23 +2268,16 @@ def konto_abgleichen(
 
     # ⚠️ **Hier, nicht im Ordner-Abgleich.** Das Nachschlagen holt die Roh-Mail
     # ueber ``roh_holen``, und das nimmt sich das Schloss des Kontos — waehrend
-    # der Schleife oben ist es noch belegt.
+    # des Abgleichs ist es noch belegt.
     _antworten_einsammeln(db, konto, neue)
 
-    _melden(db, konto, neue, ergebnis)
+    if ganzes_postfach or konto.erstabgleich_durch:
+        _melden(db, konto, neue, ergebnis)
 
     # ⚠️ **Zuletzt, nach den Regeln.** Sonst lädt ein offenes Fenster eine
     # Liste, aus der die Regel die Mail gleich wieder herausräumt.
     if any(r.neu or r.nachgeholt or r.entfernt or r.geaendert for r in ergebnis.values()):
         ereignisse.melden(konto.benutzer_id)
-
-    # ⚠️ **Nach allem anderen, im eigenen Faden** (15.12.2026): Die Texte der
-    # neuesten Mails holen, damit sie sich sofort öffnen. Wer „Aktualisieren"
-    # klickt, wartet nicht darauf.
-    from . import vorladen  # kreisfrei erst hier
-
-    vorladen.anstossen(konto.id)
-    return ergebnis
 
 
 def _antworten_einsammeln(db: Session, konto: Konto, kennungen: list[int]) -> None:
