@@ -656,5 +656,9 @@ test('Eine Änderung an mir selbst steht sofort da, nicht erst nach F5', async (
     })
     .toBeGreaterThan(0)
 
-  await page.unroute(sitzungen)
+  /* ⚠️ **Bis der Abfänger fertig ist.** Nach dem Klick holt die Oberfläche die Sitzungsliste neu. Endet der Test,
+     solange der Abfänger noch auf `route.fetch` wartet, ist dessen Antwort schon abgeräumt, und der Test wird rot
+     („Response has been disposed“), obwohl alles geprüft und grün war: gemessen in 5 von 40 Läufen. `unroute`
+     kennt kein Warten, `unrouteAll` schon. */
+  await page.unrouteAll({ behavior: 'wait' })
 })
