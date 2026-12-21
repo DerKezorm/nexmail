@@ -564,5 +564,61 @@
     "small": [
       "Ein Konto ohne Passwort richtet keine Authenticator-App mehr ein; eine von früher schaltest du nach einer frischen Anmeldung beim Anbieter ab."
     ]
+  },
+  "0.41.0": {
+    "lead": "Eine große Durchsicht: Sicherheitslücken sind geschlossen, Fehler rund um die Post behoben, nexmail antwortet schneller, und drei Dinge sind neu (ganze Ordnerbäume umziehen, mehr Anbieter von selbst erkennen, eine genauere Speicherkarte). Weil sich so viel geändert hat, bitten wir dich, ein paar Stellen auszuprobieren und uns zu sagen, wie es bei dir läuft.",
+    "sections": [
+      {
+        "title": "Bitte ausprobieren und Rückmeldung geben",
+        "where": "überall; Rückmeldung als Issue auf github.com/DerKezorm/nexmail",
+        "body": "Diese Fassung ändert viel unter der Haube. Vieles ist im Alltag an echten Postfächern geprüft (Kalender mit iCloud, Kontakte, Senden über Google, die iPhone-App), anderes nur an Testservern. Probier bitte aus, was bei dir zutrifft: Senden über Microsoft mit OAuth; Senden über Port 465, wo nexmail jetzt das Zertifikat prüft; Termine und Kontakte bei anderen Anbietern als iCloud ändern; Regeln mit „ist genau“, „beginnt mit“ oder „endet auf“; den ersten Start nach dem Update mit einem großen Bestand; ein großes Postfach neu hinzufügen; einen Umzug mit Ordnern aus Thunderbird oder Apple Mail; Mailserver und andere Dienste im eigenen Netz, auch hinter einem Proxy; und ob neue Post wie gewohnt von selbst erscheint. Klappt etwas nicht, ist etwas langsamer als vorher oder fehlt etwas, schreib ein Issue auf GitHub: github.com/DerKezorm/nexmail. Nenn dabei deinen Anbieter und was du getan hast, aber nie Passwörter. Auch ein kurzes „läuft bei mir“ hilft uns.",
+        "link": {"label": "Issue auf GitHub schreiben", "href": "https://github.com/DerKezorm/nexmail/issues"}
+      },
+      {
+        "title": "Ganze Ordnerbäume umziehen",
+        "where": "Rechtsklick auf einen Ordner › Post einspielen",
+        "body": "Das Fenster nimmt jetzt auch ein ZIP mit mbox-Dateien in Ordnern, so wie Thunderbird sie im Profil ablegt oder Apple Mail sie ausgibt. nexmail legt den Baum unter dem gewählten Ordner an: Fehlende Ordner entstehen neu, vorhandene gleichen Namens werden weiterbenutzt, und ein zweiter Durchgang legt nichts doppelt an. Das Fenster zeigt, welcher Ordner gerade läuft, und nennt am Ende die angelegten Ordner. Ein ZIP mit Kennwort oder eines, das entpackt ungewöhnlich groß würde, lehnt nexmail ab. Getestet an zwei Testservern, nicht mit echten Exporten aus Thunderbird oder Apple Mail."
+      },
+      {
+        "title": "Senden mit Microsoft und Google",
+        "where": "Neue Mail › Senden; Mail › Postfächer",
+        "body": "Wer ein Postfach von Microsoft oder Google mit OAuth verbunden hat, konnte an strengen Servern keine Mails senden und bekam „530 5.7.57“. Das klappt jetzt. Geprüft ist es an einem strengen Testserver und im Alltag mit einem Postfach bei Google, nicht an den Servern von Microsoft selbst. Der Verbindungstest meldet auch keinen Erfolg mehr, wenn die Anmeldung abgelehnt wurde. Lehnt der Server einen von mehreren Empfängern ab, erfährst du es jetzt: Die Mail gilt für die anderen als gesendet, und im Postausgang steht die abgelehnte Adresse mit der Antwort des Servers. Eine Datei, die nicht angehängt werden konnte, lässt nexmail nicht mehr stillschweigend weg, sondern fragt vor dem Senden. „Senden rückholen“, „Später senden“ und Abwesenheitsnotizen gehen zu ihrer Zeit hinaus, nicht bis zu einer Minute später."
+      },
+      {
+        "title": "Port 465 prüft jetzt das Zertifikat",
+        "where": "Mail › Postfächer, beim Senden über Port 465",
+        "operator": true,
+        "body": "Beim Senden über Port 465 hat nexmail das Zertifikat des Mailservers bisher nicht geprüft; auf Port 587, bei IMAP und bei Systemmails schon immer. Jetzt prüft es auch dort. Betroffen ist nur, wer auf 465 sendet und dort ein selbst ausgestelltes, abgelaufenes oder falsches Zertifikat hat (etwa Empfang mit gültigem, Senden mit eigenem Zertifikat): nexmail lehnt den Server ab und sagt, dass es am Zertifikat liegt. Ein Zertifikat von deiner eigenen Zertifizierungsstelle machst du bekannt, indem du eine Datei mit den üblichen Stellen plus deiner in den Container legst und `SSL_CERT_FILE` darauf zeigen lässt; die README beschreibt es."
+      },
+      {
+        "title": "Schneller beim Arbeiten",
+        "where": "überall, wo nexmail mit deinem Mailserver spricht",
+        "body": "Nach einem Klick hält nexmail die Verbindung zu deinem Postfach eine Minute lang angemeldet. Öffnen, Löschen, Verschieben und Markieren sparen sich dadurch das Verbinden und Anmelden und gehen spürbar schneller, besonders bei einem Mailserver weit weg. Im Ruhezustand hält nexmail keine Verbindung offen. Ein großes Postfach holt nexmail nach dem Hinzufügen jetzt in kleinen Runden nach und hat es deutlich früher vollständig. Ein Klick in diesem Postfach wartet währenddessen meist ein bis zwei Sekunden, bis die laufende Runde Platz macht; lange Hänger von bis zu einer halben Minute gibt es dabei nicht mehr. Ein Posteingang, der sich nicht geändert hat, wird im Hintergrund nicht mehr vollständig gelesen, wenn der Server das anzeigt. Mehrere Mails auf einmal zu markieren geht in einem Zug."
+      },
+      {
+        "title": "Verbundene Termine ändern",
+        "where": "Kalender › ein Termin eines verbundenen Kalenders",
+        "body": "Auf Kalenderservern, die eine doppelte UID ablehnen, ging eine Änderung an einem Termin aus einem verbundenen Kalender nicht durch; jetzt wird sie gespeichert. Auch das Löschen einer einzelnen geänderten Wiederholung lässt den Rest der Serie stehen, das Konfliktfenster öffnet sich, und eine neue Serie behält ihre Uhrzeit über die Umstellung auf Sommer- und Winterzeit. Eine Einladung zweimal in den Kalender zu nehmen, legt den Termin nur einmal an."
+      },
+      {
+        "title": "Regeln und Papierkorb",
+        "where": "Mail › Regeln; Papierkorb",
+        "body": "Regeln mit „ist genau“, „beginnt mit“ oder „endet auf“ treffen jetzt auch bei Absender, Empfängern und Inhalt. Schau deine Regeln einmal durch: Eine, die bisher nichts tat, kann jetzt Post verschieben oder markieren. Eine Mail, die schon im Papierkorb liegt, löschst du jetzt mit Rückfrage endgültig, statt eine Fehlermeldung zu bekommen. Und „Papierkorb selbst leeren“ und „Junk selbst leeren“ löschen nun auch auf Servern wirklich, die es vorher nur zu tun schienen."
+      },
+      {
+        "title": "Zuverlässiger mit mehreren Geräten",
+        "where": "überall",
+        "body": "Wird eine Mail auf einem anderen Gerät gelöscht oder verschoben, während du sie öffnest, markierst oder verschiebst, meldet nexmail das ruhig statt mit einem Fehler. Und eine Mail bekommt nie die Kennung einer gelöschten: Ein altes Fenster oder die iPhone-App trifft damit nie versehentlich eine andere Mail. Dafür baut nexmail beim ersten Start nach dem Update die Datenbank einmal um, mit einer automatischen Sicherung davor; das dauert bei 50.000 Mails wenige Sekunden, bei sehr großen Beständen auf langsamen Platten länger."
+      }
+    ],
+    "smallTitle": "Außerdem",
+    "small": [
+      "Sicherheit: mehrere Lücken sind geschlossen, vor allem für Installationen mit mehreren Benutzern, dazu die Prüfung des Zertifikats auf Port 465. Liegt der Mailserver eines gewöhnlichen Benutzers im Netz des Betreibers, nennt nexmail ihm bei einem Fehler nur noch einen einheitlichen Satz statt der genauen Ursache, und zwar erst nach der vollen Wartezeit von bis zu 15 Sekunden. Wer nexmail für andere betreibt, sollte aktualisieren.",
+      "Kennt niemand die Serverdaten deiner eigenen Domäne, fragt nexmail jetzt beim Mailserver dahinter nach, etwa bei einer Domäne über Google Workspace oder Microsoft 365.",
+      "Unter Speicher und Sicherung siehst du jetzt, wie viel der Datenbank auf den Suchindex und auf gespeicherte Mailtexte entfällt.",
+      "Fehlt die Datei secret.key neben einer vorhandenen Datenbank, legt nexmail keinen neuen Schlüssel mehr an, sondern hält an und sagt, wo die Datei hingehört.",
+      "Anhänge mit Umlauten oder Emoji im Namen werden unter ihrem Namen gespeichert, und die Suche findet „Straße“ auch mit „ss“.",
+      "Auf dem Telefon füllt ein geöffneter Kontakt den Bildschirm, und viele Kleinigkeiten in Kalender, Aufgaben, Kontakten und Mailansicht sind behoben."
+    ]
   }
 }

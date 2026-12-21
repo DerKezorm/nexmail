@@ -564,5 +564,61 @@
     "small": [
       "An account without a password no longer sets up an authenticator app; one from before you switch off after a fresh sign-in at the provider."
     ]
+  },
+  "0.41.0": {
+    "lead": "A big going-over: security gaps are closed, errors around mail are fixed, nexmail answers faster, and three things are new (moving whole folder trees, recognising more providers by itself, a more exact storage card). Because so much has changed, we ask you to try a few things and tell us how it goes for you.",
+    "sections": [
+      {
+        "title": "Please try this and tell us",
+        "where": "everywhere; feedback as an issue at github.com/DerKezorm/nexmail",
+        "body": "This version changes a lot under the hood. Much of it was checked in daily use with real mailboxes (calendars with iCloud, contacts, sending through Google, the iPhone app), other parts only against test servers. Please try what applies to you: sending through Microsoft with OAuth; sending over port 465, where nexmail now checks the certificate; changing events and contacts with providers other than iCloud; rules with “is exactly”, “starts with” or “ends with”; the first start after the update with a large mailbox; adding a large mailbox anew; a move with folders from Thunderbird or Apple Mail; mail servers and other services in your own network, also behind a proxy; and whether new mail still shows up by itself as before. If something fails, is slower than before or is missing, open an issue on GitHub: github.com/DerKezorm/nexmail. Name your provider and what you did, but never passwords. A short “works for me” helps us too.",
+        "link": {"label": "Open an issue on GitHub", "href": "https://github.com/DerKezorm/nexmail/issues"}
+      },
+      {
+        "title": "Move whole folder trees",
+        "where": "Right-click a folder › Import mail",
+        "body": "The window now also takes a ZIP of mbox files in folders, the way Thunderbird keeps them in a profile or Apple Mail exports them. nexmail creates the tree below the folder you choose: missing folders are made, existing ones of the same name are used, and a second run creates nothing twice. The window shows which folder is being worked on and lists the folders it made at the end. A ZIP with a password, or one that would unpack to an unusual size, is refused. Tested against two test servers, not with real exports from Thunderbird or Apple Mail."
+      },
+      {
+        "title": "Sending with Microsoft and Google",
+        "where": "New mail › Send; Mail › Mailboxes",
+        "body": "If you connected a Microsoft or Google mailbox with OAuth, sending failed at strict servers with “530 5.7.57”. That works now. It was checked against a strict test server and in daily use with a mailbox at Google, not against the servers of Microsoft themselves. The connection test no longer reports success when the sign-in was refused. If the server refuses one of several recipients, you now learn of it: the mail counts as sent to the others, and the outbox shows the refused address with the server's reply. A file that could not be attached is no longer left out silently; nexmail asks before sending. “Undo send”, “Send later” and out-of-office notices go out at their time, not up to a minute later."
+      },
+      {
+        "title": "Port 465 now checks the certificate",
+        "where": "Mail › Mailboxes, when sending over port 465",
+        "operator": true,
+        "body": "When sending over port 465, nexmail has not checked the mail server's certificate so far; on port 587, for IMAP and for system mail it always has. Now it does there too. Only those are affected who send on 465 and have a self-issued, expired or wrong certificate there (for example receiving with a valid certificate and sending with an own one): nexmail refuses the server and says the certificate is the reason. You make a certificate from your own certificate authority known by putting a file with the usual authorities plus yours into the container and pointing `SSL_CERT_FILE` at it; the README describes it."
+      },
+      {
+        "title": "Faster while you work",
+        "where": "everywhere nexmail talks to your mail server",
+        "body": "After a click, nexmail keeps the connection to your mailbox signed in for a minute. Opening, deleting, moving and marking skip connecting and signing in and feel faster, most of all with a mail server far away. After you add a large mailbox, nexmail now catches it up in small rounds and has it complete much sooner. Meanwhile a click in that mailbox usually waits a second or two until the running round makes way; the long stalls of up to half a minute are gone. At rest nexmail keeps no connection open. An inbox that has not changed is no longer read in full in the background when the server reports that. Marking many messages at once takes one step."
+      },
+      {
+        "title": "Change connected events",
+        "where": "Calendar › an event of a connected calendar",
+        "body": "On calendar servers that refuse a repeated UID, a change to an event of a connected calendar did not go through; now it is saved. Deleting one changed occurrence leaves the rest of the series standing, the conflict window opens, and a new series keeps its time across the change between summer and winter time. Adding an invitation to the calendar twice adds the event only once."
+      },
+      {
+        "title": "Rules and the trash",
+        "where": "Mail › Rules; Trash",
+        "body": "Rules with “is exactly”, “starts with” or “ends with” now match on the sender, recipients and content too. Look through your rules once: one that did nothing until now may start to move or mark mail. A message that already lies in the trash is now deleted for good after a question, instead of an error. And “Empty trash automatically” and “Empty junk automatically” now really delete on servers where they only seemed to."
+      },
+      {
+        "title": "More reliable with several devices",
+        "where": "everywhere",
+        "body": "If a message is deleted or moved on another device while you open, mark or move it, nexmail says so calmly instead of failing. And a message never takes the id of a deleted one, so an old window or the iPhone app can no longer hit another message by mistake. For that, nexmail rebuilds the database once at the first start after the update, with an automatic backup first; with 50,000 messages that takes a few seconds, longer with very large mailboxes on slow disks."
+      }
+    ],
+    "smallTitle": "Also",
+    "small": [
+      "Security: several gaps are closed, above all for installations with more than one user, plus the certificate check on port 465. If the mail server of an ordinary user lies in the operator's network, nexmail names only one uniform sentence on a failure, not the exact cause, and only after the full time limit of up to 15 seconds. If you run nexmail for others, update.",
+      "If nobody knows the server settings of your own domain, nexmail now asks about the mail server behind it, for example for a domain hosted by Google Workspace or Microsoft 365.",
+      "Storage and backups now shows how much of the database is the search index and how much is stored message text.",
+      "If the file secret.key is missing next to an existing database, nexmail no longer makes a new key but stops and says where the file belongs.",
+      "Attachments with umlauts or emoji in their names are saved under their names, and search finds “Straße” with “ss” too.",
+      "On a phone an open contact fills the screen, and many small things in calendar, tasks, contacts and the message view are fixed."
+    ]
   }
 }
