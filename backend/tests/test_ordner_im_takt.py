@@ -188,6 +188,44 @@ def test_der_erste_abgleich_des_posteingangs_bleibt_wie_er_war(db, konto, monkey
     assert runde.neu == 1
 
 
+def test_ein_grosser_posteingang_kommt_in_runden_und_meldet_dabei_nichts(db, konto, monkeypatch, lesegeraet):
+    """⚠️ Der erste Abgleich eines Postfachs meldet nichts, auch wenn er mehrere Runden braucht (21.12.2026). Seit
+    0.39.1 kommt ein neues Postfach in begrenzten Runden; bis 0.41.0 fiel die Marke schon nach der ersten, und jede
+    weitere Runde meldete ihren Teil des Bestands als neue Post."""
+    server = _welt(db, konto, monkeypatch)
+    for uid in range(1, 7):
+        server.einwerfen("INBOX", uid, f"Bestand {uid}")
+    monkeypatch.setattr(abgleich, "BLOCK", 2)
+
+    for _ in range(3):
+        abgleich.konto_abgleichen(db, konto, nur_geaenderte=True, bis=time.monotonic() - 1)
+
+    assert db.query(Nachricht).count() == 6
+    assert lesegeraet() == []
+    # Danach meldet neue Post wie immer.
+    server.einwerfen("INBOX", 7, "Danach")
+    abgleich.konto_abgleichen(db, konto, nur_posteingang=True)
+    assert [meldung["text"] for meldung in lesegeraet()] == ["Danach"]
+
+
+def test_eine_runde_ohne_den_posteingang_laesst_die_frage_offen(db, konto, monkeypatch, lesegeraet):
+    """Das Nachholen fängt bei einem späteren Ordner an. Dass dort nichts mehr fehlt, sagt nichts über den Posteingang."""
+    server = _welt(db, konto, monkeypatch, "Projekte")
+    for uid in range(1, 7):
+        server.einwerfen("INBOX", uid, f"Bestand {uid}")
+    server.einwerfen("Projekte", 1, "Angebot")
+    monkeypatch.setattr(abgleich, "BLOCK", 2)
+
+    abgleich.konto_abgleichen(db, konto, nur_geaenderte=True, bis=time.monotonic() - 1)
+    abgleich.konto_abgleichen(db, konto, nur_geaenderte=True, ab="Projekte")
+    assert konto.erstabgleich_durch is False
+    abgleich.konto_abgleichen(db, konto, nur_geaenderte=True)
+
+    assert db.query(Nachricht).count() == 7
+    assert lesegeraet() == []
+    assert konto.erstabgleich_durch is True
+
+
 # --- Die Zeitgrenze -------------------------------------------------------- #
 
 

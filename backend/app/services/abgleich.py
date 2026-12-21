@@ -2323,6 +2323,11 @@ def _melden(
     gesetzt, wenn der Abgleich gar nichts brachte: Ein leeres Postfach ist
     danach genauso „bekannt" wie ein volles.
 
+    ⚠️ **Und der erste Abgleich ist erst durch, wenn der Posteingang ganz da
+    ist** (21.12.2026). Seit 0.39.1 kommt ein neues Postfach in begrenzten
+    Runden; bis 0.41.0 fiel die Marke schon nach der ersten, und jede weitere
+    Runde meldete ihren Teil des Bestands als neue Post.
+
     ⚠️ **Und jeder Fehler bleibt hier.** Eine misslungene Meldung darf keine
     Post aufhalten — dieselbe Haltung wie bei den Regeln daneben.
     """
@@ -2331,8 +2336,9 @@ def _melden(
     try:
         erstmalig = not konto.erstabgleich_durch
         if erstmalig:
-            konto.erstabgleich_durch = True
-            db.commit()
+            if _posteingang_ganz_da(db, konto, ergebnis):
+                konto.erstabgleich_durch = True
+                db.commit()
             return
         if not kennungen:
             return
@@ -2345,6 +2351,24 @@ def _melden(
     except Exception:  # noqa: BLE001
         db.rollback()
         logger.exception("Push notification failed after a sync round.")
+
+
+def _posteingang_ganz_da(db: Session, konto: Konto, ergebnis: dict[str, Runde]) -> bool:
+    """Hat diese Runde den Posteingang bis zum Ende geholt?
+
+    Ohne Posteingang gibt es nichts abzuwarten. Kam er in dieser Runde nicht
+    dran (das Nachholen fängt bei einem späteren Ordner an) oder klemmte er,
+    bleibt die Frage offen: Die nächste Runde, die ihn holt, beantwortet sie.
+    """
+    pfade = set(
+        db.scalars(
+            select(Ordner.pfad).where(Ordner.konto_id == konto.id, Ordner.rolle == "posteingang")
+        )
+    )
+    if not pfade:
+        return True
+    runden = [runde for pfad, runde in ergebnis.items() if pfad in pfade]
+    return bool(runden) and not any(runde.unfertig for runde in runden)
 
 
 def _regeln_laufen_lassen(db: Session, konto: Konto, kennungen: list[int]) -> None:

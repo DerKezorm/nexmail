@@ -566,7 +566,7 @@ def test_der_erste_abgleich_eines_postfachs_meldet_nichts(welt, db, postbote):
     """⚠️ Sonst wäre ein frisch eingerichtetes Postfach eine Meldung
     „8.000 neue Nachrichten" — und die Marke muss auch dann fallen, wenn
     der Abgleich gar nichts brachte."""
-    from app.services.abgleich import _melden
+    from app.services.abgleich import Runde, _melden
 
     Browser().anmelden(db, welt)
     konto, ordner = _postfach(db, welt)
@@ -574,15 +574,52 @@ def test_der_erste_abgleich_eines_postfachs_meldet_nichts(welt, db, postbote):
     db.commit()
     mail = _mail(db, welt, konto, ordner["INBOX"])
 
-    _melden(db, konto, [mail.id], {})
+    _melden(db, konto, [mail.id], {"INBOX": Runde(neu=1)})
 
     assert postbote.sendungen == []
     assert konto.erstabgleich_durch is True
 
     # Die zweite Runde meldet dann sehr wohl.
     zweite = _mail(db, welt, konto, ordner["INBOX"], betreff="Danach")
-    _melden(db, konto, [zweite.id], {})
+    _melden(db, konto, [zweite.id], {"INBOX": Runde(neu=1)})
     assert len(postbote.sendungen) == 1
+
+
+def test_der_erste_abgleich_ist_erst_durch_wenn_der_posteingang_ganz_da_ist(welt, db, postbote):
+    """⚠️ Ein neues Postfach kommt in begrenzten Runden (seit 0.39.1). Fiele die Marke nach der ersten, meldete jede
+    weitere Runde ihren Teil des Bestands als neue Post (21.12.2026)."""
+    from app.services.abgleich import Runde, _melden
+
+    Browser().anmelden(db, welt)
+    konto, ordner = _postfach(db, welt)
+    konto.erstabgleich_durch = False
+    db.commit()
+    erste = _mail(db, welt, konto, ordner["INBOX"], betreff="Bestand 1")
+    zweite = _mail(db, welt, konto, ordner["INBOX"], betreff="Bestand 2")
+
+    _melden(db, konto, [erste.id], {"INBOX": Runde(neu=1, unfertig=True)})
+    assert konto.erstabgleich_durch is False
+    # Eine Runde, in der der Posteingang gar nicht dran war, sagt nichts über ihn.
+    _melden(db, konto, [], {"Archiv": Runde()})
+    assert konto.erstabgleich_durch is False
+    _melden(db, konto, [zweite.id], {"INBOX": Runde(neu=1)})
+
+    assert konto.erstabgleich_durch is True
+    assert postbote.sendungen == []
+
+
+def test_ohne_posteingang_gibt_es_nichts_abzuwarten(welt, db, postbote):
+    """Sonst meldete ein Postfach, dessen Server keinen Posteingang nennt, nie."""
+    from app.services.abgleich import Runde, _melden
+
+    konto, ordner = _postfach(db, welt)
+    konto.erstabgleich_durch = False
+    db.delete(ordner["INBOX"])
+    db.commit()
+
+    _melden(db, konto, [], {"Archiv": Runde()})
+
+    assert konto.erstabgleich_durch is True
 
 
 def test_eine_misslungene_meldung_haelt_keine_post_auf(welt, db, monkeypatch):
