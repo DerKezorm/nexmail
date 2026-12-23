@@ -49,6 +49,16 @@
 
 @import 'tailwindcss';
 
+/* Was der Browser selbst zeichnet (der Kalender eines Datumsfelds, Rollbalken, Auswahllisten), richtet sich nur dann
+ * nach hell und dunkel, wenn die Seite es ihm sagt. Dunkel ist hier die Vorgabe ohne Attribut (`Start.tsx`). Die Mail
+ * selbst ist nicht betroffen: Ihr Rahmen sagt es für sich (`lib/leserahmen.ts`). */
+:root {
+  color-scheme: dark;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
 /* Die Bruecke. "inline" ist hier wichtig: Damit schreibt Tailwind
  * var(--surface-1) direkt in die Regel, statt eine eigene Variable
  * dazwischenzuschieben - so wirkt der Wechsel auf [data-theme="light"]
