@@ -15,6 +15,7 @@ by nexmail's own function of before (``services/sitzung.geraet_anlegen``) with t
 from __future__ import annotations
 
 import secrets
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -83,13 +84,19 @@ class Adapter(StandardAdapter):
             setattr(geraete_store, name, wert)
         for client in getattr(self, "clients", {}).values():
             client.close()
+        self.widgets().forget()
+        self.widgets().clock = time.monotonic
         engine.dispose()
 
     def restart(self) -> None:
-        """nexmail keeps nothing of devices in memory: new clients on the same database."""
+        """nexmail keeps nothing of devices in memory but which widgets are to hear: new clients on the same database."""
+        from app import aenderungswache
+
         for client in self.clients.values():
             client.close()
         self.clients = {}
+        self.widgets().forget()
+        aenderungswache.vergessen()
 
     def config(self) -> Any:
         from app.services import geraete_store
@@ -270,6 +277,58 @@ class Adapter(StandardAdapter):
         from app.services import geraete_store
 
         return geraete_store.taeglich()
+
+    def widgets(self) -> Any:
+        from app.services.widget_push import WIDGETS
+
+        return WIDGETS
+
+    def change_widgets(self, account: str = "owner") -> None:
+        """The account's mail read in the browser, and unread the next time (``POST /api/nachrichten/{id}/flags``)."""
+        from app.db import SessionLocal
+        from app.models import Konto, Nachricht, Ordner, utcnow
+        from app.services import imap as imapdienst
+
+        with SessionLocal() as db:
+            mail = db.query(Nachricht).filter_by(benutzer_id=self.ids[account]).first()
+            if mail is None:
+                konto = Konto(
+                    benutzer_id=self.ids[account], anzeigename="Privat", adresse=f"{account}@example.com",
+                    imap_server="imap.example.com", imap_port=993, imap_sicherheit="ssl", imap_benutzer=account,
+                    smtp_server="smtp.example.com", smtp_port=587, smtp_sicherheit="starttls", smtp_benutzer=account,
+                )
+                db.add(konto)
+                db.flush()
+                eingang = Ordner(konto_id=konto.id, pfad="INBOX", name="INBOX", rolle="posteingang", uidvalidity=100)
+                db.add(eingang)
+                db.flush()
+                mail = Nachricht(
+                    benutzer_id=self.ids[account], konto_id=konto.id, ordner_id=eingang.id, uid=1, betreff="Hello",
+                    von_adresse="post@example.org", message_id="<m1@example.com>", datum=utcnow(),
+                )
+                db.add(mail)
+                db.commit()
+            kennung, gelesen = mail.id, mail.gelesen
+
+        class Postfach:
+            """The mail server this one request talks to."""
+
+            def select_folder(self, *_: Any, **__: Any) -> dict[bytes, int]:
+                return {b"UIDVALIDITY": 100}
+
+            def add_flags(self, *_: Any) -> None: ...
+
+            def remove_flags(self, *_: Any) -> None: ...
+
+            def logout(self) -> None: ...
+
+        echt = imapdienst.fuer_konto
+        imapdienst.fuer_konto = lambda *_, **__: Postfach()  # type: ignore[assignment]
+        try:
+            antwort = self.client(account).post(f"/api/nachrichten/{kennung}/flags", json={"gelesen": not gelesen})
+        finally:
+            imapdienst.fuer_konto = echt  # type: ignore[assignment]
+        assert antwort.status_code == 200, antwort.text
 
     def paired_mails(self) -> list[tuple[Any, str]]:
         return list(self.paired)

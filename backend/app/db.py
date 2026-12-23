@@ -20,7 +20,7 @@ from pathlib import Path
 from sqlalchemy import create_engine, event, inspect, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from . import crypto, sperrwache
+from . import aenderungswache, crypto, sperrwache
 from .config import get_settings
 from .models import Base, Geheimnis, Kontakt
 
@@ -57,6 +57,9 @@ sperrwache.einrichten(engine)
 
 
 SessionLocal =sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
+
+# Wessen Post ein Commit geändert hat, für die Widgets der App.
+aenderungswache.einrichten(engine, SessionLocal)
 
 
 def get_db() -> Iterator[Session]:

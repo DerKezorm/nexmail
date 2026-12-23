@@ -203,6 +203,7 @@
     "betreff",
     "blindkopie",
     "entwurf_uid",
+    "entwurf_uidvalidity",
     "html",
     "in_reply_to",
     "konto_id",
@@ -474,6 +475,7 @@
     "antwort_am",
     "beginn",
     "beschreibung",
+    "eigene",
     "ende",
     "fremde_zeitzone",
     "ganztaegig",
@@ -659,6 +661,9 @@
   "GET /api/app/1/outbox": [
     "angelegt",
     "betreff",
+    "fehler_art",
+    "fehler_werte",
+    "gesendet",
     "id",
     "letzter_fehler",
     "senden_ab",
@@ -737,6 +742,42 @@
     "inhalt_html",
     "name",
     "reihenfolge"
+  ],
+  "GET /api/app/1/widget": [
+    "eingaenge",
+    "eingaenge.datum",
+    "eingaenge.gelesen",
+    "eingaenge.konto_id",
+    "markiert_anzahl",
+    "markierte",
+    "markierte.anreisser",
+    "markierte.betreff",
+    "markierte.datum",
+    "markierte.hat_anhang",
+    "markierte.id",
+    "markierte.konto_id",
+    "markierte.markiert",
+    "markierte.von_adresse",
+    "markierte.von_name",
+    "neueste",
+    "neueste.anreisser",
+    "neueste.betreff",
+    "neueste.datum",
+    "neueste.hat_anhang",
+    "neueste.id",
+    "neueste.konto_id",
+    "neueste.markiert",
+    "neueste.von_adresse",
+    "neueste.von_name",
+    "postfaecher",
+    "postfaecher.adresse",
+    "postfaecher.anzeigename",
+    "postfaecher.farbe",
+    "postfaecher.farbton",
+    "postfaecher.id",
+    "postfaecher.posteingang",
+    "postfaecher.ungelesen",
+    "ungelesen"
   ],
   "PATCH /api/app/1/device": [
     "app_version",
@@ -832,6 +873,8 @@
   ],
   "POST /api/app/1/compose/send": [
     "fehler",
+    "fehler_art",
+    "fehler_werte",
     "id",
     "senden_ab",
     "stand"
@@ -887,7 +930,8 @@
     "key"
   ],
   "POST /api/app/1/drafts": [
-    "uid"
+    "uid",
+    "uidvalidity"
   ],
   "POST /api/app/1/folders/{ordner_id}/empty": [
     "bewegt",
@@ -986,6 +1030,7 @@
     "antwort_am",
     "beginn",
     "beschreibung",
+    "eigene",
     "ende",
     "fremde_zeitzone",
     "ganztaegig",
@@ -1030,6 +1075,7 @@
   ],
   "POST /api/app/1/outbox/{ausgang_id}/cancel": [
     "entwurf_uid",
+    "entwurf_uidvalidity",
     "konto_id"
   ],
   "POST /api/app/1/pairing/code": [

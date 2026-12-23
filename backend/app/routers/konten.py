@@ -28,6 +28,7 @@ from ..services import (
     konten as kontendienst,
     ordner as ordnerdienst,
     postfachwache,
+    widget_push,
     wiedervorlage as wiedervorlagedienst,
 )
 from ..services import anmeldebremse, anmeldewache, postfachnetz
@@ -569,6 +570,8 @@ def aendern(
     if konto.stoerung:
         konto.stoerung = ""
         db.commit()
+    # Farbton und Symbol stehen in keinem Trigger des Änderungs-Feeds; die Widgets der App zeichnen den Ton.
+    widget_push.note({person.id})
     # Und die Zählung der Absagen gilt für die alten Zugangsdaten.
     anmeldewache.vergessen(konto.id)
     postfachwache.nachsehen()

@@ -1,4 +1,4 @@
-"""Die Anbindung des gemeinsamen Gerätemoduls ``geraete`` 0.1.4 (``app.vendor.nexgeraete``) an nexmails Tabellen.
+"""Die Anbindung des gemeinsamen Gerätemoduls ``geraete`` 0.2.0 (``app.vendor.nexgeraete``) an nexmails Tabellen.
 
 ⚠️ **Keine Zeile wandert, kein Schlüssel wird neu gehasht.** Ein gekoppeltes iPhone, iPad oder ein Mac ist wie seit
 jeher eine Zeile von ``sitzung`` mit ``art = 'geraet'`` (Vorsilbe ``nxa_``, 48 Zufallsbyte, ``sha256`` als Hex); das
@@ -55,6 +55,7 @@ from ..vendor.nexgeraete.model import (
     NewPairing,
     Pairing,
     PushState,
+    WidgetTicket,
 )
 
 logger = logging.getLogger("nexmail.geraete")
@@ -445,6 +446,43 @@ class GeraeteStore:
             created_at=_bewusst(zeile.created_at),  # type: ignore[arg-type]
             expires_at=_bewusst(zeile.expires_at),  # type: ignore[arg-type]
         )
+
+    # --- Tickets der Widgets (``WidgetStore``, geraete 0.2.0, ``services/widget_push.py``) ----------------------
+    # Zwei Spalten an der Gerätezeile wie das Ticket für Mitteilungen: Sie gehen mit dem Gerät.
+    def widget_tickets(self, account_id: Any) -> list[WidgetTicket]:
+        zeilen = self.db.execute(
+            select(Sitzung.id, Sitzung.benutzer_id, Sitzung.widget_ticket, Sitzung.widget_gezeigt)
+            .where(Sitzung.benutzer_id == str(account_id), Sitzung.art == "geraet", Sitzung.widget_ticket != "",
+                   Sitzung.gueltig_bis > utcnow())
+            .order_by(Sitzung.id)
+        )
+        return [WidgetTicket(*zeile) for zeile in zeilen]
+
+    def widget_accounts(self) -> list[Any]:
+        return list(
+            self.db.scalars(
+                select(Sitzung.benutzer_id).where(Sitzung.art == "geraet", Sitzung.widget_ticket != "").distinct()
+            )
+        )
+
+    def _widget_setzen(self, device_id: Any, ticket: str | None, **werte: str) -> None:
+        """Mit ``ticket`` nur, solange die Zeile genau dieses trägt: Das Relay wird ohne Schreibsperre gefragt, und
+        das Gerät kann inzwischen ein neues gebracht haben."""
+        nur = [Sitzung.id == str(device_id), Sitzung.art == "geraet"]
+        if ticket is not None:
+            nur.append(Sitzung.widget_ticket == ticket)
+        self.db.execute(
+            update(Sitzung).where(*nur).values(**werte).execution_options(synchronize_session="fetch")
+        )
+
+    def put_widget_ticket(self, new: WidgetTicket) -> None:
+        self._widget_setzen(new.device_id, None, widget_ticket=new.ticket, widget_gezeigt=new.shown)
+
+    def drop_widget_ticket(self, device_id: Any, ticket: str | None = None) -> None:
+        self._widget_setzen(device_id, ticket, widget_ticket="", widget_gezeigt="")
+
+    def keep_widget_shown(self, device_id: Any, ticket: str, shown: str) -> None:
+        self._widget_setzen(device_id, ticket, widget_gezeigt=shown)
 
     # --- Schalter, Transaktion ----------------------------------------------------------------------------------
     def switch(self, name: str) -> bool:

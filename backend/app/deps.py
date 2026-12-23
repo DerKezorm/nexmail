@@ -15,6 +15,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from . import aenderungswache
 from .db import get_db
 from .models import ApiSchluessel, Benutzer, Sitzung
 from .services import sitzung as sitzungsdienst
@@ -77,6 +78,8 @@ def _geraet(request: Request, db: Session) -> Sitzung:
     if lage is None:  # zwischen Prüfen und Lesen getrennt
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="nicht_angemeldet")
     request.state.geraet = aufrufer
+    # Was diese Anfrage ändert, hat dieses Gerät geändert: Seine Widgets zeichnen das schon selbst.
+    aenderungswache.geraet_merken(db, lage.id)
     return lage
 
 

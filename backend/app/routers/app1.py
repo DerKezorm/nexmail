@@ -36,7 +36,7 @@ from ..deps import AktiveSitzung, AngemeldeterBenutzer, DbSession
 from ..meldung import MeldungHttp
 from ..models import Nachricht
 from ..services import abgleich, aenderungen, aliase as aliasdienst
-from ..services import geraete_store, kidienst, verbinden_store
+from ..services import geraete_store, kidienst, verbinden_store, widget_push
 from ..services import konten as kontendienst
 from ..vendor import nexverbinden
 from ..vendor.nexgeraete import Caller, DeviceRefused, api, forms
@@ -280,6 +280,17 @@ _modul(
     response_model=Mitteilungsarten,
     summary="Switch kinds of notification on or off on this device",
 )
+
+# geraete 0.2.0 (G68): das Ticket der Widgets dieses Geräts. ⚠️ Ohne Eintrag in der Beschreibung wie oben: 204.
+_modul("/widgets/push", "PUT", status_code=status.HTTP_204_NO_CONTENT, include_in_schema=False)
+_modul("/widgets/push", "DELETE", status_code=status.HTTP_204_NO_CONTENT, include_in_schema=False)
+
+
+@router.get("/widget", response_model=widget_push.WidgetBild, summary="What the app's widgets show")
+def widget(person: AngemeldeterBenutzer, db: DbSession) -> widget_push.WidgetBild:
+    """Unread per mailbox, the newest unread mails, the flagged ones and when mail came, in one answer: iOS gives a
+    widget only seconds. The tasks stay with ``/tasks/due-count``, which may have to ask nextasks first."""
+    return widget_push.bild(db, person.id)
 
 
 # --- Lesen ----------------------------------------------------------------- #
@@ -899,4 +910,6 @@ ZUGESAGT = (
     "/api/app/1/tasks/{aufgabe_id}",
     "/api/app/1/text-templates",
     "/api/app/1/text-templates/{vorlage_id}",
+    "/api/app/1/widget",
+    "/api/app/1/widgets/push",
 )

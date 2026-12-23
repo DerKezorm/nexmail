@@ -24,6 +24,7 @@ from ..config import get_settings
 from ..deps import angemeldet, nur_betreiber
 from ..services import anmeldebremse
 from ..services import geraete_store as gs
+from ..services import widget_push
 from ..vendor.nexgeraete import api
 from ..vendor.nexkonten import brake
 
@@ -92,17 +93,20 @@ GRUNDFAEHIGKEITEN = (
     "textvorlagen",
     "textvorlagen_pflegen",
     "todoapps",
+    # ``GET /widget``: alles für die Widgets der App in einer Antwort (``services/widget_push.py``).
+    "widget",
     "wiedervorlage",
 )
 
 
 def faehigkeiten_des_servers() -> list[str]:
-    """Die Fähigkeiten ohne Person: die Grundliste, dazu ``push``, wenn ein Relay eingestellt ist."""
+    """Die Fähigkeiten ohne Person: die Grundliste, dazu ``push`` und ``widget_push``, wenn ein Relay eingestellt ist."""
     from ..services import push as pushdienst
 
     raus = list(GRUNDFAEHIGKEITEN)
     if pushdienst.relay_adresse():
         raus.append("push")
+    raus += widget_push.WIDGETS.features()
     return raus
 
 
@@ -134,6 +138,7 @@ app_router = api.app_router(
     sender=_absender,
     clock=lambda: gs.jetzt(),
     hello=hallo,
+    widgets=widget_push.WIDGETS,
 )
 
 browser_router = api.browser_router(

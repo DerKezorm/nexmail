@@ -568,6 +568,11 @@ class Sitzung(Base):
 
     push_ticket: Mapped[str] = mapped_column(String(1024), default="", server_default="")
     push_schluessel: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    #: geraete 0.2.0 (G68): das Ticket des Push-Relays für die Widgets dieses Geräts (WidgetKit gibt ihnen ein eigenes)
+    #: und die Prüfsumme dessen, was sie zeigen, seit sie zuletzt gehört haben (``services/widget_push.py``; leer:
+    #: unbekannt). ⚠️ Spalten, keine eigene Tabelle: Eine neue Tabelle sichert beim Update erst die ganze Datenbank.
+    widget_ticket: Mapped[str] = mapped_column(String(2000), default="", server_default="")
+    widget_gezeigt: Mapped[str] = mapped_column(String(64), default="", server_default="")
 
     #: Gerätemodul geraete 0.1.0 (``services/geraete_store.py``), nur an Zeilen ``art = geraet`` und ergänzend: eine
     #: Zeile der Vorfassung behält überall ``NULL`` (Art ``ios``, Weg unbekannt, versteht die veröffentlichten Arten,

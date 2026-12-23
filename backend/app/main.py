@@ -588,6 +588,11 @@ async def lebenslauf(_: FastAPI):
 
     protokoll_halt = asyncio.Event()
     protokoll_waechter = asyncio.create_task(nexlog.run_forever(protokoll_halt))
+    # Die Widgets der App hören, wenn sich etwas ändert, das sie zeigen (Modul geraete 0.2.0).
+    from .services import widget_push
+
+    widget_halt = asyncio.Event()
+    widget_takt = asyncio.create_task(widget_push.WIDGETS.run_forever(widget_halt))
 
     logger.info("nexmail %s is ready.", __version__)
     try:
@@ -595,6 +600,8 @@ async def lebenslauf(_: FastAPI):
     finally:
         protokoll_halt.set()
         protokoll_waechter.cancel()
+        widget_halt.set()
+        widget_takt.cancel()
         postfachwache.anhalten()
         taktdienst.anhalten()
         verbindungshalter.aufraeumer_anhalten()
