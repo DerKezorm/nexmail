@@ -620,5 +620,19 @@
       "Anhänge mit Umlauten oder Emoji im Namen werden unter ihrem Namen gespeichert, und die Suche findet „Straße“ auch mit „ss“.",
       "Auf dem Telefon füllt ein geöffneter Kontakt den Bildschirm, und viele Kleinigkeiten in Kalender, Aufgaben, Kontakten und Mailansicht sind behoben."
     ]
+  },
+  "0.42.0": {
+    "lead": "Die Widgets der iPhone-App aktualisieren sich bei neuer Post jetzt von selbst, ohne dass du die App vorher öffnest.",
+    "sections": [
+      {
+        "title": "Widgets, die mitkommen",
+        "where": "nexmail für iPhone und iPad › Widgets",
+        "body": "Kommt Post an, oder liest, verschiebst oder löschst du etwas hier, in einem anderen Mailprogramm oder auf einem anderen Gerät, sagt nexmail den Widgets Bescheid, und sie holen sich den aktuellen Stand selbst von deinem Server. Mehrere Änderungen kurz nacheinander werden ein Anstoß, und iOS bestimmt, wie oft sich ein Widget erneuern darf; es kann also einen Moment dauern. Dafür brauchst du die App ab Version 1.7.0; öffne sie nach dem Update einmal. Schickt dein Server nichts über das Push-Relay, erneuern sich die Widgets wie bisher."
+      }
+    ],
+    "smallTitle": "Außerdem",
+    "small": [
+      "Im dunklen Aussehen sind jetzt auch das Kalenderzeichen der Datumsfelder und die Bildlaufleisten gut zu erkennen."
+    ]
   }
 }

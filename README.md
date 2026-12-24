@@ -26,7 +26,7 @@ Roundcube is webmail bolted onto one mailbox. Thunderbird does not run in a
 browser. Commercial clients want to pull your mail onto their servers. nexmail
 is the third option — and if you can use Outlook, you should feel at home.
 
-> **Version 0.41.2.** It reads, writes, searches, sorts, labels, sends,
+> **Version 0.42.0.** It reads, writes, searches, sorts, labels, sends,
 > schedules, prints, answers for you while you are away, keeps a calendar and
 > your address books in sync with iCloud or Google, invites people to your own
 > appointments, rephrases a draft with an AI service of your choice, connects
@@ -39,6 +39,10 @@ is the third option — and if you can use Outlook, you should feel at home.
 > than 190 that drive a real browser against a real mailbox. It is still young: try
 > it on a mailbox you can afford to have trouble with before you point it at
 > the one that matters.
+
+**New in 0.42.0.** The widgets of the iPhone app (from its version 1.7.0 on)
+refresh by themselves when new mail arrives, and date fields and scroll bars
+follow the dark look.
 
 **New in 0.41.0.** This release is a going-over of the whole app: security fixes
 (sending over port 465 now checks the mail server's certificate), many fixes

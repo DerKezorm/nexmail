@@ -620,5 +620,19 @@
       "Attachments with umlauts or emoji in their names are saved under their names, and search finds “Straße” with “ss” too.",
       "On a phone an open contact fills the screen, and many small things in calendar, tasks, contacts and the message view are fixed."
     ]
+  },
+  "0.42.0": {
+    "lead": "The widgets of the iPhone app now update by themselves when new mail arrives, without opening the app first.",
+    "sections": [
+      {
+        "title": "Widgets that keep up",
+        "where": "nexmail for iPhone and iPad › Widgets",
+        "body": "When mail arrives, or when you read, move or delete it here, in another mail program or on another device, nexmail tells the widgets that something changed, and they fetch the current state from your server themselves. Several changes in a row go out as one nudge, and iOS decides how often a widget may refresh, so it can take a moment. For this you need version 1.7.0 or later of the app; open it once after the update. If your server sends nothing through the push relay, the widgets refresh as before."
+      }
+    ],
+    "smallTitle": "Also",
+    "small": [
+      "In the dark look, the calendar sign of date fields and the scroll bars are now easy to see."
+    ]
   }
 }
