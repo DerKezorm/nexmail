@@ -277,7 +277,10 @@ apart on purpose: the operator registers one app with the provider, every user
 gives consent for their own mailbox. No secret ships with nexmail — the
 repository is public, and both providers revoke a key they find in one, so
 each operator registers their own. The Server section of the settings says so plainly
-rather than letting you guess why nothing works.
+rather than letting you guess why nothing works. Set the public address under
+*Settings › Server › Sign-in* first, the redirect URI is built from it. Google
+only accepts `https://` with a public domain name there, no IP address; plain
+`http://` works for localhost alone.
 
 **Rephrasing with AI, if you want it.** The operator decides under
 *Settings › Server › AI provider* who sets the AI service up: one service for

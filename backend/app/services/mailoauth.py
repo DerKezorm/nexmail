@@ -24,10 +24,12 @@ Benutzer, nicht dem Postfach.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
@@ -171,6 +173,32 @@ def _adresse(art: Anbieterart, vorlage: str, mandant: str) -> str:
     return vorlage.format(mandant=mandant or "common")
 
 
+def rueckkehr_pruefen(art: str, rueckkehr: str) -> None:
+    """Nimmt der Anbieter diese Rückkehr-Adresse überhaupt an?
+
+    ⚠️ **Vorher fragen, nicht den Anbieter antworten lassen** (Issue 38). Ohne öffentliche Adresse ging der blosse
+    Pfad hinaus (``/api/mailoauth/google/zurueck``), und Google sagt dazu nur „doesn't comply with Google's OAuth 2.0
+    policy": kein Wort von der Adresse, und nichts, was auf nexmail zeigt.
+
+    Google verlangt https und einen Rechnernamen; ausgenommen ist nur der eigene Rechner (localhost, 127.0.0.1,
+    ::1). Abgewiesen wird hier nur, was sicher scheitert. Ob eine Domain öffentlich ist, entscheidet Google.
+    """
+    if not rueckkehr:
+        raise OauthFehler("oauth_adresse_fehlt")
+    if art != "google":
+        return
+    teile = urlsplit(rueckkehr)
+    rechner = teile.hostname or ""
+    try:
+        ip = ipaddress.ip_address(rechner)
+    except ValueError:
+        ip = None
+    if rechner == "localhost" or rechner.endswith(".localhost") or (ip is not None and ip.is_loopback):
+        return
+    if teile.scheme != "https" or ip is not None:
+        raise OauthFehler("oauth_adresse_google")
+
+
 def hinweg(
     db: Session, art: str, rueckkehr: str, anlauf: str
 ) -> str:
@@ -182,6 +210,7 @@ def hinweg(
     eintrag = anbieter(db, art)
     if eintrag is None:
         raise OauthFehler("oauth_anbieter_fehlt")
+    rueckkehr_pruefen(art, rueckkehr)
     beschreibung = ARTEN[art]
 
     frage = {

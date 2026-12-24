@@ -42,8 +42,10 @@ class AnbieterZeile(BaseModel):
     client_id: str = ""
     mandant: str = ""
     #: Die Adresse, die beim Anbieter als Rückkehr eingetragen werden muss —
-    #: wörtlich zum Kopieren.
+    #: wörtlich zum Kopieren. Leer, solange keine öffentliche Adresse eingetragen ist.
     rueckkehr: str = ""
+    #: Warum der Anbieter diese Adresse nicht annimmt, als Kennung; leer heißt: sie taugt.
+    rueckkehr_fehler: str = ""
 
 
 class AnbieterWunsch(BaseModel):
@@ -78,6 +80,9 @@ def _rueckkehr(db, art: str) -> str:
     daneben, und Google antwortet mit ``redirect_uri_mismatch`` — die
     Oberfläche zeigt sie deshalb zum Kopieren an, statt sie beschreiben zu
     lassen.
+
+    ⚠️ **Ohne öffentliche Adresse leer, nie der blosse Pfad** (Issue 38). Der Pfad allein sah in der Oberfläche aus
+    wie eine Adresse, und der Hinweis „Noch keine Adresse" kam deshalb nie.
     """
     from ..config import get_settings
     from ..services.adresse import mit_vorbau
@@ -85,8 +90,19 @@ def _rueckkehr(db, art: str) -> str:
 
     # ⚠️ Die Adresse gilt samt Vorbau (die Anmeldewanderung haengt ihn an, wo 0.21 ihn weggelassen hat); 0.21 hat
     # ihn hier immer angehaengt. ``mit_vorbau`` schreibt ihn nie doppelt.
-    basis = mit_vorbau(einstellung_lesen(db, SCHLUESSEL_OEFFENTLICHE_ADRESSE), get_settings().url_base)
+    gespeichert = (einstellung_lesen(db, SCHLUESSEL_OEFFENTLICHE_ADRESSE) or "").strip()
+    if not gespeichert:
+        return ""
+    basis = mit_vorbau(gespeichert, get_settings().url_base)
     return f"{basis}/api/mailoauth/{art}/zurueck"
+
+
+def _rueckkehr_fehler(art: str, rueckkehr: str) -> str:
+    try:
+        dienst.rueckkehr_pruefen(art, rueckkehr)
+    except dienst.OauthFehler as f:
+        return str(f)
+    return ""
 
 
 # --- Die App des Betreibers ----------------------------------------------- #
@@ -97,6 +113,7 @@ def anbieter_liste(_: Betreiber, db: DbSession) -> list[AnbieterZeile]:
     raus: list[AnbieterZeile] = []
     for art, beschreibung in dienst.ARTEN.items():
         eintrag = dienst.anbieter(db, art)
+        rueckkehr = _rueckkehr(db, art)
         raus.append(
             AnbieterZeile(
                 art=art,
@@ -104,7 +121,8 @@ def anbieter_liste(_: Betreiber, db: DbSession) -> list[AnbieterZeile]:
                 eingerichtet=eintrag is not None,
                 client_id=eintrag.client_id if eintrag else "",
                 mandant=eintrag.mandant if eintrag else "common",
-                rueckkehr=_rueckkehr(db, art),
+                rueckkehr=rueckkehr,
+                rueckkehr_fehler=_rueckkehr_fehler(art, rueckkehr),
             )
         )
     return raus
@@ -120,13 +138,15 @@ def anbieter_setzen(
         )
     except dienst.OauthFehler as f:
         raise MeldungHttp.aus(f, status.HTTP_400_BAD_REQUEST) from f
+    rueckkehr = _rueckkehr(db, art)
     return AnbieterZeile(
         art=art,
         name=dienst.ARTEN[art].name,
         eingerichtet=True,
         client_id=eintrag.client_id,
         mandant=eintrag.mandant,
-        rueckkehr=_rueckkehr(db, art),
+        rueckkehr=rueckkehr,
+        rueckkehr_fehler=_rueckkehr_fehler(art, rueckkehr),
     )
 
 

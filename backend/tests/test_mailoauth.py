@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
+from app.db import einstellung_schreiben
 from app.models import Benutzer, OauthAnbieter, OauthZugang
 from app.services import mailoauth
 from conftest import einrichten
@@ -23,6 +24,8 @@ def welt(klient, db):
     einrichten(klient)
     person = db.query(Benutzer).one()
     mailoauth.anbieter_setzen(db, "google", "kennung.apps.googleusercontent.com", "geheim")
+    einstellung_schreiben(db, "oeffentliche_adresse", "https://mail.example.com")
+    db.commit()
     return person
 
 
@@ -256,6 +259,74 @@ def test_die_rueckkehradresse_steht_zum_kopieren_da(klient, db):
     zeilen = klient.get("/api/mailoauth/anbieter").json()
     google = next(z for z in zeilen if z["art"] == "google")
     assert google["rueckkehr"] == "https://mail.example.com/api/mailoauth/google/zurueck"
+
+
+# --- Eine Adresse, die der Anbieter ablehnt (Issue 38) -------------------- #
+
+
+def _zeile(klient, art: str = "google") -> dict:
+    return next(z for z in klient.get("/api/mailoauth/anbieter").json() if z["art"] == art)
+
+
+@pytest.mark.parametrize("vorbau", ["", "/nexmail"])
+@pytest.mark.parametrize("art", ["google", "microsoft"])
+def test_ohne_oeffentliche_adresse_geht_kein_blosser_pfad_hinaus(klient, db, welt, monkeypatch, art, vorbau):
+    """⚠️ Ohne öffentliche Adresse blieb ``/api/mailoauth/google/zurueck`` übrig: In der Oberfläche sah das aus wie
+    eine Adresse, und Google wies die Anmeldung mit einer Meldung ab, die nichts erklärt."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "url_base", vorbau)
+    mailoauth.anbieter_setzen(db, art, "kennung", "geheim")
+    einstellung_schreiben(db, "oeffentliche_adresse", "")
+    db.commit()
+
+    assert _zeile(klient, art)["rueckkehr"] == ""
+    assert _zeile(klient, art)["rueckkehr_fehler"] == "oauth_adresse_fehlt"
+    antwort = klient.post(f"/api/mailoauth/{art}/start", json={})
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == "oauth_adresse_fehlt"
+    assert klient.cookies.get("nexmail_oauth") is None
+
+
+@pytest.mark.parametrize(
+    "adresse",
+    ["http://mail.example.com", "http://10.0.0.5:5174", "https://10.0.0.5", "https://[fd00::1]:8443"],
+)
+def test_was_google_ablehnt_wird_vorher_benannt(klient, db, welt, adresse):
+    einstellung_schreiben(db, "oeffentliche_adresse", adresse)
+    db.commit()
+
+    assert _zeile(klient)["rueckkehr_fehler"] == "oauth_adresse_google"
+    antwort = klient.post("/api/mailoauth/google/start", json={})
+    assert antwort.status_code == 400
+    assert antwort.json()["detail"] == "oauth_adresse_google"
+    # Die Regel ist Googles, nicht nexmails: Bei Microsoft entscheidet Microsoft.
+    assert _zeile(klient, "microsoft")["rueckkehr_fehler"] == ""
+
+
+@pytest.mark.parametrize(
+    "adresse",
+    [
+        "https://mail.example.com",
+        "https://mail.example.com:8443",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
+        "http://[::1]:5174",
+    ],
+)
+def test_was_google_annimmt_geht_unveraendert_hinaus(klient, db, welt, adresse):
+    from urllib.parse import parse_qs, urlsplit
+
+    einstellung_schreiben(db, "oeffentliche_adresse", adresse)
+    db.commit()
+
+    zeile = _zeile(klient)
+    assert zeile["rueckkehr_fehler"] == ""
+    assert zeile["rueckkehr"] == f"{adresse}/api/mailoauth/google/zurueck"
+    antwort = klient.post("/api/mailoauth/google/start", json={})
+    assert antwort.status_code == 200, antwort.text
+    # Was zum Kopieren dasteht, ist dasselbe, was an Google geht.
+    assert parse_qs(urlsplit(antwort.json()["ziel"]).query)["redirect_uri"] == [zeile["rueckkehr"]]
 
 
 def test_ein_abgelehnter_rueckweg_leitet_weiter_statt_json(klient, db):

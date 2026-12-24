@@ -24,6 +24,8 @@ interface Zeile {
   client_id: string
   mandant: string
   rueckkehr: string
+  /** Warum der Anbieter die Adresse nicht annimmt (Kennung des Servers); leer heißt: sie taugt. */
+  rueckkehr_fehler: string
 }
 
 /** Server › Mail, zweite Karte „Google und Microsoft" (app-eigen, Bausatz ui 1.1.0): je Anbieter ein Kasten. */
@@ -134,13 +136,18 @@ function Anbieter({ zeile, aufAenderung }: { zeile: Zeile; aufAenderung: () => v
         </Collapsible>
       )}
 
-      {/* ⚠️ **Wörtlich zum Kopieren.** Ein Zeichen daneben, und Google antwortet mit `redirect_uri_mismatch`. */}
-      {zeile.rueckkehr ? (
-        <CopyRow label={t('oauth.rueckkehr')} value={zeile.rueckkehr} />
-      ) : (
+      {/* ⚠️ **Wörtlich zum Kopieren.** Ein Zeichen daneben, und Google antwortet mit `redirect_uri_mismatch`.
+          Eine Adresse, die der Anbieter ohnehin ablehnt, steht nicht zum Kopieren da (Issue 38). */}
+      {!zeile.rueckkehr ? (
         <Notice tone="warn" title={t('oauth.rueckkehr_fehlt')}>
           {t('oauth.adresse_fehlt')}
         </Notice>
+      ) : zeile.rueckkehr_fehler ? (
+        <Notice tone="warn" title={t('oauth.rueckkehr_abgelehnt')}>
+          {t('oauth.adresse_google', { adresse: zeile.rueckkehr })}
+        </Notice>
+      ) : (
+        <CopyRow label={t('oauth.rueckkehr')} value={zeile.rueckkehr} />
       )}
 
       <Field label={t('oauth.client_id')} value={clientId} onChange={(e) => setClientId(e.target.value)} />
