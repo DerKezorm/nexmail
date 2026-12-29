@@ -156,6 +156,10 @@ export function MyProviders<P extends MyOidcProvider = MyOidcProvider>({
       <Rows label={t('oidc.account.title')}>
         {rows.map((row) => {
           const own = extra?.(row, load) ?? null
+          // Without a button the row gets none at all: an empty element would keep its gap.
+          const change = row.linked
+            ? !row.only && button('oidc.account.unlink', row, () => (askUnlink ? setRemoving(row) : void unlink(row)))
+            : row.confirm !== 'none' && button('oidc.account.link', row, () => open(row))
           return (
             <Row
               key={row.slug}
@@ -165,11 +169,12 @@ export function MyProviders<P extends MyOidcProvider = MyOidcProvider>({
               sub={own?.sub}
               note={row.linked && row.only ? t('oidc.account.only', { name: row.label }) : undefined}
               action={
-                <span className="flex flex-wrap items-center gap-2">
-                  {own?.action}
-                  {row.linked && !row.only && button('oidc.account.unlink', row, () => (askUnlink ? setRemoving(row) : void unlink(row)))}
-                  {!row.linked && row.confirm !== 'none' && button('oidc.account.link', row, () => open(row))}
-                </span>
+                own?.action || change ? (
+                  <span className="flex flex-wrap items-center gap-2">
+                    {own?.action}
+                    {change}
+                  </span>
+                ) : undefined
               }
             />
           )

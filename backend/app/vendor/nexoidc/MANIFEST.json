@@ -26,7 +26,7 @@
     "backend/tests/nexoidc/test_nexoidc_paths.py": "sha256-h7zNxkF3C05G5YdeCxCFLSQ74YjK8Q80pwwbJZExcrA=",
     "backend/tests/nexoidc/test_nexoidc_vendored.py": "sha256-1yLkDPHhdNX+lEAiA36HDQOLxW5kcNNCD94y5Nk9l0I=",
     "backend/tests/nexoidc/test_nexoidc_wayback.py": "sha256-BF9J4gt4ZaoUdAAhyeMCA/uEqL8yvwCkS/xCJ3hAIrM=",
-    "frontend/src/vendor/nexoidc/MyProviders.tsx": "sha256-pPKq8f0act0PmaYU7r1VOOF0ge1NYlf+KhN+NFN1sQE=",
+    "frontend/src/vendor/nexoidc/MyProviders.tsx": "sha256-cs5Khs7h/pCMkFq4FY3XwM9wksmLGYBA7WlvnKza4ZA=",
     "frontend/src/vendor/nexoidc/SignInProviders.tsx": "sha256-TCY1MlMkBOguv3TLvYAN/7cPuwcWWtCRjvCBuBBEJq4=",
     "frontend/src/vendor/nexoidc/oidc.de.json": "sha256-QOwVks0jeDUsy9vHOkZUDMR3AZdAy4LzCAMtmZfAAtI=",
     "frontend/src/vendor/nexoidc/oidc.en.json": "sha256-h19l0rO1iYj+0v9z4zi8a33riervX09e+iFFydROiWo=",
