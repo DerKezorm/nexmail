@@ -65,6 +65,8 @@ http
         challenge: url.searchParams.get('code_challenge'),
         redirect: url.searchParams.get('redirect_uri'),
         person,
+        // Asked with max_age (confirming a linking), a provider says when the person signed in; here: just now.
+        ...(url.searchParams.has('max_age') ? { person: { ...person, auth_time: Math.floor(Date.now() / 1000) } } : {}),
       })
       const back = new URL(url.searchParams.get('redirect_uri'))
       back.searchParams.set('code', code)

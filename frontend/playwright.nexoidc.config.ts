@@ -17,6 +17,8 @@ import { defineConfig } from '@playwright/test'
 
 export const PORT = 8496
 export const PROVIDER_PORT = 8497
+/** Ein zweiter Anbieter, für den Umzug eines Kontos ohne Passwort (35). */
+export const OTHER_PROVIDER_PORT = 8498
 
 function datenordner(): string {
   if (process.env.NEXMAIL_E2E_DATA) return process.env.NEXMAIL_E2E_DATA
@@ -66,12 +68,12 @@ export default defineConfig({
         NEXMAIL_CLIENT_IP: '',
       },
     },
-    {
+    ...[PROVIDER_PORT, OTHER_PROVIDER_PORT].map((port) => ({
       command: 'node e2e/fake-oidc.mjs',
-      url: `http://localhost:${PROVIDER_PORT}/health`,
+      url: `http://localhost:${port}/health`,
       reuseExistingServer: false,
       timeout: 20_000,
-      env: { FAKE_OIDC_PORT: String(PROVIDER_PORT) },
-    },
+      env: { FAKE_OIDC_PORT: String(port) },
+    })),
   ],
 })

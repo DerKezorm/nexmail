@@ -636,7 +636,11 @@ nexmail does not need one.
 **Who comes in:**
 
 1. **An existing link.** You create it while signed in, under *Settings ›
-   My account › Security › Sign-in providers*; your password confirms it. The operator sees
+   My account › Security › Sign-in providers*; your password confirms it. An
+   account without a password, one that came through a provider, signs in once
+   more at the provider it is linked to and goes on to the new one from there.
+   That is also the way to move from one provider to another: link the new one,
+   then unlink the old one. The last way in always stays. The operator sees
    the links in the account list and can remove one, with their own password.
 2. **An invitation.** On the invitation page, *Continue with …* takes the
    invitation key along (in the request body, never in an address). The new

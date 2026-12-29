@@ -26,7 +26,9 @@ from test_oidc_app import (  # noqa: F401  (Fixtures)
     einstellung_holen,
     einstellung_setzen,
     netz,
+    rueckkehr_im_browser,
     sso,
+    verknuepft,
 )
 
 from app.config import get_settings
@@ -34,6 +36,7 @@ from app.db import SessionLocal, engine
 from app.main import app
 from app.middleware import BasisPfadMiddleware
 from app.models import OidcVerknuepfung
+from app.services import einladung as einladungsdienst
 from app.services import oidc_wanderung
 from app.services.adresse import fuer_modul, mit_vorbau, ohne_vorbau
 
@@ -250,3 +253,31 @@ def test_linking_under_a_sub_path_bounces_to_the_address_with_the_prefix(netz, u
         assert "/konto/sicherheit?linked=sso" in fertig.headers["location"], fertig.headers["location"]
     with SessionLocal() as db:
         assert db.scalar(select(OidcVerknuepfung.subject)) == "person-1"
+
+
+def test_an_account_without_a_password_links_another_provider_under_a_sub_path(betreiber, sso, netz, unterpfad):
+    """Issue 39 unter einem Unterpfad: Beide Schritte tragen den Vorbau in Rueckleitadresse, Durchreiche-Seite und
+    Anlauf-Cookie, sonst faende die zweite Rueckkehr ihren Anlauf nicht."""
+    neu = netz.add(__import__("oidc_fakes").FakeProvider("https://new.example.com"))
+    neu.person = {"sub": "n-anna", "preferred_username": "anna"}
+    anbieter_anlegen(betreiber, sso)
+    anbieter_anlegen(betreiber, neu, "neu")
+    with SessionLocal() as db:
+        _, schluessel = einladungsdienst.aussprechen(db, benutzername="anna", adresse="anna@example.com")
+    sso.person = {"sub": "p-anna", "preferred_username": "anna"}
+    with TestClient(BasisPfadMiddleware(app, VORBAU), base_url="http://testserver", follow_redirects=False) as anna:
+        hin = anna.get(f"{VORBAU}/api/oidc/sso/start", params={"invite": schluessel}).headers["location"]
+        herein = anna.get(f"{VORBAU}/api/oidc/sso/callback?{urlencode(sso.authorize(hin))}")
+        assert herein.status_code == 303 and "error=" not in herein.headers["location"], herein.headers["location"]
+
+        start = anna.post(f"{VORBAU}/api/oidc/neu/link", json={"password": ""})
+        assert start.status_code == 200, start.text
+        beim_alten = start.json()["url"]
+        assert beim_alten.startswith(f"{sso.base}/authorize?")
+        assert parse_qs(urlsplit(beim_alten).query)["redirect_uri"] == [f"http://testserver{VORBAU}/api/oidc/sso/callback"]
+        beim_neuen = rueckkehr_im_browser(anna, sso, beim_alten, vorbau=VORBAU).headers["location"]
+        assert beim_neuen.startswith(f"{neu.base}/authorize?"), beim_neuen
+        assert parse_qs(urlsplit(beim_neuen).query)["redirect_uri"] == [f"http://testserver{VORBAU}/api/oidc/neu/callback"]
+        fertig = rueckkehr_im_browser(anna, neu, beim_neuen, vorbau=VORBAU).headers["location"]
+        assert "/konto/sicherheit?linked=neu" in fertig, fertig
+    assert verknuepft("anna") == {("sso", "p-anna"), ("neu", "n-anna")}

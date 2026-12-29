@@ -28,19 +28,28 @@ import { api, sicherheitsAufrufe, type PasskeyStand } from '../api/client'
 import type { Ich } from '../api/client'
 import { AccountButton } from '../components/AccountButton'
 import { Oauthzugaenge } from '../components/Oauthzugaenge'
-import { Anmeldeanbieter } from '../components/Anmeldeanbieter'
 import { PASSWORD_MIN, fieldLabel } from '../vendor/nexkonten/konten'
 import { appPfad } from '../lib/basis'
+import { KONTO_RUECKWEG } from '../lib/kontorueckweg'
 import { pfadVon } from './einstellungen/bereiche'
 import { confirmOf } from '../lib/accountButton'
 import { servermeldung } from '../lib/servermeldung'
 import { PAGES, pageOrder, passwordChanged, type PagePart } from '../vendor/nexkonten/konten'
 import { PasskeysBox, SecondFactorBoxes, SessionsBox, type SecurityAccount } from '../vendor/nexkonten/SecurityBoxes'
+import { MyProviders, type MyProviderCalls } from '../vendor/nexoidc/MyProviders'
 import { Box, Card, CheckboxRow, ConfirmDialog, Field, Notice } from '../vendor/nexui'
 
 /** nexmails eigene Teile der Sicherheit, nach denen des Moduls. */
 export const SICHERHEIT_EIGENE = ['providers', 'googleMicrosoft'] as const
 export const SICHERHEIT_TEILE = pageOrder('security', SICHERHEIT_EIGENE)
+
+/** Was der Kasten „Anmeldeanbieter“ des Anmeldemoduls aufruft (oidc 1.4.0). Eine Konstante: Er lädt neu, sobald sich
+ *  die Aufrufe ändern. */
+const ANBIETER_AUFRUFE: MyProviderCalls = {
+  mine: () => api.holen('/api/oidc/me'),
+  link: (slug, password) => api.senden(`/api/oidc/${encodeURIComponent(slug)}/link`, { password }),
+  unlink: (slug) => api.loeschen(`/api/oidc/${encodeURIComponent(slug)}/link`),
+}
 
 /** In der Karte „Sicherheit“ stehen die Teile des Moduls und die Anmeldeanbieter; Google und Microsoft danach. */
 const eigeneKarte = (name: string) => name === 'googleMicrosoft'
@@ -233,8 +242,19 @@ export function Sicherheit({
       )
     },
     /* --- nexmails eigene Teile ------------------------------------------ */
-    /* Anmeldeanbieter: verknüpfen mit Passwort, lösen; ein Kasten in der Karte „Sicherheit“ wie in nexnotes. */
-    providers: () => <Anmeldeanbieter hatKennwort={ich?.hat_kennwort !== false} />,
+    /* Anmeldeanbieter: verknüpfen und lösen, der Kasten des Anmeldemoduls in der Karte „Sicherheit“ (oidc 1.4.0). Womit
+       sich das Konto vorher ausweist (Passwort, oder ohne eins der schon verknüpfte Anbieter), sagt der Server je Zeile.
+       Wie das Verknüpfen ausging, bringt die Adresse mit (`lib/kontorueckweg.ts`). */
+    providers: () => (
+      <MyProviders
+        t={t}
+        calls={ANBIETER_AUFRUFE}
+        problem={problem}
+        linked={KONTO_RUECKWEG.verknuepft}
+        error={KONTO_RUECKWEG.fehler}
+        testId="anmeldeanbieter-konto"
+      />
+    ),
     /* ⚠️ **Google und Microsoft hier, nicht beim Postfach.** Eine Zustimmung gilt fuer Postfach UND Kalender; sie an
        einem der beiden aufzuhaengen hiesse, sie beim anderen zu verstecken. */
     googleMicrosoft: () => <Oauthzugaenge istBetreiber={Boolean(ich?.ist_betreiber)} />,

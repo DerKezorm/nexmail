@@ -15,7 +15,7 @@ nur, was nexmail dazugibt: Sitzung, zweiter Faktor, Bremse, Passwort, Betreiber 
 | GET | ``/api/oidc/{slug}/callback``, ``/api/oidc/callback`` | alle: zurueck vom Anbieter |
 | GET | ``/api/oidc/{slug}/zurueck`` | alle: dasselbe fuer die Anbieter aus 0.21 (``redirect_path``) |
 | GET | ``/api/oidc/me`` | angemeldet: die aktiven Anbieter mit ``linked`` |
-| POST, DELETE | ``/api/oidc/{slug}/link`` | angemeldet: verknuepfen (mit Passwort), loesen |
+| POST, DELETE | ``/api/oidc/{slug}/link`` | angemeldet: verknuepfen (mit Passwort, ohne eins ueber den schon verknuepften Anbieter), loesen |
 | DELETE | ``/api/oidc/admin/accounts/{konto}/links/{anbieter}`` | Betreiber, mit eigenem Passwort |
 | POST | ``/api/oidc/authentik/setup`` | Betreiber: der Knopf, immer 200 |
 | GET, POST | ``/api/oidc/authentik/address`` | Betreiber: was die authentik-Karte zur Adresse zeigt; „Nur uebernehmen" |
@@ -58,9 +58,9 @@ from ..vendor.nexoidc import (
     accounts,
     authentik,
     flow,
+    linking,
     providers,
 )
-from ..vendor.nexoidc.attempt import LINK
 from ..vendor.nexoidc.attempt import read as anlauf_lesen
 from ..vendor.nexoidc.config import current
 
@@ -215,7 +215,8 @@ def _durchreichen(request: Request) -> HTMLResponse:
     """Eine Seite, die dieselbe Rueckkehr noch einmal aufruft, diesmal von nexmails eigener Seite aus.
 
     ⚠️ **Das Sitzungs-Cookie steht auf ``SameSite=strict``** und faehrt bei der Weiterleitung vom Anbieter nicht mit
-    (eine Navigation von fremder Seite). Beim Verknuepfen muss die Rueckkehr aber die Sitzung sehen. Ein
+    (eine Navigation von fremder Seite). Beim Verknuepfen muss die Rueckkehr aber die Sitzung sehen, bei beiden
+    Schritten (``gestartet.linking``: auch die Bestaetigung eines Kontos ohne Passwort). Ein
     zweiter Aufruf, den nexmails eigene Seite ausloest, ist eine Navigation derselben Seite: Dann faehrt es mit.
     Nichts ist bis hierher verbraucht (``state`` und Code gelten noch), und ohne Skript (``script-src 'self'``)."""
     ziel = html.escape(str(request.url.path) + ("?" + request.url.query if request.url.query else ""), quote=True)
@@ -261,7 +262,7 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
     gestartet = anlauf_lesen(cookie)
     if (
         gestartet is not None
-        and gestartet.purpose == LINK
+        and gestartet.linking
         and request.headers.get("sec-fetch-site", "").lower() == "cross-site"
         and _sitzungskonto(request, db) is None
     ):
@@ -271,10 +272,12 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
         if anmeldebremse.oidc_wartet(request):
             raise OidcError("too_many_attempts", "sender is braked")
         arrival = await flow.finish(store, slug, cookie=cookie, params=dict(request.query_params))
-        if arrival.started.purpose == LINK:
+        if arrival.started.linking:
+            # Nach der Bestaetigung geht es weiter zum neuen Anbieter (neues Anlauf-Cookie), nach dem Verknuepfen auf
+            # die Kontoseite; beides verlangt die Sitzung des Kontos, das begonnen hat.
             konto = _sitzungskonto(request, db)
-            accounts.link(store, arrival, store.konto_nummer(konto) if konto is not None else None)
-            return _weiter(flow.arrived(arrival, flow.linked_page(slug)))
+            nummer = store.konto_nummer(konto) if konto is not None else None
+            return _weiter(await linking.finish(store, arrival, nummer, request_base=basis(request)))
         angemeldet = accounts.sign_in(store, arrival)
     except OidcError as error:
         # ⚠️ Nur eine Rueckkehr mit gueltigem Anlauf-Cookie zaehlt fuer die Bremse. Sonst sperrte jeder mit
@@ -340,20 +343,10 @@ async def zurueck(slug: str, request: Request, db: DbSession) -> Response:
 
 @router.get(f"{API}/oidc/me", summary="The active providers and whether this account is linked to each")
 def meine(person: AngemeldeterBenutzer, db: DbSession) -> list[dict[str, Any]]:
+    """Je Anbieter, was die Seite „Sicherheit“ zeigt (``linking.overview``): verknuepft, letzter Weg hinein (``only``)
+    und womit sich das Konto vor dem Verknuepfen ausweist (``confirm``)."""
     store = SqlStore(db)
-    nummer = store.konto_nummer(person)
-    verknuepft = {link.provider_id for link in store.links_of_account(nummer)}
-    nur_ueber = set(accounts.signs_in_only_through(store, nummer))
-    return [
-        {
-            "slug": entry.slug,
-            "label": entry.label,
-            "linked": entry.id in verknuepft,
-            "only": entry.id in nur_ueber and len(nur_ueber) == 1,
-        }
-        for entry in store.list_providers()
-        if entry.enabled
-    ]
+    return linking.overview(store, store.konto_nummer(person), with_password=bool(person.passwort_hash))
 
 
 class PasswortIn(BaseModel):
@@ -375,16 +368,25 @@ async def verknuepfen(
 ) -> JSONResponse:
     """Antwortet mit der Adresse, zu der es geht, und setzt dabei das Anlauf-Cookie.
 
-    Ein POST mit Sitzung und Passwort, kein Link: So stoesst keine fremde Seite eine Verknuepfung an.
+    Ein POST mit Sitzung und Passwort, kein Link: So stoesst keine fremde Seite eine Verknuepfung an. Ein Konto ohne
+    Passwort (es kam ueber einen Anbieter) meldet sich stattdessen noch einmal bei einem schon verknuepften an und geht
+    dann zum neuen weiter (``linking``, Issue 39).
+
+    ⚠️ **Welcher Weg gilt, sagt das Konto, nie die Anfrage.** Ein leeres Passwort ist bei einem Konto mit Passwort ein
+    falsches.
     """
     if anmeldebremse.oidc_wartet(request):
         raise abgelehnt(status.HTTP_429_TOO_MANY_REQUESTS, "too_many_attempts")
-    _passwort_pruefen(request, person, eingabe.password)
+    hat_passwort = bool(person.passwort_hash)
+    if hat_passwort:
+        _passwort_pruefen(request, person, eingabe.password)
     store = SqlStore(db)
     nummer = store.konto_nummer(person)
     db.commit()
     try:
-        redirect = await flow.begin(store, slug, request_base=basis(request), link_account_id=nummer)
+        redirect = await linking.start(
+            store, slug, request_base=basis(request), account_id=nummer, password_checked=hat_passwort
+        )
     except OidcError as error:
         raise abgelehnt(status.HTTP_409_CONFLICT, error.code) from error
     antwort = JSONResponse({"url": redirect.location})

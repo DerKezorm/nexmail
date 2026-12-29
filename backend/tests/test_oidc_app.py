@@ -375,6 +375,123 @@ def test_without_a_session_a_bounced_linking_ends_refused(betreiber, sso):
     assert fehler_in(dann) == "oidc_link_mismatch"
 
 
+# --- Ein Konto ohne Passwort verknuepft einen weiteren Anbieter (oidc 1.4.0, Issue 39) ------------------------------
+
+
+def rueckkehr_im_browser(klient: TestClient, fake, url: str, *, vorbau: str = ""):
+    """Die Rueckkehr vom Anbieter, wie ein Browser sie macht: Das Sitzungs-Cookie ist ``SameSite=strict`` und bleibt
+    beim ersten Aufruf weg (``TestClient`` schickte es mit), nexmail reicht einmal durch, dann faehrt es mit."""
+    zurueck = f"{urlsplit(parse_qs(urlsplit(url).query)['redirect_uri'][0]).path}?{urlencode(fake.authorize(url))}"
+    sitzung = klient.cookies.get("nexmail_sitzung")
+    klient.cookies.delete("nexmail_sitzung")
+    erst = klient.get(zurueck, headers={"Sec-Fetch-Site": "cross-site"})
+    assert erst.status_code == 200 and 'http-equiv="refresh"' in erst.text, (erst.status_code, erst.headers)
+    assert f'url={zurueck.replace("&", "&amp;")}"' in erst.text
+    klient.cookies.set("nexmail_sitzung", sitzung, path=f"{vorbau}/api")
+    return klient.get(zurueck, headers={"Sec-Fetch-Site": "same-origin"})
+
+
+def _anna_ohne_passwort(betreiber, sso) -> TestClient:
+    """Ein zweiter Benutzer: ``anna`` kommt ueber eine Einladung bei ``sso`` herein und ist angemeldet."""
+    with SessionLocal() as db:
+        _, schluessel = einladungsdienst.aussprechen(db, benutzername="anna", adresse="anna@example.com")
+    sso.person = {"sub": "p-anna", "preferred_username": "anna", "email": "anna@example.com"}
+    klient = browser()
+    hin_und_zurueck(klient, sso, einladung=schluessel)
+    assert wer(klient) == "anna"
+    return klient
+
+
+def _neuer_anbieter(betreiber, netz):
+    neu = netz.add(fakes.FakeProvider("https://new.example.com"))
+    neu.person = {"sub": "n-anna", "preferred_username": "anna"}
+    anbieter_anlegen(betreiber, neu, "neu")
+    return neu
+
+
+def verknuepft(name: str) -> set[tuple[str, str]]:
+    """(Kurzname, Kennung beim Anbieter) je Verknuepfung des Kontos."""
+    with SessionLocal() as db:
+        return set(
+            db.execute(
+                select(OidcAnbieter.kuerzel, OidcVerknuepfung.subject)
+                .join(OidcVerknuepfung, OidcVerknuepfung.anbieter_id == OidcAnbieter.id)
+                .join(Benutzer, Benutzer.id == OidcVerknuepfung.benutzer_id)
+                .where(Benutzer.benutzername == name)
+            ).tuples()
+        )
+
+
+def test_an_account_without_a_password_moves_to_another_provider(betreiber, sso, netz):
+    """Issue 39 im Ganzen: ueber den alten Anbieter gekommen, kein Passwort. Bestaetigen beim alten, weiter zum neuen,
+    verknuepft; danach den alten loesen und ueber den neuen anmelden. Beide Rueckkehren sehen die Sitzung erst nach dem
+    Durchreichen."""
+    anbieter_anlegen(betreiber, sso)
+    anna = _anna_ohne_passwort(betreiber, sso)
+    neu = _neuer_anbieter(betreiber, netz)
+    zeilen = {z["slug"]: z for z in anna.get("/api/oidc/me").json()}
+    assert (zeilen["sso"]["only"], zeilen["neu"]["confirm"], zeilen["neu"]["confirm_label"]) == (True, "provider", "SSO")
+
+    start = anna.post("/api/oidc/neu/link", json={"password": ""})
+    assert start.status_code == 200, start.text
+    beim_alten = start.json()["url"]
+    assert beim_alten.startswith(f"{sso.base}/authorize?") and "max_age=300" in beim_alten
+    beim_neuen = ziel(rueckkehr_im_browser(anna, sso, beim_alten))
+    assert beim_neuen.startswith(f"{neu.base}/authorize?"), beim_neuen
+    assert verknuepft("anna") == {("sso", "p-anna")}, "das Bestaetigen allein verknuepft nichts"
+    assert ziel(rueckkehr_im_browser(anna, neu, beim_neuen)) == "/konto/sicherheit?linked=neu"
+    assert verknuepft("anna") == {("sso", "p-anna"), ("neu", "n-anna")}
+    assert verknuepft(BETREIBER) == set() and wer(anna) == "anna"
+
+    assert [z["only"] for z in anna.get("/api/oidc/me").json()] == [False, False]
+    assert anna.delete("/api/oidc/sso/link").status_code == 204
+    frisch = browser()
+    assert ziel(hin_und_zurueck(frisch, neu, "neu")) == "/" and wer(frisch) == "anna"
+    assert fehler_in(hin_und_zurueck(browser(), sso)) == "oidc_no_account"
+    letzter = anna.delete("/api/oidc/neu/link")
+    assert (letzter.status_code, letzter.json()["detail"]) == (409, "oidc_only_account")
+
+
+def test_the_confirming_return_without_the_session_links_nothing(betreiber, sso, netz):
+    """Kommt die Sitzung auch nach dem Durchreichen nicht mit, oder ist es die eines anderen Kontos, endet das
+    Bestaetigen auf der Kontoseite mit der Kennung, nicht beim neuen Anbieter und nicht in einer neuen Sitzung."""
+    anbieter_anlegen(betreiber, sso)
+    anna = _anna_ohne_passwort(betreiber, sso)
+    _neuer_anbieter(betreiber, netz)
+    fremde_sitzung = betreiber.cookies.get("nexmail_sitzung")
+    for sitzung in (None, fremde_sitzung):
+        url = anna.post("/api/oidc/neu/link", json={"password": ""}).json()["url"]
+        eigene = anna.cookies.get("nexmail_sitzung")
+        anna.cookies.delete("nexmail_sitzung")
+        if sitzung:
+            anna.cookies.set("nexmail_sitzung", sitzung, path="/api")
+        zurueck = f"/api/oidc/sso/callback?{urlencode(sso.authorize(url))}"
+        antwort = anna.get(zurueck, headers={"Sec-Fetch-Site": "same-origin"})
+        assert ziel(antwort) == "/konto/sicherheit?error=oidc_link_mismatch"
+        assert wer(anna) == (BETREIBER if sitzung else None)
+        if sitzung:
+            anna.cookies.delete("nexmail_sitzung")
+        anna.cookies.set("nexmail_sitzung", eigene, path="/api")
+    assert verknuepft("anna") == {("sso", "p-anna")} and verknuepft(BETREIBER) == set()
+
+
+def test_the_account_decides_how_it_confirms_never_the_request(betreiber, sso, netz):
+    """Zwei Benutzer am selben Anbieter. Der Betreiber hat ein Passwort: Leer oder gar keins geschickt ist ein falsches,
+    obwohl sein verknuepfter Anbieter bestaetigen koennte. ``anna`` hat keins: Ein mitgeschicktes aendert nichts."""
+    anbieter_anlegen(betreiber, sso)
+    verknuepfen(betreiber, sso)
+    anna = _anna_ohne_passwort(betreiber, sso)
+    neu = _neuer_anbieter(betreiber, netz)
+    for koerper in ({"password": ""}, {}):
+        antwort = betreiber.post("/api/oidc/neu/link", json=koerper)
+        assert (antwort.status_code, antwort.json()["detail"]) == (400, "kennwort_falsch"), antwort.text
+        assert "set-cookie" not in antwort.headers
+    richtig = betreiber.post("/api/oidc/neu/link", json={"password": PASSWORT})
+    assert richtig.json()["url"].startswith(f"{neu.base}/authorize?"), "mit Passwort geht es gleich zum neuen"
+    irgendeins = anna.post("/api/oidc/neu/link", json={"password": PASSWORT})
+    assert irgendeins.json()["url"].startswith(f"{sso.base}/authorize?"), "ohne Passwort bestaetigt der alte"
+
+
 def test_linking_asks_the_password_again(betreiber, sso):
     anbieter_anlegen(betreiber, sso)
     antwort = betreiber.post("/api/oidc/sso/link", json={"password": "falsch-falsch"})
@@ -1006,9 +1123,12 @@ def test_my_providers_mark_the_one_an_account_without_password_depends_on(betrei
     """``only``: Die Seite „Sicherheit" sperrt „Loesen" fuer den einzigen Weg eines Kontos ohne Passwort."""
     anbieter_anlegen(betreiber, sso, auto_create=True)
     verknuepfen(betreiber, sso)
-    assert betreiber.get("/api/oidc/me").json() == [{"slug": "sso", "label": "SSO", "linked": True, "only": False}]
+    zeile = {"slug": "sso", "label": "SSO", "managed": "", "linked": True}
+    mit_passwort = {**zeile, "only": False, "confirm": "password", "confirm_label": ""}
+    assert betreiber.get("/api/oidc/me").json() == [mit_passwort]
     sso.person = {"sub": "p-ohne", "preferred_username": "ohne"}
     klient = browser()
     hin_und_zurueck(klient, sso)
     assert wer(klient) == "ohne"
-    assert klient.get("/api/oidc/me").json() == [{"slug": "sso", "label": "SSO", "linked": True, "only": True}]
+    ohne_passwort = {**zeile, "only": True, "confirm": "provider", "confirm_label": "SSO"}
+    assert klient.get("/api/oidc/me").json() == [ohne_passwort]

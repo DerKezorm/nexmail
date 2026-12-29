@@ -12,6 +12,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 const PROVIDER = 'http://localhost:8497'
+/** Der zweite Anbieter, zu dem ein Konto umzieht (35). */
+const ANDERER = 'http://localhost:8498'
 const PASSWORT = process.env.NEXMAIL_E2E_PASSWORD ?? ''
 
 type Eintrag = { id: number; slug: string }
@@ -34,8 +36,8 @@ function probleme(page: Page): string[] {
   return liste
 }
 
-async function naechstePerson(person: object): Promise<void> {
-  await fetch(`${PROVIDER}/next`, { method: 'POST', body: JSON.stringify(person) })
+async function naechstePerson(person: object, anbieter = PROVIDER): Promise<void> {
+  await fetch(`${anbieter}/next`, { method: 'POST', body: JSON.stringify(person) })
 }
 
 test('33: sign-in through the provider button ends in a session', async ({ page, browser }) => {
@@ -57,7 +59,7 @@ test('33: sign-in through the provider button ends in a session', async ({ page,
   await fenster.getByRole('button', { name: 'Verknüpfen' }).click()
   // Zurück, über die Seite, die einmal durchreicht: Die Rückkehr sah die Sitzung trotz SameSite=strict.
   await page.waitForURL((url) => url.port === '8496' && !url.pathname.startsWith('/api/'))
-  await expect(page.getByRole('status').filter({ hasText: 'Stand-in' })).toContainText('Verknüpft')
+  await expect(page.getByRole('status').filter({ hasText: 'Dein Konto ist jetzt mit Stand-in verknüpft.' })).toBeVisible()
   await expect(zeile).toContainText('Verknüpft')
   await expect(page).not.toHaveURL(/error=/)
   expect(fehler).toEqual([])
@@ -148,4 +150,73 @@ test('34: add, edit and remove a provider; the authentik card lists its steps', 
   await expect(page.getByLabel('Öffentliche Adresse')).toHaveValue('http://127.0.0.1:8496')
   await expect(page.getByTestId('authentik-no-address')).toHaveCount(0)
   expect(fehler).toEqual([])
+})
+
+test('35: an account without a password moves from one provider to another', async ({ page, browser }) => {
+  // Issue 39: über den alten Anbieter gekommen, kein Passwort, soll zum neuen. Beide Rückkehren (bestätigen, verknüpfen)
+  // kommen von fremder Seite, ohne das Sitzungs-Cookie; nexmail reicht jede einmal durch.
+  for (const [label, slug, issuer] of [['Alt', 'alt', PROVIDER], ['Neu', 'neu', ANDERER]]) {
+    await eintragWeg(page, slug)
+    const angelegt = await page.request.post('/api/oidc/admin/providers', {
+      data: { label, slug, issuer, client_id: 'e2e-client', client_secret: `e2e-${Date.now()}`, auto_create: slug === 'alt' },
+    })
+    expect(angelegt.ok(), await angelegt.text()).toBe(true)
+  }
+  await naechstePerson({ sub: 'anna-alt', preferred_username: 'anna' })
+  await naechstePerson({ sub: 'anna-neu', preferred_username: 'anna' }, ANDERER)
+
+  const leer = { storageState: { cookies: [], origins: [] } }
+  const kontext = await browser.newContext(leer)
+  const anna = await kontext.newPage()
+  const fehler = probleme(anna)
+  const zurueckInNexmail = (url: URL) => url.port === '8496' && !url.pathname.startsWith('/api/')
+  await anna.goto('/')
+  await anna.getByRole('link', { name: 'Mit Alt anmelden' }).click()
+  await anna.waitForURL(zurueckInNexmail)
+
+  await anna.goto('/konto/sicherheit')
+  const kasten = anna.getByTestId('anmeldeanbieter-konto')
+  const alt = kasten.getByRole('listitem').filter({ hasText: 'Alt' })
+  const neu = kasten.getByRole('listitem').filter({ hasText: 'Neu' })
+  await expect(kasten).toContainText('Dieses Konto hat kein Passwort')
+  await expect(alt).toContainText('Dieses Konto meldet sich nur über Alt an.')
+  await expect(alt.getByRole('button')).toHaveCount(0)
+  await neu.getByRole('button', { name: 'Verknüpfen' }).click()
+  const fenster = anna.getByRole('dialog')
+  await expect(fenster).toContainText('Du meldest dich zuerst noch einmal bei Alt an')
+  await expect(fenster.locator('input')).toHaveCount(0)
+  const besucht: string[] = []
+  anna.on('request', (r) => {
+    if (r.isNavigationRequest()) besucht.push(new URL(r.url()).origin + new URL(r.url()).pathname)
+  })
+  await fenster.getByRole('button', { name: 'Verknüpfen' }).click()
+  await expect(anna.getByRole('status').filter({ hasText: 'Dein Konto ist jetzt mit Neu verknüpft.' })).toBeVisible()
+  // Erst der alte, dann der neue, und jede Rückkehr zweimal: ohne und mit Sitzung.
+  const nexmail = 'http://127.0.0.1:8496'
+  expect(besucht).toEqual([
+    `${PROVIDER}/authorize`,
+    `${nexmail}/api/oidc/alt/callback`,
+    `${nexmail}/api/oidc/alt/callback`,
+    `${ANDERER}/authorize`,
+    `${nexmail}/api/oidc/neu/callback`,
+    `${nexmail}/api/oidc/neu/callback`,
+    `${nexmail}/konto/sicherheit`,
+  ])
+
+  await alt.getByRole('button', { name: 'Lösen' }).click()
+  await expect(anna.getByRole('status').filter({ hasText: 'Die Verknüpfung mit Alt ist gelöst.' })).toBeVisible()
+  await expect(neu).toContainText('Dieses Konto meldet sich nur über Neu an.')
+  await expect(neu.getByRole('button')).toHaveCount(0)
+  expect(fehler).toEqual([])
+  await kontext.close()
+
+  const wieder = await browser.newContext(leer)
+  const besuch = await wieder.newPage()
+  await besuch.goto('/')
+  await besuch.getByRole('link', { name: 'Mit Neu anmelden' }).click()
+  await besuch.waitForURL(zurueckInNexmail)
+  expect((await (await besuch.request.get('/api/auth/ich')).json()).benutzername).toBe('anna')
+  await wieder.close()
+  await eintragWeg(page, 'alt')
+  await eintragWeg(page, 'neu')
 })
