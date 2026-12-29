@@ -270,3 +270,41 @@ test('36: linking works over plain http under a name of the home network', async
   await kontext.close()
   await eintragWeg(page, 'heim')
 })
+
+test('37: on a phone the name of a provider stands whole next to its badge and button', async ({ page }) => {
+  // Bis Bausatz 1.8.0 blieb dem Namen nur, was Marke und Knopf übrig ließen: aus „Pocket ID“ wurde „P… ID“.
+  const namen = ['Pocket ID', 'Anmeldung der Familie Beispiel im Heimnetz']
+  for (const [i, label] of namen.entries()) {
+    await eintragWeg(page, `schmal${i}`)
+    const angelegt = await page.request.post('/api/oidc/admin/providers', {
+      data: { label, slug: `schmal${i}`, issuer: PROVIDER, client_id: 'e2e-client', client_secret: `e2e-${Date.now()}` },
+    })
+    expect(angelegt.ok(), await angelegt.text()).toBe(true)
+  }
+  const kasten = page.getByTestId('anmeldeanbieter-konto')
+  for (const width of [1440, 420, 360]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/konto/sicherheit')
+    for (const label of namen) {
+      const zeile = kasten.getByRole('listitem').filter({ hasText: label })
+      const knopf = zeile.getByRole('button')
+      await expect(knopf).toBeVisible()
+      const name = await zeile.getByText(label, { exact: true }).evaluate((e) => {
+        const text = document.createRange()
+        text.selectNodeContents(e)
+        return { zeilen: text.getClientRects().length, zuBreit: e.scrollWidth - e.clientWidth, links: e.getBoundingClientRect().left }
+      })
+      expect(name.zuBreit, `${label} bei ${width}`).toBe(0)
+      if (label === 'Pocket ID') expect(name.zeilen, `${label} bei ${width}`).toBe(1)
+      const symbol = await zeile.locator('svg').first().boundingBox()
+      const rand = await zeile.boundingBox()
+      const k = await knopf.boundingBox()
+      if (!symbol || !rand || !k) throw new Error('nothing drawn')
+      // Der Name bleibt neben seinem Symbol, der Knopf endet am rechten Rand, auch in der zweiten Zeile.
+      expect(name.links).toBeGreaterThan(symbol.x + symbol.width)
+      expect(Math.abs(rand.x + rand.width - (k.x + k.width))).toBeLessThan(1)
+    }
+    if (process.env.NEXMAIL_E2E_BILDER) await kasten.screenshot({ path: `${process.env.NEXMAIL_E2E_BILDER}/kasten-${width}.png` })
+  }
+  for (const i of namen.keys()) await eintragWeg(page, `schmal${i}`)
+})
