@@ -11,6 +11,7 @@ Was in jeder App gleich ist, pruefen die Vertragstests in ``tests/nexoidc``. Hie
 
 from __future__ import annotations
 
+import html
 import re
 import sys
 from pathlib import Path
@@ -378,17 +379,52 @@ def test_without_a_session_a_bounced_linking_ends_refused(betreiber, sso):
 # --- Ein Konto ohne Passwort verknuepft einen weiteren Anbieter (oidc 1.4.0, Issue 39) ------------------------------
 
 
-def rueckkehr_im_browser(klient: TestClient, fake, url: str, *, vorbau: str = ""):
+#: ``Sec-Fetch-Site`` beim ersten und beim zweiten Aufruf. Ueber einfaches ``http`` (ausser ``localhost``) fehlt der Kopf.
+HTTPS = ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-origin"})
+HTTP: tuple[dict[str, str], dict[str, str]] = ({}, {})
+
+
+def durchgereicht(seite) -> str:
+    """Wohin die Durchreiche-Seite den Browser schickt."""
+    assert seite.status_code == 200, (seite.status_code, seite.headers)
+    gefunden = re.search(r'http-equiv="refresh" content="0;url=([^"]+)"', seite.text)
+    assert gefunden, seite.text[:300]
+    return html.unescape(gefunden.group(1))
+
+
+def rueckkehr_im_browser(klient: TestClient, fake, url: str, *, vorbau: str = "", koepfe=HTTPS):
     """Die Rueckkehr vom Anbieter, wie ein Browser sie macht: Das Sitzungs-Cookie ist ``SameSite=strict`` und bleibt
     beim ersten Aufruf weg (``TestClient`` schickte es mit), nexmail reicht einmal durch, dann faehrt es mit."""
     zurueck = f"{urlsplit(parse_qs(urlsplit(url).query)['redirect_uri'][0]).path}?{urlencode(fake.authorize(url))}"
     sitzung = klient.cookies.get("nexmail_sitzung")
     klient.cookies.delete("nexmail_sitzung")
-    erst = klient.get(zurueck, headers={"Sec-Fetch-Site": "cross-site"})
-    assert erst.status_code == 200 and 'http-equiv="refresh"' in erst.text, (erst.status_code, erst.headers)
-    assert f'url={zurueck.replace("&", "&amp;")}"' in erst.text
+    weiter = durchgereicht(klient.get(zurueck, headers=koepfe[0]))
+    assert weiter.startswith(f"{zurueck}&"), weiter
     klient.cookies.set("nexmail_sitzung", sitzung, path=f"{vorbau}/api")
-    return klient.get(zurueck, headers={"Sec-Fetch-Site": "same-origin"})
+    return klient.get(weiter, headers=koepfe[1])
+
+
+@pytest.mark.parametrize("koepfe", [HTTPS, HTTP], ids=["https", "http"])
+def test_linking_with_a_password_works_over_https_and_plain_http(betreiber, sso, koepfe):
+    """Bis 0.42.0 hing das Durchreichen an ``Sec-Fetch-Site: cross-site``. Ueber ``http://<Adresse im Heimnetz>``
+    schickt kein Browser den Kopf, und jedes Verknuepfen endete mit ``oidc_link_mismatch``."""
+    anbieter_anlegen(betreiber, sso)
+    url = betreiber.post("/api/oidc/sso/link", json={"password": PASSWORT}).json()["url"]
+    assert ziel(rueckkehr_im_browser(betreiber, sso, url, koepfe=koepfe)) == "/konto/sicherheit?linked=sso"
+    assert verknuepft(BETREIBER) == {("sso", "person-1")}
+
+
+@pytest.mark.parametrize("koepfe", [HTTPS, HTTP], ids=["https", "http"])
+def test_a_linking_bounces_only_once_when_the_session_stays_away(betreiber, sso, koepfe):
+    """Wer wirklich abgemeldet ist, landet nach einem Durchreichen auf der Kontoseite, nie in einer Schleife."""
+    anbieter_anlegen(betreiber, sso)
+    zurueck = _link_zurueck(betreiber, sso)
+    betreiber.cookies.delete("nexmail_sitzung")
+    weiter = durchgereicht(betreiber.get(zurueck, headers=koepfe[0]))
+    # Auch wenn der Browser den zweiten Aufruf noch als fremd ausweist oder gar nichts sagt.
+    dann = betreiber.get(weiter, headers=koepfe[0])
+    assert ziel(dann) == "/konto/sicherheit?error=oidc_link_mismatch"
+    assert verknuepft(BETREIBER) == set()
 
 
 def _anna_ohne_passwort(betreiber, sso) -> TestClient:
@@ -422,7 +458,8 @@ def verknuepft(name: str) -> set[tuple[str, str]]:
         )
 
 
-def test_an_account_without_a_password_moves_to_another_provider(betreiber, sso, netz):
+@pytest.mark.parametrize("koepfe", [HTTPS, HTTP], ids=["https", "http"])
+def test_an_account_without_a_password_moves_to_another_provider(betreiber, sso, netz, koepfe):
     """Issue 39 im Ganzen: ueber den alten Anbieter gekommen, kein Passwort. Bestaetigen beim alten, weiter zum neuen,
     verknuepft; danach den alten loesen und ueber den neuen anmelden. Beide Rueckkehren sehen die Sitzung erst nach dem
     Durchreichen."""
@@ -436,10 +473,10 @@ def test_an_account_without_a_password_moves_to_another_provider(betreiber, sso,
     assert start.status_code == 200, start.text
     beim_alten = start.json()["url"]
     assert beim_alten.startswith(f"{sso.base}/authorize?") and "max_age=300" in beim_alten
-    beim_neuen = ziel(rueckkehr_im_browser(anna, sso, beim_alten))
+    beim_neuen = ziel(rueckkehr_im_browser(anna, sso, beim_alten, koepfe=koepfe))
     assert beim_neuen.startswith(f"{neu.base}/authorize?"), beim_neuen
     assert verknuepft("anna") == {("sso", "p-anna")}, "das Bestaetigen allein verknuepft nichts"
-    assert ziel(rueckkehr_im_browser(anna, neu, beim_neuen)) == "/konto/sicherheit?linked=neu"
+    assert ziel(rueckkehr_im_browser(anna, neu, beim_neuen, koepfe=koepfe)) == "/konto/sicherheit?linked=neu"
     assert verknuepft("anna") == {("sso", "p-anna"), ("neu", "n-anna")}
     assert verknuepft(BETREIBER) == set() and wer(anna) == "anna"
 

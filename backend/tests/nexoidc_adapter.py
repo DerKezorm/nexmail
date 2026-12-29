@@ -13,6 +13,8 @@ skips them, and ``tests/test_oidc_app.py`` checks the invitation through a provi
 
 from __future__ import annotations
 
+import html
+import re
 import secrets
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -34,6 +36,16 @@ from app.services import einladung as einladungsdienst
 from app.services.oidc_store import SqlStore
 
 OPERATOR = "operator"
+
+
+class _Browser(TestClient):
+    """Follows nexmail's bounce page like a browser: a linking that comes back without the session (``SameSite=strict``)
+    is called once more from nexmail's own page (``routers/oidc._durchreichen``)."""
+
+    def get(self, url: Any, **kwargs: Any) -> httpx.Response:
+        answer = super().get(url, **kwargs)
+        page = re.search(r'http-equiv="refresh" content="0;url=([^"]+)"', answer.text) if answer.status_code == 200 else None
+        return super().get(html.unescape(page.group(1)), **kwargs) if page else answer
 
 
 class Adapter(StandardAdapter):
@@ -75,7 +87,7 @@ class Adapter(StandardAdapter):
         get_settings().client_ip = self._client_ip
 
     def browser(self) -> TestClient:
-        return TestClient(app, base_url="http://testserver", follow_redirects=False)
+        return _Browser(app, base_url="http://testserver", follow_redirects=False)
 
     def operator(self) -> TestClient:
         if self._operator is None:

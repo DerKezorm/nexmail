@@ -211,6 +211,10 @@ async def start(slug: str, request: Request, db: DbSession, invite: str | None =
     return _weiter(redirect)
 
 
+#: Haengt an der Rueckkehr, die ``_durchreichen`` noch einmal aufruft: Sie war schon hier, ein zweites Mal gibt es nicht.
+DURCHGEREICHT = "durchgereicht"
+
+
 def _durchreichen(request: Request) -> HTMLResponse:
     """Eine Seite, die dieselbe Rueckkehr noch einmal aufruft, diesmal von nexmails eigener Seite aus.
 
@@ -218,8 +222,13 @@ def _durchreichen(request: Request) -> HTMLResponse:
     (eine Navigation von fremder Seite). Beim Verknuepfen muss die Rueckkehr aber die Sitzung sehen, bei beiden
     Schritten (``gestartet.linking``: auch die Bestaetigung eines Kontos ohne Passwort). Ein
     zweiter Aufruf, den nexmails eigene Seite ausloest, ist eine Navigation derselben Seite: Dann faehrt es mit.
-    Nichts ist bis hierher verbraucht (``state`` und Code gelten noch), und ohne Skript (``script-src 'self'``)."""
-    ziel = html.escape(str(request.url.path) + ("?" + request.url.query if request.url.query else ""), quote=True)
+    Nichts ist bis hierher verbraucht (``state`` und Code gelten noch), und ohne Skript (``script-src 'self'``).
+
+    ⚠️ **Ob die Rueckkehr schon einmal hier war, sagt die Marke in der Adresse, nicht ``Sec-Fetch-Site``.** Den Kopf
+    schicken Browser nur ueber https und an ``localhost``. Bis 0.42.0 hing das Durchreichen allein an ihm, und ueber
+    ``http://<Adresse im Heimnetz>`` scheiterte jedes Verknuepfen mit ``oidc_link_mismatch``."""
+    frage = (request.url.query + "&" if request.url.query else "") + f"{DURCHGEREICHT}=1"
+    ziel = html.escape(f"{request.url.path}?{frage}", quote=True)
     ziel = html.escape(get_settings().url_base, quote=True) + ziel
     seite = (
         "<!doctype html><html><head><meta charset=\"utf-8\">"
@@ -263,7 +272,8 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
     if (
         gestartet is not None
         and gestartet.linking
-        and request.headers.get("sec-fetch-site", "").lower() == "cross-site"
+        and DURCHGEREICHT not in request.query_params
+        and request.headers.get("sec-fetch-site", "").lower() != "same-origin"
         and _sitzungskonto(request, db) is None
     ):
         return _durchreichen(request)

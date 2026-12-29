@@ -19,6 +19,8 @@ export const PORT = 8496
 export const PROVIDER_PORT = 8497
 /** Ein zweiter Anbieter, für den Umzug eines Kontos ohne Passwort (35). */
 export const OTHER_PROVIDER_PORT = 8498
+/** nexmail unter einem Namen, der nicht `localhost` ist (36): Über `http` schickt der Browser dort kein `Sec-Fetch-Site`. */
+export const HOME_NETWORK_NAME = 'nexmail.test'
 
 function datenordner(): string {
   if (process.env.NEXMAIL_E2E_DATA) return process.env.NEXMAIL_E2E_DATA
@@ -49,7 +51,10 @@ export default defineConfig({
     locale: 'de-DE',
     storageState: ANGEMELDET,
     // Ein schon vorhandener Chromium, wenn der zur Playwright-Fassung fehlt (nie ein Download im Lauf).
-    launchOptions: process.env.NEXMAIL_E2E_CHROMIUM ? { executablePath: process.env.NEXMAIL_E2E_CHROMIUM } : {},
+    launchOptions: {
+      ...(process.env.NEXMAIL_E2E_CHROMIUM ? { executablePath: process.env.NEXMAIL_E2E_CHROMIUM } : {}),
+      args: [`--host-resolver-rules=MAP ${HOME_NETWORK_NAME} 127.0.0.1`],
+    },
   },
   webServer: [
     {

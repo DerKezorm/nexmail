@@ -9,7 +9,7 @@
  * Anbieter nicht mit; die Rückkehr reicht deshalb einmal über nexmails eigene Seite durch. Genau das prüft der erste
  * Teil von 33 in einem echten Chromium, was kein Server-Test kann.
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Request } from '@playwright/test'
 
 const PROVIDER = 'http://localhost:8497'
 /** Der zweite Anbieter, zu dem ein Konto umzieht (35). */
@@ -219,4 +219,54 @@ test('35: an account without a password moves from one provider to another', asy
   await wieder.close()
   await eintragWeg(page, 'alt')
   await eintragWeg(page, 'neu')
+})
+
+test('36: linking works over plain http under a name of the home network', async ({ page, browser }) => {
+  // Über http und nicht auf localhost schickt der Browser kein `Sec-Fetch-Site`. Bis 0.42.0 hing das Durchreichen
+  // daran, und jedes Verknüpfen endete mit „gehört zu einem anderen Konto“.
+  await eintragWeg(page, 'heim')
+  const angelegt = await page.request.post('/api/oidc/admin/providers', {
+    data: { label: 'Heim', slug: 'heim', issuer: PROVIDER, client_id: 'e2e-client', client_secret: `e2e-${Date.now()}` },
+  })
+  expect(angelegt.ok(), await angelegt.text()).toBe(true)
+  await naechstePerson({ sub: 'betreiber-36', preferred_username: 'jemand' })
+
+  const nexmail = 'http://nexmail.test:8496'
+  const kontext = await browser.newContext({ baseURL: nexmail, storageState: { cookies: [], origins: [] } })
+  const seite = await kontext.newPage()
+  await seite.goto('/')
+  const angemeldet = await seite.evaluate(
+    async (passwort) =>
+      (
+        await fetch('/api/auth/anmelden', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ benutzername: 'betreiber', passwort }),
+        })
+      ).status,
+    PASSWORT,
+  )
+  expect(angemeldet).toBe(200)
+
+  await seite.goto('/konto/sicherheit')
+  const zeile = seite.getByTestId('anmeldeanbieter-konto').getByRole('listitem').filter({ hasText: 'Heim' })
+  await zeile.getByRole('button', { name: 'Verknüpfen' }).click()
+  const fenster = seite.getByRole('dialog')
+  await fenster.getByLabel('Passwort').fill(PASSWORT)
+  const rueckkehren: Request[] = []
+  seite.on('request', (r) => {
+    if (r.isNavigationRequest() && r.url().startsWith(`${nexmail}/api/oidc/heim/callback`)) {
+      rueckkehren.push(r)
+    }
+  })
+  await fenster.getByRole('button', { name: 'Verknüpfen' }).click()
+  await expect(seite.getByRole('status').filter({ hasText: 'Dein Konto ist jetzt mit Heim verknüpft.' })).toBeVisible()
+  // Zweimal zurück, und beide Male ohne den Kopf: Sonst prüfte dieser Fall gar nicht, was er soll.
+  const koepfe = await Promise.all(rueckkehren.map((r) => r.allHeaders()))
+  expect(koepfe.map((k) => [k.host, k['sec-fetch-site']])).toEqual([
+    ['nexmail.test:8496', undefined],
+    ['nexmail.test:8496', undefined],
+  ])
+  await kontext.close()
+  await eintragWeg(page, 'heim')
 })
