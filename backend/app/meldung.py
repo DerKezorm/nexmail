@@ -30,6 +30,13 @@ from typing import Any
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+
+#: Die Kennung des Kontenmoduls, wenn ein Konto ohne Passwort eine Aenderung mit einer frischen Anmeldung beim Anbieter
+#: bestaetigen muss. Ihre Antwort nennt die Anbieter des Kontos (``werte.providers``), die Oberflaeche macht daraus
+#: Knoepfe (``frontend/src/lib/nochmalAnmelden.ts``).
+FRISCHE_ANMELDUNG = "fresh_sign_in_needed"
 
 
 class Meldung(Exception):
@@ -86,7 +93,7 @@ class MeldungHttp(HTTPException):
         return cls(status_code or fehler.status, fehler.kennung, fehler.werte, headers)
 
 
-async def als_antwort(_request, fehler: HTTPException) -> JSONResponse:
+async def als_antwort(request, fehler: HTTPException) -> JSONResponse:
     """Der Handler: hängt ``werte`` an, wenn welche da sind.
 
     ⚠️ **Er ersetzt FastAPIs eigenen Handler für ``HTTPException``.** Ohne das
@@ -96,6 +103,12 @@ async def als_antwort(_request, fehler: HTTPException) -> JSONResponse:
     """
     inhalt: dict[str, Any] = {"detail": fehler.detail}
     werte = getattr(fehler, "werte", None)
+    if fehler.detail == FRISCHE_ANMELDUNG:
+        # Wo sich das Konto neu anmelden kann, weiss nur, wer die Sitzung kennt: hier, einmal fuer alle Wege, die das
+        # verlangen. Im Fadenvorrat, die Datenbank haelt die Ereignisschleife nicht auf.
+        from .services.oidc_store import anbieter_der_sitzung
+
+        werte = {**(werte or {}), "providers": await run_in_threadpool(anbieter_der_sitzung, request)}
     if werte:
         inhalt["werte"] = werte
     return JSONResponse(

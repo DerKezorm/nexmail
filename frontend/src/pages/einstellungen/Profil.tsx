@@ -21,6 +21,7 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, type Ich } from '../../api/client'
 import { AccountButton } from '../../components/AccountButton'
+import { NochmalAnmelden } from '../../components/NochmalAnmelden'
 import { useAccountQuestion } from '../../components/AccountQuestion'
 import { Profilbild } from '../../components/Profilbild'
 import { EINGEBAUT, eigeneSprachen, spracheSetzen, spracheWieDerBrowser } from '../../i18n'
@@ -67,6 +68,7 @@ export function Profil({
   const [adresse, setAdresse] = useState(ich?.kontaktadresse ?? '')
   const [laeuft, setLaeuft] = useState(false)
   const [fehler, setFehler] = useState('')
+  const [grund, setGrund] = useState<unknown>(null)
   const [erledigt, setErledigt] = useState('')
 
   /* ⚠️ Nachziehen, wenn `ich` später eintrifft — beim ersten Rendern ist es
@@ -91,6 +93,7 @@ export function Profil({
       return true
     } catch (f) {
       setFehler(servermeldung(f, t('anmeldung.fehler_allgemein')))
+      setGrund(f)
       return false
     } finally {
       setLaeuft(false)
@@ -299,7 +302,12 @@ export function Profil({
   return (
     <div className="flex flex-col gap-6">
       <div aria-live="polite" className="flex flex-col gap-2 empty:hidden">
-        {fehler && <Notice tone="danger">{fehler}</Notice>}
+        {fehler && (
+          <Notice tone="danger">
+            {fehler}
+            <NochmalAnmelden grund={grund} />
+          </Notice>
+        )}
         {erledigt && !fehler && <Notice tone="ok">{erledigt}</Notice>}
       </div>
 

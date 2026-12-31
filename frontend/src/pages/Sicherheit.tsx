@@ -33,6 +33,7 @@ import { appPfad } from '../lib/basis'
 import { KONTO_RUECKWEG } from '../lib/kontorueckweg'
 import { pfadVon } from './einstellungen/bereiche'
 import { confirmOf } from '../lib/accountButton'
+import { nochmalAnmelden } from '../lib/nochmalAnmelden'
 import { servermeldung } from '../lib/servermeldung'
 import { PAGES, pageOrder, passwordChanged, type PagePart } from '../vendor/nexkonten/konten'
 import { PasskeysBox, SecondFactorBoxes, SessionsBox, type SecurityAccount } from '../vendor/nexkonten/SecurityBoxes'
@@ -101,6 +102,8 @@ export function Sicherheit({
   const nachAenderung = () => neuLaden.current?.()
   const [aufrufe] = useState(() => sicherheitsAufrufe(setPasskeys, () => neuLaden.current?.()))
   const problem = (f: unknown) => servermeldung(f, t('anmeldung.fehler_allgemein'))
+  /* konten 1.5.0: Verlangt der Server eine frische Anmeldung, steht im Fenster der Knopf zum Anbieter. */
+  const wieder = (f: unknown) => nochmalAnmelden(f, t)
   const konto = sicherheitskonto(ich, passkeys)
 
   async function mit<T>(tun: () => Promise<T>) {
@@ -200,7 +203,7 @@ export function Sicherheit({
     /* konten 1.4.0: zweiter Faktor und Wiederherstellungscodes sind EIN Baustein des Moduls (zwei Kästen); er steht
        an der Stelle des zweiten Faktors, die Codes gleich darunter wie bisher. */
     secondFactor: () => (
-      <SecondFactorBoxes t={t} problem={problem} language={i18n.language} account={konto} calls={aufrufe} onChanged={nachAenderung} />
+      <SecondFactorBoxes t={t} problem={problem} language={i18n.language} account={konto} calls={aufrufe} onChanged={nachAenderung} signInAgain={wieder} />
     ),
     recoveryCodes: () => null,
     /* Steht, sobald der Betreiber Passkeys erlaubt; vorhandene stehen auch sonst da, damit man sie entfernen kann.
@@ -214,6 +217,7 @@ export function Sicherheit({
         calls={aufrufe}
         onChanged={nachAenderung}
         signInHref={appPfad(pfadVon('sign-in'))}
+        signInAgain={wieder}
       />
     ),
     sessions: () => (

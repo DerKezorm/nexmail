@@ -15,7 +15,7 @@ import html
 import re
 import sys
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1169,3 +1169,90 @@ def test_my_providers_mark_the_one_an_account_without_password_depends_on(betrei
     assert wer(klient) == "ohne"
     ohne_passwort = {**zeile, "only": True, "confirm": "provider", "confirm_label": "SSO"}
     assert klient.get("/api/oidc/me").json() == [ohne_passwort]
+
+
+# --- Frisch anmelden: die Absage nennt die Anbieter, der Start fragt neu, der Weg zurueck fuehrt auf die Seite ---------
+
+
+def _sitzungen_altern(name: str) -> None:
+    """Alle Sitzungen des Kontos sind sechs Minuten alt: nicht mehr frisch (hoechstens fuenf)."""
+    from datetime import timedelta
+
+    from app.models import Sitzung
+
+    with SessionLocal() as db:
+        for sitzung in db.scalars(select(Sitzung).join(Benutzer, Benutzer.id == Sitzung.benutzer_id).where(Benutzer.benutzername == name)):
+            sitzung.angelegt = sitzung.angelegt - timedelta(minutes=6)
+        db.commit()
+
+
+def _frisch_beim_anbieter(klient: TestClient, fake, seite: str = "/settings/security", *, antwort: dict | None = None):
+    """Der Knopf unter der Absage: hin mit ``fresh=1`` und ``next``, zurueck mit der Antwort des Anbieters."""
+    beim_anbieter = ziel(klient.get("/api/oidc/sso/start", params={"fresh": "1", "next": seite}))
+    frage = parse_qs(urlsplit(beim_anbieter).query)
+    assert frage["prompt"] == ["login"] and "max_age" not in frage
+    pfad = urlsplit(frage["redirect_uri"][0]).path
+    zurueck = antwort and {**antwort, "state": frage["state"][0]} or fake.authorize(beim_anbieter)
+    return klient.get(f"{pfad}?{urlencode(zurueck)}")
+
+
+def test_an_account_without_a_password_is_led_to_its_provider_and_back(betreiber, sso, netz):
+    anbieter_anlegen(betreiber, sso)
+    anna = _anna_ohne_passwort(betreiber, sso)
+    # Ein zweiter Anbieter, mit dem nur der Betreiber verknuepft ist: fuer anna kein Weg.
+    verknuepfen(betreiber, _neuer_anbieter(betreiber, netz), "neu")
+    _sitzungen_altern("anna")
+    aendern = {"adresse": "neu@example.com", "passwort": ""}
+    absage = anna.put("/api/auth/ich/kontaktadresse", json=aendern)
+    assert (absage.status_code, absage.json()["detail"]) == (403, "fresh_sign_in_needed"), absage.text
+    assert absage.json()["werte"]["providers"] == [{"slug": "sso", "label": "SSO"}]
+    # Der gewoehnliche Start fragt nicht neu.
+    assert "prompt" not in parse_qs(urlsplit(ziel(anna.get("/api/oidc/sso/start"))).query)
+    assert ziel(_frisch_beim_anbieter(anna, sso)) == "/settings/security"
+    assert wer(anna) == "anna"
+    assert anna.put("/api/auth/ich/kontaktadresse", json=aendern).status_code == 200
+    # Die Seite galt fuer diesen einen Weg.
+    assert ziel(hin_und_zurueck(anna, sso)) == "/"
+    # Ein abgeschalteter Anbieter ist keiner.
+    _sitzungen_altern("anna")
+    with SessionLocal() as db:
+        eintrag = db.scalar(select(OidcAnbieter).where(OidcAnbieter.kuerzel == "sso"))
+        eintrag.eingeschaltet = False
+        db.commit()
+    assert anna.put("/api/auth/ich/kontaktadresse", json=aendern).json()["werte"]["providers"] == []
+
+
+def test_a_fresh_sign_in_that_fails_says_so_on_the_account_page(betreiber, sso):
+    """Die Sitzung von vorher gilt noch: Auf der Anmeldeseite saehe den Fehler niemand."""
+    anbieter_anlegen(betreiber, sso)
+    anna = _anna_ohne_passwort(betreiber, sso)
+    weg = ziel(_frisch_beim_anbieter(anna, sso, antwort={"error": "access_denied"}))
+    assert weg.startswith("/konto/sicherheit?error=oidc_")
+    assert wer(anna) == "anna"
+    # Eine Seite aus einem Anlauf, der nie zurueckkam, gilt fuer den naechsten nicht.
+    anna.get("/api/oidc/sso/start", params={"fresh": "1", "next": "/settings/profile"})
+    assert ziel(hin_und_zurueck(anna, sso)) == "/"
+
+
+def test_the_page_goes_along_through_the_second_step(betreiber, sso):
+    _konto_ohne_passwort(betreiber, sso)
+    anna = browser()
+    weg = ziel(_frisch_beim_anbieter(anna, sso, "/settings/profile"))
+    # Ueber http legt niemand einen Passkey an; dann ist das Konto verschont und gleich da.
+    assert weg == "/settings/profile"
+    assert betreiber.put("/api/einstellungen", json={"oeffentliche_adresse": ADRESSE, "zeitzone": "UTC", "adresse_bestaetigt": True}).status_code == 200
+    anna = _https_browser()
+    assert ziel(_frisch_beim_anbieter(anna, sso, "/settings/profile")) == "/anmelden?schritt=einrichten&weiter=%2Fsettings%2Fprofile"
+
+
+@pytest.mark.parametrize("seite", ["//evil.example.org", "https://evil.example.org", "/settings/../api", "/settings/x?y=1", "/anmelden", "/settings/a\nb", "/settings/security\n", ""])
+def test_only_a_page_of_the_own_settings_is_a_way_back(betreiber, sso, seite):
+    anbieter_anlegen(betreiber, sso)
+    anna = _anna_ohne_passwort(betreiber, sso)
+    assert ziel(_frisch_beim_anbieter(anna, sso, seite)) == "/"
+    # Auch nicht aus einem Cookie, das jemand anders gesetzt hat.
+    beim_anbieter = ziel(anna.get("/api/oidc/sso/start"))
+    pfad = urlsplit(parse_qs(urlsplit(beim_anbieter).query)["redirect_uri"][0]).path
+    antwort = anna.get(f"{pfad}?{urlencode(sso.authorize(beim_anbieter))}", headers={"cookie": "; ".join(
+        [f"{c.name}={c.value}" for c in anna.cookies.jar] + [f"nexmail_oidc_seite={quote(seite, safe='')}"])})
+    assert ziel(antwort) == "/"

@@ -142,4 +142,16 @@ describe('Code-Schritt', () => {
     expect(document.body.textContent).not.toContain('anmeldung.code_titel')
     expect(window.location.search).toBe('')
   })
+
+  it('kommt nach einer frischen Anmeldung auf die Seite zurück, von der sie ausging, und nur auf eine der Einstellungen', async () => {
+    for (const [weiter, pfad] of [['/settings/security', '/settings/security'], ['//evil.example.org', '/'], ['/oauth/authorize', '/']]) {
+      window.history.replaceState(null, '', `/anmelden?schritt=code&weiter=${encodeURIComponent(weiter)}`)
+      act(() => root.unmount())
+      root = createRoot(box)
+      await zeigen(MIT_PASSWORT)
+      expect(document.body.textContent).toContain('anmeldung.code_titel')
+      expect(window.location.pathname + window.location.search).toBe(pfad)
+    }
+    window.history.replaceState(null, '', '/')
+  })
 })

@@ -16,6 +16,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { appPfad, ohneBasis } from '../lib/basis'
+import { einstellungsseite } from '../lib/nochmalAnmelden'
 import { Torbogen } from '../components/Torbogen'
 import { AccountButton } from '../components/AccountButton'
 import { Checkbox, Field, OrLine, TextLink } from '../vendor/nexui'
@@ -68,6 +69,9 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
       return schritt === 'code' || schritt === 'einrichten' || schritt === 'passkey' ? schritt : 'passwort'
     })(),
   )
+  // Nach einer frischen Anmeldung mit zweitem Schritt (`?schritt=…&weiter=`): die Seite, von der sie ausging. Einmal
+  // gelesen, die Adresse wird gleich aufgeräumt.
+  const [danach] = useState(() => einstellungsseite(new URLSearchParams(window.location.search).get('weiter')) || '/')
   const [benutzername, setBenutzername] = useState('')
   const [passwort, setPasswort] = useState('')
   // „Angemeldet bleiben“ (Kontenmodul Teil 2), ab Werk an: 30 Tage, gleitend. Aus: Schluss mit dem Browser,
@@ -128,9 +132,9 @@ export function AnmeldePage({ modus, aufModus, aufFertig, aufVergessen }: Props)
     /* Die Zustimmung eines KI-Programms und die Seite einer Rückfrage (Modul mcp) bleiben nach der Anmeldung stehen. */
     const mcpSeite = /^\/(oauth\/authorize|mcp\/requests\/[^/]+|connect\/app|connect\/return)$/.test(ohneBasis(window.location.pathname) ?? '')
     if (!mcpSeite && (abfrage.has('error') || abfrage.has('schritt') || window.location.pathname !== appPfad('/'))) {
-      window.history.replaceState(null, '', appPfad('/'))
+      window.history.replaceState(null, '', appPfad(danach))
     }
-  }, [t])
+  }, [t, danach])
 
   useEffect(() => {
     if (lage !== 'einrichten') return

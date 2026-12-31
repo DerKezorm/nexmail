@@ -16,10 +16,12 @@ Schreibweise, solange er derselbe bleibt. Einzelheiten in ``models.OidcAnbieter`
 
 from __future__ import annotations
 
+from fastapi import Request
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .. import crypto
+from ..db import SessionLocal
 from ..models import Benutzer, Einladung, OidcAnbieter, OidcVerknuepfung, utcnow
 from ..vendor.nexoidc import protocol
 from ..vendor.nexoidc.errors import OidcError
@@ -399,3 +401,21 @@ class SqlStore:
 
     def rollback(self) -> None:
         self.db.rollback()
+
+
+def anbieter_der_sitzung(request: Request) -> list[dict[str, str]]:
+    """Wo sich das Konto dieser Browser-Sitzung neu anmelden kann: die eingeschalteten Anbieter, mit denen es verknuepft
+    ist, in der Reihenfolge der Liste. Leer ohne Sitzung (auch bei einem Geraet mit Token)."""
+    from .sitzung import holen
+
+    with SessionLocal() as db:
+        sitzung = holen(db, request)
+        if sitzung is None:
+            return []
+        store = SqlStore(db)
+        verknuepft = {link.provider_id for link in store.links_of_account(store.konto_nummer(sitzung.benutzer))}
+        return [
+            {"slug": eintrag.slug, "label": eintrag.label}
+            for eintrag in store.list_providers()
+            if eintrag.enabled and eintrag.id in verknuepft
+        ]

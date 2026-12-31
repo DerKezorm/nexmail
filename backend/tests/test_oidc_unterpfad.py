@@ -281,3 +281,20 @@ def test_an_account_without_a_password_links_another_provider_under_a_sub_path(b
         fertig = rueckkehr_im_browser(anna, neu, beim_neuen, vorbau=VORBAU).headers["location"]
         assert "/konto/sicherheit?linked=neu" in fertig, fertig
     assert verknuepft("anna") == {("sso", "p-anna"), ("neu", "n-anna")}
+
+
+def test_a_fresh_sign_in_leads_back_to_the_page_under_a_sub_path(betreiber, sso, unterpfad):
+    """Die Oberflaeche nennt die Seite ohne Vorbau (``ohneBasis``), der Rueckweg traegt ihn, einmal."""
+    anbieter_anlegen(betreiber, sso)
+    with SessionLocal() as db:
+        _, schluessel = einladungsdienst.aussprechen(db, benutzername="anna", adresse="anna@example.com")
+    sso.person = {"sub": "p-anna", "preferred_username": "anna"}
+    with TestClient(BasisPfadMiddleware(app, VORBAU), base_url="http://testserver", follow_redirects=False) as anna:
+        for frage, ziel in (
+            ({"invite": schluessel}, "/"),
+            ({"fresh": "1", "next": "/settings/security"}, f"{VORBAU}/settings/security"),
+        ):
+            hin = anna.get(f"{VORBAU}/api/oidc/sso/start", params=frage).headers["location"]
+            herein = anna.get(f"{VORBAU}/api/oidc/sso/callback?{urlencode(sso.authorize(hin))}")
+            # (Die Startseite steht beim Import der Anwendung fest, ohne Vorbau.)
+            assert herein.headers["location"] == ziel

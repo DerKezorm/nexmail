@@ -21,7 +21,9 @@ import { Mail, Users } from 'lucide-react'
 import { modulAnfrage, api } from '../api/client'
 import type { Ich } from '../api/client'
 import { AccountButton } from '../components/AccountButton'
+import { NochmalAnmelden } from '../components/NochmalAnmelden'
 import { confirmOf } from '../lib/accountButton'
+import { nochmalAnmelden } from '../lib/nochmalAnmelden'
 import { servermeldung } from '../lib/servermeldung'
 import {
   ACCOUNT_LIST,
@@ -111,20 +113,23 @@ function tagUndZeit(wann: string, sprache: string): string {
   return new Date(wann).toLocaleString(sprache, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-/** Ein Aufruf mit „läuft“ und dem Fehler als Satz. */
+/** Ein Aufruf mit „läuft“, dem Fehler als Satz und der Absage selbst (`grund`, für den Weg zu einer frischen Anmeldung). */
 function useVorgang() {
   const { t } = useTranslation()
   const [laeuft, setLaeuft] = useState(false)
   const [fehler, setFehler] = useState('')
+  const [grund, setGrund] = useState<unknown>(null)
   const los = useCallback(
     async (aufruf: () => Promise<unknown>) => {
       setFehler('')
+      setGrund(null)
       setLaeuft(true)
       try {
         await aufruf()
         return true
       } catch (f) {
         setFehler(servermeldung(f, t('anmeldung.fehler_allgemein')))
+        setGrund(f)
         return false
       } finally {
         setLaeuft(false)
@@ -132,7 +137,7 @@ function useVorgang() {
     },
     [t],
   )
-  return { laeuft, fehler, setFehler, los }
+  return { laeuft, fehler, grund, setFehler, los }
 }
 
 /** Die Marken einer Zeile oder Einladung im Aussehen des Bausatzes; ein Tag in nexmails Schreibweise. */
@@ -425,7 +430,12 @@ function Verwalten({
               )}
             </ButtonGroup>
           ))}
-          {vorgang.fehler && <Notice tone="danger">{vorgang.fehler}</Notice>}
+          {vorgang.fehler && (
+            <Notice tone="danger">
+              {vorgang.fehler}
+              <NochmalAnmelden grund={vorgang.grund} />
+            </Notice>
+          )}
         </div>
       </Dialog>
       {wartend && (
@@ -552,6 +562,8 @@ function Bestaetigen({
     return { weg: false, ichAuch: false }
   }
 
+  const wieder = nochmalAnmelden(vorgang.grund, t).length > 0
+
   return (
     <ConfirmDialog
       title={t(handlung.label, handlung.values)}
@@ -559,7 +571,7 @@ function Bestaetigen({
       cancel={t('aktion.abbrechen')}
       closeLabel={t('aktion.schliessen')}
       busy={vorgang.laeuft}
-      error={vorgang.fehler || undefined}
+      error={wieder ? undefined : vorgang.fehler || undefined}
       confirmDisabled={feldZeigen && !passwort}
       onCancel={aufAbbrechen}
       onConfirm={() => {
@@ -581,6 +593,15 @@ function Bestaetigen({
           value={passwort}
           onChange={(e) => setPasswort(e.target.value)}
         />
+      )}
+      {/* Verlangt der Server eine frische Anmeldung, steht der Satz mit dem Knopf zum Anbieter darunter. */}
+      {wieder && (
+        <div>
+          <p role="alert" className="m-0 text-sm leading-5 text-[var(--nexui-danger)]">
+            {vorgang.fehler}
+          </p>
+          <NochmalAnmelden grund={vorgang.grund} />
+        </div>
       )}
     </ConfirmDialog>
   )
@@ -632,7 +653,12 @@ function Benennen({
         {betreiberHatPasswort && (
           <Field label={t('account.currentPassword')} type="password" autoComplete="current-password" value={passwort} onChange={(e) => setPasswort(e.target.value)} />
         )}
-        {vorgang.fehler && <Notice tone="danger">{vorgang.fehler}</Notice>}
+        {vorgang.fehler && (
+          <Notice tone="danger">
+            {vorgang.fehler}
+            <NochmalAnmelden grund={vorgang.grund} />
+          </Notice>
+        )}
         <div className="flex flex-wrap justify-end gap-2">
           <AccountButton name="cancel" onClick={aufSchliessen}>
             {t('aktion.abbrechen')}
@@ -724,7 +750,12 @@ function PasswortLink({
           {betreiberHatPasswort && (
             <Field label={t('account.currentPassword')} type="password" autoComplete="current-password" value={passwort} onChange={(e) => setPasswort(e.target.value)} />
           )}
-          {vorgang.fehler && <Notice tone="danger">{vorgang.fehler}</Notice>}
+          {vorgang.fehler && (
+            <Notice tone="danger">
+              {vorgang.fehler}
+              <NochmalAnmelden grund={vorgang.grund} />
+            </Notice>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <AccountButton name="cancel" onClick={aufSchliessen}>
               {t('aktion.abbrechen')}
@@ -820,7 +851,12 @@ function Einladungsfenster({
             />
           )}
           {felder.includes('sendMail') && <CheckboxRow label={t(INVITE_DIALOG.sendMail)} checked={senden} onChange={setSenden} />}
-          {vorgang.fehler && <Notice tone="danger">{vorgang.fehler}</Notice>}
+          {vorgang.fehler && (
+            <Notice tone="danger">
+              {vorgang.fehler}
+              <NochmalAnmelden grund={vorgang.grund} />
+            </Notice>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <AccountButton name="cancel" onClick={aufSchliessen}>
               {t('aktion.abbrechen')}

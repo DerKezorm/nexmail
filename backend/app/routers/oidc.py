@@ -11,7 +11,7 @@ nur, was nexmail dazugibt: Sitzung, zweiter Faktor, Bremse, Passwort, Betreiber 
 | PUT, DELETE | ``/api/oidc/admin/providers/{id}`` | Betreiber: speichern, entfernen |
 | GET | ``/api/oidc/admin/providers/{id}/impact?issuer=`` | Betreiber: Zahlen fuer die beiden Rueckfragen |
 | GET, PUT | ``/api/oidc/admin/anmeldung`` | Betreiber: Karte 1, „Anmeldung mit Passwort" |
-| GET | ``/api/oidc/{slug}/start[?invite=]`` | alle: zum Anbieter |
+| GET | ``/api/oidc/{slug}/start[?invite=][&fresh=1][&next=]`` | alle: zum Anbieter; ``fresh``: er fragt neu, ``next``: danach auf diese Seite der Einstellungen |
 | GET | ``/api/oidc/{slug}/callback``, ``/api/oidc/callback`` | alle: zurueck vom Anbieter |
 | GET | ``/api/oidc/{slug}/zurueck`` | alle: dasselbe fuer die Anbieter aus 0.21 (``redirect_path``) |
 | GET | ``/api/oidc/me`` | angemeldet: die aktiven Anbieter mit ``linked`` |
@@ -33,10 +33,12 @@ from __future__ import annotations
 
 import html
 import logging
-from dataclasses import asdict
-from typing import Any
+import re
+from dataclasses import asdict, replace
+from typing import Annotated, Any
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -199,8 +201,39 @@ def anmeldeseite(db: DbSession) -> dict[str, Any]:
     return {"providers": _knoepfe(db), "password": passwort_anmeldung_an(db)}
 
 
+def neu_fragen(adresse: str) -> str:
+    """Die Adresse des Anbieters mit ``prompt=login`` (OpenID Connect Core 3.1.2.1): Er fragt neu, statt seine laufende
+    Sitzung durchzureichen. Das Modul baut die Adresse, hier kommt nur das dazu; kein ``max_age=0`` daneben, manche
+    Anbieter fragen dann ohne Ende."""
+    teile = urlsplit(adresse)
+    frage = [(name, wert) for name, wert in parse_qsl(teile.query, keep_blank_values=True) if name != "prompt"]
+    return urlunsplit(teile._replace(query=urlencode([*frage, ("prompt", "login")])))
+
+
+#: Neben dem Anlauf-Cookie, so lange wie es: die Seite, auf die es nach einer frischen Anmeldung zurueckgeht.
+SEITE_COOKIE = "nexmail_oidc_seite"
+#: Nur Seiten der eigenen Einstellungen. Geprueft beim Setzen und beim Lesen; mehr als eine davon steht nie darin.
+_SEITE = re.compile(r"/settings(/[a-z0-9-]{1,40})?")
+
+
+def _seite(wert: str | None) -> str:
+    return wert if wert and _SEITE.fullmatch(wert) else ""
+
+
+def _seite_weg(antwort: Response, cookie: flow.Cookie) -> None:
+    antwort.delete_cookie(SEITE_COOKIE, path=cookie.path, secure=cookie.secure, httponly=True, samesite="lax")
+
+
 @router.get(f"{API}/oidc/{{slug}}/start", summary="Start a sign-in at an identity provider")
-async def start(slug: str, request: Request, db: DbSession, invite: str | None = None) -> RedirectResponse:
+async def start(
+    slug: str,
+    request: Request,
+    db: DbSession,
+    invite: str | None = None,
+    # Ein Konto ohne Passwort bestaetigt eine Aenderung mit einer frischen Anmeldung (``fresh_sign_in_needed``).
+    fresh: bool = False,
+    seite: Annotated[str | None, Query(alias="next", description="A settings page to come back to")] = None,
+) -> RedirectResponse:
     store = SqlStore(db)
     try:
         if anmeldebremse.oidc_wartet(request):
@@ -208,7 +241,15 @@ async def start(slug: str, request: Request, db: DbSession, invite: str | None =
         redirect = await flow.begin(store, slug, request_base=basis(request), invite=invite)
     except OidcError as error:
         return _weiter(flow.refused(error, None))
-    return _weiter(redirect)
+    if fresh:
+        redirect = replace(redirect, location=neu_fragen(redirect.location))
+    antwort = _weiter(redirect)
+    if _seite(seite):
+        _cookie(antwort, replace(redirect.cookie, name=SEITE_COOKIE, value=quote(_seite(seite), safe="")))
+    elif SEITE_COOKIE in request.cookies:
+        # Ein frueherer Anlauf, der nicht zurueckkam: Seine Seite gilt fuer diesen nicht.
+        _seite_weg(antwort, redirect.cookie)
+    return antwort
 
 
 #: Haengt an der Rueckkehr, die ``_durchreichen`` noch einmal aufruft: Sie war schon hier, ein zweites Mal gibt es nicht.
@@ -267,6 +308,28 @@ async def einladung_starten(slug: str, eingabe: EinladungIn, request: Request, d
 
 
 async def _zurueck(slug: str, request: Request, db: Session) -> Response:
+    """Die Rueckkehr (``_angekommen``), nach einer frischen Anmeldung auf die Seite, von der sie ausging: mit dem
+    zweiten Schritt dazwischen nimmt die Anmeldeseite sie mit (``weiter``), nach einem Fehler sagt ihn die Kontoseite,
+    denn die Sitzung von vorher gilt noch."""
+    antwort, redirect = await _angekommen(slug, request, db)
+    if redirect is None or SEITE_COOKIE not in request.cookies:
+        return antwort
+    seite = _seite(unquote(request.cookies.get(SEITE_COOKIE, "")))
+    _seite_weg(antwort, redirect.cookie)
+    ziel = redirect.location
+    if not seite:
+        return antwort
+    if ziel == current().home:
+        ziel = get_settings().url_base + seite
+    elif ziel.startswith(f"{current().login_page}?schritt="):
+        ziel += f"&weiter={quote(seite, safe='')}"
+    elif ziel.startswith(f"{current().login_page}?error="):
+        ziel = current().account_page + ziel.removeprefix(current().login_page)
+    antwort.headers["location"] = ziel
+    return antwort
+
+
+async def _angekommen(slug: str, request: Request, db: Session) -> tuple[Response, flow.Redirect | None]:
     cookie = request.cookies.get(current().cookie_name)
     gestartet = anlauf_lesen(cookie)
     if (
@@ -276,7 +339,7 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
         and request.headers.get("sec-fetch-site", "").lower() != "same-origin"
         and _sitzungskonto(request, db) is None
     ):
-        return _durchreichen(request)
+        return _durchreichen(request), None
     store = SqlStore(db)
     try:
         if anmeldebremse.oidc_wartet(request):
@@ -287,17 +350,19 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
             # die Kontoseite; beides verlangt die Sitzung des Kontos, das begonnen hat.
             konto = _sitzungskonto(request, db)
             nummer = store.konto_nummer(konto) if konto is not None else None
-            return _weiter(await linking.finish(store, arrival, nummer, request_base=basis(request)))
+            return _weiter(await linking.finish(store, arrival, nummer, request_base=basis(request))), None
         angemeldet = accounts.sign_in(store, arrival)
     except OidcError as error:
         # ⚠️ Nur eine Rueckkehr mit gueltigem Anlauf-Cookie zaehlt fuer die Bremse. Sonst sperrte jeder mit
         # ``?error=``, einem erfundenen Kurznamen oder Muell alle anderen hinter demselben Proxy aus.
         if error.code not in ("oidc_state_mismatch", "too_many_attempts") and gestartet is not None:
             anmeldebremse.oidc_fehlschlag(request)
-        return _weiter(flow.refused(error, cookie))
+        weg = flow.refused(error, cookie)
+        return _weiter(weg), weg
     person = store.konto(angemeldet.account_id)
     if person is None:
-        return _weiter(flow.refused(OidcError("account_blocked", "the account is gone"), cookie))
+        weg = flow.refused(OidcError("account_blocked", "the account is gone"), cookie)
+        return _weiter(weg), weg
     # konten 1.4.0: Ein Anbieter, dem der Betreiber den zweiten Faktor anvertraut, verschont diese Sitzung von „fuer
     # alle verlangen“ (``provider_checked``); die Sitzung behaelt es (``anbieter_geprueft``) fuer Pflichtseite und
     # ``ich``.
@@ -310,26 +375,30 @@ async def _zurueck(slug: str, request: Request, db: Session) -> Response:
         schritt = sitzungsdienst.naechster_schritt(db, person, anbieter_geprueft=geprueft)
     if schritt == NEXT_SECOND_FACTOR:
         # Dieselbe Codeabfrage wie nach dem Passwort: eine halbe Sitzung, die nur den zweiten Schritt darf.
-        antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=code"))
+        weg = flow.arrived(arrival, f"{current().login_page}?schritt=code")
+        antwort = _weiter(weg)
         sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False, anbieter_geprueft=geprueft)
-        return antwort
+        return antwort, weg
     if schritt == NEXT_PASSKEY:
         # ``code=1``: Wiederherstellungscodes sind uebrig, der Code-Schritt nimmt einen (konten 1.4.0).
         code = "&code=1" if sitzungsdienst.codes_uebrig(db, person) else ""
-        antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=passkey{code}"))
+        weg = flow.arrived(arrival, f"{current().login_page}?schritt=passkey{code}")
+        antwort = _weiter(weg)
         sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False, anbieter_geprueft=geprueft)
         sitzungsdienst.passkey_warten(request, antwort, person, merken=True)
-        return antwort
+        return antwort, weg
     if sitzungsdienst.faktor_einrichten(db, person, anbieter_geprueft=geprueft):
         # „Zweiten Faktor fuer alle verlangen“: Wer noch keinen hat, richtet ihn jetzt ein, auch nach dem Anbieter; ein
         # Konto ohne Passwort einen Passkey (verschont nur, wo sich hier keiner anlegen laesst, konten 1.4.0).
-        antwort = _weiter(flow.arrived(arrival, f"{current().login_page}?schritt=einrichten"))
+        weg = flow.arrived(arrival, f"{current().login_page}?schritt=einrichten")
+        antwort = _weiter(weg)
         sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=False, anbieter_geprueft=geprueft)
-        return antwort
-    antwort = _weiter(flow.arrived(arrival))
+        return antwort, weg
+    weg = flow.arrived(arrival)
+    antwort = _weiter(weg)
     sitzungsdienst.anlegen(db, person, request, antwort, bestaetigt=True, anbieter_geprueft=geprueft)
     sitzungsdienst.angemeldet(db, person, request, antwort)
-    return antwort
+    return antwort, weg
 
 
 @router.get(f"{API}/oidc/callback", summary="Return from the provider of the entry oidc")
